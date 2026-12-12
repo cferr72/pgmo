@@ -59,6 +59,23 @@ func TestExplainStatement(t *testing.T) {
 	}
 }
 
+// Prefix is the head Explain sends, and refuses what Explain refuses.
+func TestExplainPrefix(t *testing.T) {
+	head, err := pgmo.ExplainOptions{Analyze: true, Buffers: true, Timing: true, Summary: true}.Prefix(pgmo.PostgreSQL15)
+	if want := "EXPLAIN (FORMAT JSON, ANALYZE true, VERBOSE false, BUFFERS true, SETTINGS false, WAL false, TIMING true, SUMMARY true)\n"; err != nil || head != want {
+		t.Errorf("Prefix = %q, %v; want %q", head, err, want)
+	}
+	if _, err := (pgmo.ExplainOptions{GenericPlan: true}).Prefix(pgmo.PostgreSQL15); !errors.Is(err, pgmo.ErrUnsupportedVersion) {
+		t.Errorf("GenericPlan on 15: %v, want ErrUnsupportedVersion", err)
+	}
+	if _, err := (pgmo.ExplainOptions{Timing: true}).Prefix(pgmo.PostgreSQL18); !errors.Is(err, pgmo.ErrInvalidRequest) {
+		t.Errorf("Timing without Analyze: %v, want ErrInvalidRequest", err)
+	}
+	if head, err := (pgmo.ExplainOptions{Memory: true}).Prefix(0); err != nil || !strings.Contains(head, "MEMORY true") {
+		t.Errorf("unknown version: %q, %v", head, err)
+	}
+}
+
 // What cannot be sent is refused before anything is: options the server is
 // too old for or that do not go together, a text that is not one
 // statement, ANALYZE under WithScript, and $N on a Querier with no session.

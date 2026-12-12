@@ -142,6 +142,18 @@ func (o ExplainOptions) statement(num int, op string) (string, error) {
 	return b.String(), nil
 }
 
+// Prefix is the EXPLAIN that o makes, for a server of version v, with the
+// statement's text to follow it: "EXPLAIN (FORMAT JSON, …)\n". It is for a
+// caller that runs EXPLAIN on a session of its own — a query window's, whose
+// temporary tables, settings and open transaction Explain's pool cannot
+// see — and so owns what Explain does around it: one statement, and the
+// transaction that undoes an Analyze. Options v cannot take, or that cannot
+// go together, are refused as Explain refuses them; KeepEffects is the
+// caller's to honour. A zero v is taken as new enough for every option.
+func (o ExplainOptions) Prefix(v ServerVersion) (string, error) {
+	return o.statement(int(v), "explain")
+}
+
 // oneStatement checks that sql is one statement, which is all verb (EXPLAIN,
 // COPY) takes and all the simple protocol may be handed here (see the file
 // comment): after the first top-level semicolon only white space, comments

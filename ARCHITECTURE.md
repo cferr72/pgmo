@@ -2897,6 +2897,10 @@ no session-wide plan capture (`SET SHOWPLAN_XML`), it has a statement,
   and combinations the server rejects (`WAL`/`TIMING`/`SERIALIZE` without
   `ANALYZE`, `GENERIC_PLAN` with it) `ErrInvalidRequest`, before anything
   is sent.
+- **`ExplainOptions.Prefix(ServerVersion)`** is that head alone, refused as
+  `Explain` refuses it, for a caller running `EXPLAIN` on a session of its
+  own (pgMS's query window, whose temporary tables and open transaction a
+  pool cannot see); one statement and the rollback are then the caller's.
 - **The simple protocol, unbound.** A generic plan is of text still holding
   `$1`: a bound value is folded in as a constant (probed: `oid = $1` bound
   to NULL plans as a one-time-false `Result`). pgx's `Query` interpolates
