@@ -409,6 +409,19 @@ func (d databaseQuerier) Begin(ctx context.Context) (pgx.Tx, error) {
 	return q.Begin(ctx)
 }
 
+// ReleaseDatabase closes the Server's own idle connections on database name,
+// as DROP DATABASE does before it is sent (releaseDatabase's rules: one in use
+// is left), for a statement pgmo does not send itself — pg_restore --create
+// --clean, which drops and recreates the database from a session of its own.
+// The Server's own database is never released: its connection is the
+// Server's.
+func (s *Server) ReleaseDatabase(ctx context.Context, name string) {
+	if name == s.CurrentDatabase() {
+		return
+	}
+	s.releaseDatabase(ctx, name)
+}
+
 // errRow is a pgx.Row whose Scan fails with err, as pgx's own does when the
 // query could not be sent.
 type errRow struct{ err error }

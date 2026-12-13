@@ -372,3 +372,26 @@ func TestParameterSettingValues(t *testing.T) {
 		}
 	}
 }
+
+// ReleaseDatabase closes an idle pool for a client tool's DROP DATABASE
+// (pg_restore --create --clean); the next statement reopens it.
+func TestReleaseDatabase(t *testing.T) {
+	f := pgmotest.New(t)
+	app := f.Database("app")
+	app.On("SELECT 1", pgmotest.Rows([]any{int32(1)}))
+	s := f.Server()
+	if _, err := s.DatabaseQuerier("app").Exec(t.Context(), "SELECT 1"); err != nil {
+		t.Fatal(err)
+	}
+	s.ReleaseDatabase(t.Context(), "app")
+	if !app.Closed() {
+		t.Fatal("the idle pool was not closed")
+	}
+	if _, err := s.DatabaseQuerier("app").Exec(t.Context(), "SELECT 1"); err != nil {
+		t.Fatal(err)
+	}
+	if app.Opens() != 2 {
+		t.Errorf("opened %d times, want reopened", app.Opens())
+	}
+	s.ReleaseDatabase(t.Context(), "nosuch") // no pool: nothing to do
+}
