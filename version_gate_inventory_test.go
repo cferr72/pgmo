@@ -54,6 +54,10 @@ var catalogGates = []catalogGate{
 	// appears, the checkpoint counters leave pg_stat_bgwriter (renamed on the
 	// way), and buffers_backend/_fsync go for good (pg_stat_io has them).
 	{"pg_stat_checkpointer", "", PostgreSQL17, 0, ""},
+
+	// pg_wait_events: 17's list of the wait events with their descriptions.
+	{"pg_wait_events", "", PostgreSQL17, 0, ""},
+	{"pg_wait_events", "description", PostgreSQL17, 0, "the view's own column: what the golden check can see"},
 	{"pg_stat_checkpointer", "num_done", PostgreSQL18, 0, ""},
 	{"pg_stat_checkpointer", "slru_written", PostgreSQL18, 0, ""},
 	{"pg_stat_bgwriter", "checkpoints_timed", 0, PostgreSQL17, "pg_stat_checkpointer.num_timed"},

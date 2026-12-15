@@ -2648,6 +2648,14 @@ Landed P6.1. gosmo's `ActiveSessions`/`SessionByID`/`KillSession` and
   relation there (another database's, dropped) is absent from the map. A
   caller groups the unnamed OIDs by database and asks each (pgms's
   Activity Monitor, P11.4).
+- **`Server.WaitEvents(ctx)`** reads `pg_wait_events` (17+): each wait
+  event's `wait_event_type`, name and the server's description, for a
+  caller explaining a `Session`'s wait. Keyed by type *and* name (`SyncRep`
+  is both IPC and LWLock). 15 and 16 have no such view: refused there with
+  `ErrUnsupportedVersion` before anything is sent, as `IOStats` on 15.
+  Event names change between releases (`AutoVacuumMain` on 15,
+  `AutovacuumMain` on 18), so a caller reads them rather than keeping a
+  table.
 - **`BlockingTree(sessions)`** is a pure derivation: head blockers (blocking,
   not blocked) at the root, waiters below; a process waiting on several
   appears under each; a wait cycle (before `deadlock_timeout`) is rooted at

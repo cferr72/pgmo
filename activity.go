@@ -432,6 +432,47 @@ const (
 	terminateBackendStmt = `SELECT pg_catalog.pg_terminate_backend($1, $2)`
 )
 
+// WaitEvent is one wait event the server can report in
+// pg_stat_activity's wait_event_type and wait_event, with the server's own
+// description of it (pg_wait_events).
+type WaitEvent struct {
+	// Type is the wait_event_type (Activity, BufferPin, Client, Extension,
+	// InjectionPoint, IO, IPC, Lock, LWLock, Timeout), Name the wait_event.
+	Type, Name string
+
+	// Description is what the process is waiting for, as the server words
+	// it ("Waiting to read from a relation data file").
+	Description string
+}
+
+// waitEventsSelect is WaitEvents' read on server num: "" before 17, which
+// has no pg_wait_events.
+func waitEventsSelect(num int) string {
+	if !hasColumnSince(num, PostgreSQL17) {
+		return ""
+	}
+	return `SELECT w.type, w.name, w.description
+FROM pg_catalog.pg_wait_events w
+ORDER BY w.type, w.name`
+}
+
+// WaitEvents returns the wait events the server can report, ordered by
+// type and name. PostgreSQL 15 and 16 have no pg_wait_events: it is
+// refused there with ErrUnsupportedVersion before anything is sent.
+func (s *Server) WaitEvents(ctx context.Context) ([]*WaitEvent, error) {
+	sql := waitEventsSelect(int(s.version))
+	if sql == "" {
+		return nil, refusalf(ErrUnsupportedVersion, "pgmo: read wait events: pg_wait_events needs %s or later; the server is %s", PostgreSQL17, s.version)
+	}
+	return scanRows(ctx, s.on(ctx), "read wait events", func(scan func(...any) error) (*WaitEvent, error) {
+		var w WaitEvent
+		if err := scan(&w.Type, &w.Name, &w.Description); err != nil {
+			return nil, err
+		}
+		return &w, nil
+	}, sql)
+}
+
 // CancelBackend cancels the query process pid is running
 // (pg_cancel_backend); the session stays connected, and its transaction, if
 // any, is left aborted. It reports false, with no error, when pid is no

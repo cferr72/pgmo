@@ -101,6 +101,8 @@ var sweepSkip = map[string]string{
 var sweepNotReads = map[string]string{
 	"Server.InTransaction": "runs the caller's function in a transaction; sends nothing of its own but BEGIN/COMMIT",
 	"Server.OpenSession":   "dials a session for the caller; sends no statement",
+	// database_pools.go: closes the Server's idle pool connections.
+	"Server.ReleaseDatabase": "closes idle pooled connections on a database; sends no statement",
 
 	// COPY loads (copy.go, P6.7): their column read is CopyColumns',
 	// swept on its own.
@@ -432,6 +434,7 @@ var sweepReaders = map[string]string{
 	// each (sweepMustCall lists both).
 	"Server.Sessions":     "Server.Sessions",
 	"Server.SessionByPID": "Server.SessionByPID",
+	"Server.WaitEvents":   "Server.WaitEvents",
 	"readLocks":           "Server.Locks",
 	// Naming what a lock or progress read leaves unnamed (P11.4).
 	"Database.RelationNames": "Database.RelationNames",
@@ -694,6 +697,7 @@ var sweepMustCall = []string{
 	"Server.Sessions",
 	"Server.SessionByPID",
 	"Server.Locks",
+	"Server.WaitEvents", // refused on 15 and 16
 	"Database.Locks",
 	"Database.RelationNames",
 

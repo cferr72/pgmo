@@ -2128,6 +2128,15 @@ func sweepStatistics(sw *sweep, db *Database) {
 		}
 		return err
 	})
+	sw.call("Server.WaitEvents(rows)", func(ctx context.Context) error {
+		ws, err := sw.srv.WaitEvents(ctx)
+		if err == nil && !slices.ContainsFunc(ws, func(w *WaitEvent) bool {
+			return w.Type == "Lock" && w.Name == "transactionid" && w.Description != ""
+		}) {
+			err = fmt.Errorf("%d rows, no Lock/transactionid", len(ws))
+		}
+		return err
+	})
 	sw.call("Server.IOStats(rows)", func(ctx context.Context) error {
 		io, err := sw.srv.IOStats(ctx)
 		if err == nil && len(io) == 0 {

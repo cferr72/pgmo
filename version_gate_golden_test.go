@@ -104,6 +104,11 @@ var goldenQueries = []goldenQuery{
 		render: checkpointerStatsSelect,
 	},
 	{
+		name:      "wait_events",
+		relations: []string{"pg_wait_events"},
+		render:    waitEventsSelect,
+	},
+	{
 		name:      "wal_stats",
 		relations: []string{"pg_stat_wal"},
 		render:    walStatsSelect,

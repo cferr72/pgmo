@@ -192,3 +192,36 @@ func TestBlockingTree(t *testing.T) {
 		}
 	}
 }
+
+// pg_wait_events is 17's: on 15 and 16 WaitEvents is refused before
+// anything is sent.
+func TestWaitEventsRefusedBefore17(t *testing.T) {
+	for _, v := range []pgmo.ServerVersion{pgmo.PostgreSQL15, pgmo.PostgreSQL16} {
+		f := pgmotest.New(t)
+		f.Version = v
+		if _, err := f.Server().WaitEvents(t.Context()); !errors.Is(err, pgmo.ErrUnsupportedVersion) {
+			t.Errorf("WaitEvents on %s: %v, want ErrUnsupportedVersion", v, err)
+		}
+		for _, q := range f.Queries() {
+			if strings.Contains(q.Text, "pg_wait_events") {
+				t.Errorf("%s: sent %q", v, q.Text)
+			}
+		}
+	}
+}
+
+// WaitEvents reads each row's type, name and description.
+func TestWaitEventsRead(t *testing.T) {
+	f := pgmotest.New(t)
+	f.Version = pgmo.PostgreSQL17
+	f.On("pg_wait_events", rowsOf(types(txt(3)),
+		[]any{"IO", "DataFileRead", "Waiting for a read from a relation data file"}))
+	got, err := f.Server().WaitEvents(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := pgmo.WaitEvent{Type: "IO", Name: "DataFileRead", Description: "Waiting for a read from a relation data file"}
+	if len(got) != 1 || *got[0] != want {
+		t.Errorf("rows = %+v", got)
+	}
+}
