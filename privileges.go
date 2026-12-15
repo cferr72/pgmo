@@ -3,6 +3,7 @@ package pgmo
 import (
 	"context"
 	"fmt"
+	"strings"
 )
 
 // ============================================================
@@ -323,4 +324,130 @@ func (d *Database) DefaultPrivileges(ctx context.Context) ([]DefaultPrivileges, 
 		e.Grants, err = acl.all()
 		return e, err
 	}, defaultPrivilegesQuery)
+}
+
+// RolePrivilege is one privilege an ACL records with a role at one end:
+// granted to it, or granted by it to another role (or PUBLIC). The object
+// is named as pg_identify_object names it; a column privilege is its
+// table's, with Column set.
+type RolePrivilege struct {
+	// Catalog and OID are the object's (Address()): pg_class for a table,
+	// view, sequence… or a column's table, pg_namespace, pg_proc,
+	// pg_database…
+	Catalog string
+	OID     OID
+
+	// Type and Identity are pg_identify_object's: "table", "public.t";
+	// "parameter ACL", "work_mem".
+	Type, Identity string
+
+	// Column is the column a column privilege (GRANT … (col) ON …) is on,
+	// empty for one on the whole object.
+	Column string
+
+	PrivilegeGrant
+}
+
+// Address is the object's address.
+func (p RolePrivilege) Address() ObjectAddress { return ObjectAddress{Catalog: p.Catalog, OID: p.OID} }
+
+// rolePrivilegesSelect explodes the ACLs acls yields — (cls, obj, sub,
+// acl) rows, sub a column's number or 0 — into the RolePrivilege rows
+// naming the role $1 as grantee or grantor. An owner's entry for itself
+// (grantor and grantee the same role) is ownership, not a grant, and left
+// out. column is the expression naming a column privilege's column,
+// columnJoin what it reads. One literal with markers, so the CTEs are
+// declared in the literal that reads them (as dependencyFolded).
+func rolePrivilegesSelect(acls, column, columnJoin string) string {
+	return strings.NewReplacer(
+		"/*acls*/", acls,
+		"/*column*/", column,
+		"/*columnjoin*/", columnJoin,
+		"/*grantee*/", aclGranteeName,
+		"/*exploded*/", aclExploded("x.acl"),
+	).Replace(`WITH r AS (SELECT r.oid FROM pg_catalog.pg_roles r WHERE r.rolname = $1::pg_catalog.text),
+acls(cls, obj, sub, acl) AS (/*acls*/)
+SELECT rc.relname::pg_catalog.text, x.obj, o.type, o.identity, /*column*/,
+	/*grantee*/, pg_catalog.pg_get_userbyid(a.grantor)::pg_catalog.text, a.privilege, a.grantable
+FROM acls x
+CROSS JOIN r
+CROSS JOIN LATERAL /*exploded*/
+JOIN pg_catalog.pg_class rc ON rc.oid = x.cls
+CROSS JOIN LATERAL pg_catalog.pg_identify_object(x.cls, x.obj, 0) AS o
+/*columnjoin*/
+WHERE (a.grantee = r.oid OR a.grantor = r.oid) AND a.grantee <> a.grantor
+ORDER BY o.type COLLATE pg_catalog."C", o.identity COLLATE pg_catalog."C", /*column*/ COLLATE pg_catalog."C", x.obj, a.n`)
+}
+
+// aclSource is one catalog's ACL rows for rolePrivilegesSelect's acls.
+func aclSource(catalog, alias, acl string) string {
+	return `SELECT 'pg_catalog.` + catalog + `'::pg_catalog.regclass, ` + alias + `.oid, 0, ` + alias + `.` + acl +
+		` FROM pg_catalog.` + catalog + ` ` + alias + ` WHERE ` + alias + `.` + acl + ` IS NOT NULL`
+}
+
+// databaseRolePrivilegesQuery reads a database's own ACLs: relations and
+// their columns, schemas, routines, types, languages, large objects,
+// foreign-data wrappers and foreign servers. Checked on pg15 and pg18
+// (cost ~540 on a fresh database: no JIT).
+var databaseRolePrivilegesQuery = rolePrivilegesSelect(strings.Join([]string{
+	aclSource("pg_class", "c", "relacl"),
+	`SELECT 'pg_catalog.pg_class'::pg_catalog.regclass, a.attrelid, a.attnum::pg_catalog.int4, a.attacl
+	FROM pg_catalog.pg_attribute a WHERE a.attacl IS NOT NULL`,
+	aclSource("pg_namespace", "n", "nspacl"),
+	aclSource("pg_proc", "p", "proacl"),
+	aclSource("pg_type", "t", "typacl"),
+	aclSource("pg_language", "l", "lanacl"),
+	aclSource("pg_largeobject_metadata", "m", "lomacl"),
+	aclSource("pg_foreign_data_wrapper", "w", "fdwacl"),
+	aclSource("pg_foreign_server", "s", "srvacl"),
+}, "\n\tUNION ALL\n\t"),
+	`COALESCE(att.attname::pg_catalog.text, '')`,
+	`LEFT JOIN pg_catalog.pg_attribute att ON x.sub > 0 AND att.attrelid = x.obj AND att.attnum = x.sub`)
+
+// sharedRolePrivilegesQuery reads the shared catalogs' ACLs: databases,
+// tablespaces and parameters (pg_parameter_acl, 15).
+var sharedRolePrivilegesQuery = rolePrivilegesSelect(strings.Join([]string{
+	aclSource("pg_database", "d", "datacl"),
+	aclSource("pg_tablespace", "t", "spcacl"),
+	aclSource("pg_parameter_acl", "p", "paracl"),
+}, "\n\tUNION ALL\n\t"), `''::pg_catalog.text`, "")
+
+// readRolePrivileges runs one of the role privilege queries on q.
+func readRolePrivileges(ctx context.Context, q Querier, what, sql, role string) ([]RolePrivilege, error) {
+	return scanRows(ctx, q, what, func(scan func(...any) error) (RolePrivilege, error) {
+		var p RolePrivilege
+		var privilege string
+		err := scan(&p.Catalog, &p.OID, &p.Type, &p.Identity, &p.Column,
+			&p.Grantee, &p.Grantor, &privilege, &p.Grantable)
+		p.Privilege = Privilege(privilege)
+		return p, err
+	}, sql, role)
+}
+
+// RolePrivileges lists the privileges the database's ACLs record with the
+// role at one end — granted to it, or granted by it — by object type,
+// identity, column, then the ACL's own order; nil for none, and for a role
+// that does not exist. The privileges an owner holds by owning an object
+// are not grants, and are not listed. The shared objects' (databases,
+// tablespaces, parameters) are Server.RolePrivileges; Server.
+// DependentDatabases names the databases holding more (an ACL naming a role
+// is a pg_shdepend edge).
+//
+// The ACLs are read through the database's own pool; every catalog read is
+// readable by any role. It keys on the name, so it works on a DatabaseRef.
+func (d *Database) RolePrivileges(ctx context.Context, role string) ([]RolePrivilege, error) {
+	what := fmt.Sprintf("read privileges of role %q in database %q", role, d.Name)
+	q, err := d.server.onDatabase(ctx, d.Name)
+	if err != nil {
+		return nil, err
+	}
+	return readRolePrivileges(ctx, q, what, databaseRolePrivilegesQuery, role)
+}
+
+// RolePrivileges lists the privileges the shared objects' ACLs —
+// databases', tablespaces', parameters' — record with the role at one end,
+// as Database.RolePrivileges does a database's.
+func (s *Server) RolePrivileges(ctx context.Context, role string) ([]RolePrivilege, error) {
+	what := fmt.Sprintf("read privileges of role %q on shared objects", role)
+	return readRolePrivileges(ctx, s.on(ctx), what, sharedRolePrivilegesQuery, role)
 }

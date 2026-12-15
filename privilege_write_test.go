@@ -8,6 +8,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/radix29/pgmo"
 	"github.com/radix29/pgmo/pgmotest"
 )
@@ -427,5 +428,34 @@ func TestSecurableKindPublicDefaults(t *testing.T) {
 	got[0] = "x"
 	if pgmo.SecurableFunction.PublicDefaults()[0] != pgmo.PrivilegeExecute {
 		t.Error("the returned slice aliases pgmo's")
+	}
+}
+
+// RolePrivileges reads each row's object, column and grant, binds the role
+// as a parameter, and goes through the database's own pool; the Server form
+// reads the shared catalogs.
+func TestRolePrivilegesRead(t *testing.T) {
+	f := pgmotest.New(t)
+	other := f.Database("app")
+	other.On("pg_attribute att", rowsOf(types(txt(1), one(pgtype.OIDOID), txt(6), one(pgtype.BoolOID)),
+		[]any{"pg_class", uint32(16500), "table", "public.t", "b", "alice", "radu", "UPDATE", true}))
+	f.On("pg_parameter_acl", rowsOf(types(txt(1), one(pgtype.OIDOID), txt(6), one(pgtype.BoolOID)),
+		[]any{"pg_parameter_acl", uint32(16600), "parameter ACL", "work_mem", "", "alice", "postgres", "SET", false}))
+	s := f.Server()
+	got, err := s.DatabaseRef("app").RolePrivileges(t.Context(), "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := pgmo.RolePrivilege{Catalog: "pg_class", OID: 16500, Type: "table", Identity: "public.t", Column: "b",
+		PrivilegeGrant: pgmo.PrivilegeGrant{Grantee: "alice", Grantor: "radu", Privilege: pgmo.PrivilegeUpdate, Grantable: true}}
+	if len(got) != 1 || got[0] != want {
+		t.Errorf("database: %+v\nwant %+v", got, want)
+	}
+	if q := other.Queries(); len(q) == 0 || q[len(q)-1].Arg(0) != "alice" || strings.Contains(q[len(q)-1].Text, "alice") {
+		t.Errorf("the role is not a bound parameter: %+v", q)
+	}
+	shared, err := s.RolePrivileges(t.Context(), "alice")
+	if err != nil || len(shared) != 1 || shared[0].Identity != "work_mem" || shared[0].Privilege != pgmo.PrivilegeSet {
+		t.Errorf("shared: %+v, %v", shared, err)
 	}
 }

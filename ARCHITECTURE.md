@@ -2312,6 +2312,7 @@ catalogs of roles, databases, tablespaces and `pg_parameter_acl`.
 | `Database.Dependents(ctx, addr)` | `pg_depend` + this database's `pg_shdepend` rows entering it | in the database, or a role/tablespace (its objects here) |
 | `Server.Dependencies` / `Server.Dependents` | `pg_shdepend` with `dbid = 0` | shared only; anything else `ErrInvalidRequest` |
 | `Server.DependentDatabases(ctx, addr)` | `pg_shdepend` grouped by `dbid` | shared only: the databases whose `Dependents` find more |
+| `Database.RolePrivileges(ctx, role)` / `Server.RolePrivileges` | every ACL of the database (relations, columns, schemas, routines, types, languages, large objects, FDWs, servers) / of the shared catalogs (databases, tablespaces, `pg_parameter_acl`), `aclexplode`d | the privileges granted to the role or by it; an owner's self-entry (grantor = grantee) is ownership and left out. The role is `$1`; one statement, `pg_identify_object` naming each object. `DependentDatabases` says which databases to ask (an ACL naming a role is a `pg_shdepend` `a` edge). Checked on pg15/pg18, cost ~540 |
 
 One statement each, through `s.onDatabase` (the database's pool) or
 `s.on` (the Server's). The address is bound (`$1` catalog name, resolved in

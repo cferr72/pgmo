@@ -422,11 +422,13 @@ var sweepReaders = map[string]string{
 
 	// Dependencies and search (P4.14): the four dependency reads share one
 	// reader, driven through each (sweepMustCall lists all four).
-	"readDependencies":           "Database.Dependencies",
-	"Database.readOrderGraph":    "Scripter.ScriptDatabaseObjects",
-	"Database.describeObjects":   "Scripter.ScriptDatabaseObjects",
-	"Scripter.dmlRelation":       "Scripter.ScriptSelect",
-	"Server.DependentDatabases":  "Server.DependentDatabases",
+	"readDependencies":          "Database.Dependencies",
+	"Database.readOrderGraph":   "Scripter.ScriptDatabaseObjects",
+	"Database.describeObjects":  "Scripter.ScriptDatabaseObjects",
+	"Scripter.dmlRelation":      "Scripter.ScriptSelect",
+	"Server.DependentDatabases": "Server.DependentDatabases",
+	// A role's privileges: both forms share one reader.
+	"readRolePrivileges":         "Database.RolePrivileges",
 	"Database.Search":            "Database.Search",
 	"Database.SearchDefinitions": "Database.SearchDefinitions",
 
@@ -681,6 +683,8 @@ var sweepMustCall = []string{
 	"Server.Dependencies",
 	"Server.Dependents",
 	"Server.DependentDatabases",
+	"Database.RolePrivileges",
+	"Server.RolePrivileges",
 	"Database.Search",
 	"Database.SearchDefinitions",
 

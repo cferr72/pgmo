@@ -1963,6 +1963,22 @@ func sweepDependencies(sw *sweep, db *Database, plain *Role) {
 		}
 		return err
 	})
+	sw.call("Database.RolePrivileges(pg_monitor)", func(ctx context.Context) error {
+		ps, err := db.RolePrivileges(ctx, "pg_monitor")
+		if err == nil && !slices.ContainsFunc(ps, func(p RolePrivilege) bool {
+			return p.Type == "schema" && p.Identity == "app" && p.Privilege == PrivilegeUsage && p.Grantable && p.Grantee == "pg_monitor"
+		}) {
+			err = fmt.Errorf("%+v: want USAGE on schema app, grantable", ps)
+		}
+		return err
+	})
+	sw.call("Server.RolePrivileges(plain role)", func(ctx context.Context) error {
+		ps, err := sw.srv.RolePrivileges(ctx, plain.Name)
+		if err == nil && len(ps) != 0 {
+			err = fmt.Errorf("%+v: the plain role holds no privilege on a shared object", ps)
+		}
+		return err
+	})
 	sw.call("Server.DependentDatabases(plain role)", func(ctx context.Context) error {
 		_, err := sw.srv.DependentDatabases(ctx, plain.Address())
 		return err
