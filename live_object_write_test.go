@@ -962,6 +962,18 @@ func (l *liveObjectWrites) moreDrops() {
 	}
 	l.wantCode("drop a foreign table a view uses", ft.Drop(ctx, DropOptions{}), "2BP01")
 	l.ok("drop foreign table cascade", ft.Drop(ctx, DropOptions{Cascade: true}))
+	l.exec(`CREATE USER MAPPING FOR PUBLIC SERVER md_sv`)
+	l.exec(`CREATE USER MAPPING FOR CURRENT_USER SERVER md_sv`)
+	sv := d.ForeignServerRef("md_sv")
+	l.ok("rename server", sv.Rename(ctx, `Md "Sv"`))
+	if _, err := d.ForeignServerByName(ctx, `Md "Sv"`); err != nil || sv.Name != `Md "Sv"` {
+		t.Errorf("server after rename: %v, %+v", err, sv)
+	}
+	l.ok("drop PUBLIC user mapping", d.UserMappingRef(sv.Name, "").Drop(ctx))
+	if _, err := d.UserMappingByName(ctx, sv.Name, ""); !errors.Is(err, ErrNotFound) {
+		t.Errorf("dropped PUBLIC user mapping: %v", err)
+	}
+	l.wantCode("drop a server with a user mapping", sv.Drop(ctx, DropOptions{}), "2BP01")
 	w := d.ForeignDataWrapperRef("md_w")
 	l.ok("rename wrapper", w.Rename(ctx, `Md "W"`))
 	if _, err := d.ForeignDataWrapperByName(ctx, `Md "W"`); err != nil || w.Name != `Md "W"` {
@@ -969,7 +981,7 @@ func (l *liveObjectWrites) moreDrops() {
 	}
 	l.wantCode("drop a wrapper with a server", w.Drop(ctx, DropOptions{}), "2BP01")
 	l.ok("drop wrapper cascade", w.Drop(ctx, DropOptions{Cascade: true}))
-	if exists(`SELECT 1 FROM pg_catalog.pg_foreign_server WHERE srvname = 'md_sv'`) {
+	if exists(`SELECT 1 FROM pg_catalog.pg_foreign_server WHERE srvname = 'Md "Sv"'`) {
 		t.Error("CASCADE left the wrapper's server")
 	}
 	l.exec(`DROP TABLE other.md CASCADE`)

@@ -93,6 +93,8 @@ func scriptChanges(s *pgmo.Server) map[string]scriptChange {
 	stx := d.StatisticsObjectRef("app", "st")
 	rule := d.RuleRef("app", "v", "r")
 	fdw := d.ForeignDataWrapperRef("w")
+	srv := d.ForeignServerRef("sv")
+	um := d.UserMappingRef("sv", "u")
 	ft := d.ForeignTableRef("app", "ft")
 
 	// State a write clears or edits in place, so its mirroring would show:
@@ -311,6 +313,9 @@ func scriptChanges(s *pgmo.Server) map[string]scriptChange {
 		// Foreign data wrapper and foreign table
 		"ForeignDataWrapper.Drop":   {fdw, func(ctx context.Context) error { return fdw.Drop(ctx, drop) }},
 		"ForeignDataWrapper.Rename": {fdw, func(ctx context.Context) error { return fdw.Rename(ctx, "w2") }},
+		"ForeignServer.Drop":        {srv, func(ctx context.Context) error { return srv.Drop(ctx, drop) }},
+		"ForeignServer.Rename":      {srv, func(ctx context.Context) error { return srv.Rename(ctx, "sv2") }},
+		"UserMapping.Drop":          {um, um.Drop},
 		"ForeignTable.Drop":         {ft, func(ctx context.Context) error { return ft.Drop(ctx, drop) }},
 		"ForeignTable.Rename":       {ft, func(ctx context.Context) error { return ft.Rename(ctx, "ft2") }},
 		"ForeignTable.SetSchema":    {ft, func(ctx context.Context) error { return ft.SetSchema(ctx, "other") }},

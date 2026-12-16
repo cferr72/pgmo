@@ -446,6 +446,18 @@ func TestScriptObjectWrites(t *testing.T) {
 			`DROP FOREIGN DATA WRAPPER w CASCADE`},
 		{"wrapper rename", func(ctx context.Context) error { return d.ForeignDataWrapperRef("w").Rename(ctx, "user") },
 			`ALTER FOREIGN DATA WRAPPER w RENAME TO "user"`},
+		{"server drop", func(ctx context.Context) error { return d.ForeignServerRef(`S"v`).Drop(ctx, pgmo.DropOptions{}) },
+			`DROP SERVER "S""v"`},
+		{"server drop cascade", func(ctx context.Context) error {
+			return d.ForeignServerRef("sv").Drop(ctx, pgmo.DropOptions{Cascade: true})
+		},
+			`DROP SERVER sv CASCADE`},
+		{"server rename", func(ctx context.Context) error { return d.ForeignServerRef("sv").Rename(ctx, "user") },
+			`ALTER SERVER sv RENAME TO "user"`},
+		{"user mapping drop", func(ctx context.Context) error { return d.UserMappingRef(`S"v`, "user").Drop(ctx) },
+			`DROP USER MAPPING FOR "user" SERVER "S""v"`},
+		{"PUBLIC user mapping drop", func(ctx context.Context) error { return d.UserMappingRef("sv", "").Drop(ctx) },
+			`DROP USER MAPPING FOR PUBLIC SERVER sv`},
 		{"foreign table drop", func(ctx context.Context) error {
 			return d.ForeignTableRef(`My "S"`, "user").Drop(ctx, pgmo.DropOptions{})
 		},

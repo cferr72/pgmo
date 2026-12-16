@@ -11,10 +11,11 @@ import (
 // ============================================================
 //
 // foreign_data_write.go is the drops, renames and moves of the foreign
-// data families: DROP FOREIGN DATA WRAPPER and DROP FOREIGN TABLE (CASCADE
-// opt-in), ALTER FOREIGN DATA WRAPPER … RENAME TO, ALTER FOREIGN TABLE …
-// RENAME TO / SET SCHEMA. Each needs the object's ownership, left to the
-// server (42501). A foreign table's columns and constraints are altered
+// data families: DROP FOREIGN DATA WRAPPER, DROP SERVER and DROP FOREIGN
+// TABLE (CASCADE opt-in), DROP USER MAPPING, ALTER FOREIGN DATA WRAPPER /
+// SERVER … RENAME TO, ALTER FOREIGN TABLE … RENAME TO / SET SCHEMA. Each
+// needs the object's ownership (a user mapping's: the server's, or being
+// its role with USAGE on the server), left to the server (42501). A foreign table's columns and constraints are altered
 // through TableRef: ALTER TABLE takes a foreign table for them.
 // CREATE/ALTER of wrappers, servers, user mappings and foreign tables are
 // not written yet (OPEN-THREADS.md § Foreign data).
@@ -37,6 +38,40 @@ func (w *ForeignDataWrapper) Drop(ctx context.Context, opts DropOptions) error {
 // mirrored onto Name (not under WithScript).
 func (w *ForeignDataWrapper) Rename(ctx context.Context, newName string) error {
 	return renameObject(ctx, w.ddl, newName, &w.Name)
+}
+
+func (s *ForeignServer) ddl(verb string) (ddlObject, error) {
+	if s.Name == "" {
+		return ddlObject{}, invalidf("pgmo: %s foreign server: no name", verb)
+	}
+	return ddlObject{keyword: "SERVER", name: pgsql.QuoteIdent(s.Name), run: s.db.exec}, nil
+}
+
+// Drop drops the foreign server (DROP SERVER), with CASCADE when
+// opts.Cascade — which drops its user mappings and foreign tables, and the
+// views over those. Without it a server with either is refused (2BP01).
+func (s *ForeignServer) Drop(ctx context.Context, opts DropOptions) error {
+	return dropObject(ctx, s.ddl, opts)
+}
+
+// Rename renames the foreign server (ALTER SERVER … RENAME TO), mirrored
+// onto Name (not under WithScript).
+func (s *ForeignServer) Rename(ctx context.Context, newName string) error {
+	return renameObject(ctx, s.ddl, newName, &s.Name)
+}
+
+func (m *UserMapping) ddl(verb string) (ddlObject, error) {
+	if m.Server == "" {
+		return ddlObject{}, invalidf("pgmo: %s user mapping: no server", verb)
+	}
+	return ddlObject{keyword: "USER MAPPING", name: m.Signature(), run: m.db.exec}, nil
+}
+
+// Drop drops the user mapping (DROP USER MAPPING FOR … SERVER …). Nothing
+// depends on a mapping, so it takes no DropOptions; a role left with no
+// mapping of its own falls back on PUBLIC's, if the server has one.
+func (m *UserMapping) Drop(ctx context.Context) error {
+	return dropObject(ctx, m.ddl, DropOptions{})
 }
 
 func (t *ForeignTable) ddl(verb string) (ddlObject, error) {

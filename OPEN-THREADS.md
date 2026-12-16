@@ -518,11 +518,12 @@ scripter (P5.1) writes a note for a member, never the member's DDL;
 
 ## Foreign data: what P4.12 left
 
-- **Few writes.** A wrapper's DROP and RENAME and a foreign table's DROP,
-  RENAME and SET SCHEMA are written (`foreign_data_write.go`, for pgMS's
-  Delete/Rename/Move, P8.7a); CREATE/ALTER of wrappers, servers, user
-  mappings and foreign tables, a server's or mapping's DROP, and `IMPORT
-  FOREIGN SCHEMA`, are not yet — add them when pgMS's dialogs need them.
+- **Few writes.** A wrapper's and a server's DROP and RENAME, a user
+  mapping's DROP, and a foreign table's DROP, RENAME and SET SCHEMA are
+  written (`foreign_data_write.go`, for pgMS's Delete/Rename/Move, P8.7a);
+  CREATE/ALTER of wrappers, servers, user mappings and foreign tables, and
+  `IMPORT FOREIGN SCHEMA`, are not yet — add them when pgMS's dialogs need
+  them.
   A foreign table's columns and constraints are altered through
   `TableRef` (ALTER TABLE takes a foreign table for them). A user mapping's
   `OPTIONS (password …)` is a secret written in the mapping's database

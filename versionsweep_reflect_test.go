@@ -89,6 +89,7 @@ var sweepSkip = map[string]string{
 	"Role.ResetAllParameters":     "ALTER ROLE … RESET ALL",
 	"Server.RotateLogFile":        "SELECT pg_rotate_logfile()",
 	"Tablespace.Drop":             "DROP TABLESPACE",
+	"UserMapping.Drop":            "DROP USER MAPPING",
 
 	// Settings (setting_write.go, P6.8).
 	"Setting.AlterSystemReset":   "ALTER SYSTEM RESET",
@@ -197,6 +198,8 @@ var sweepNotReads = map[string]string{
 	"Aggregate.SetSchema":              "ALTER AGGREGATE … SET SCHEMA",
 	"ForeignDataWrapper.Drop":          "DROP FOREIGN DATA WRAPPER",
 	"ForeignDataWrapper.Rename":        "ALTER FOREIGN DATA WRAPPER … RENAME TO",
+	"ForeignServer.Drop":               "DROP SERVER",
+	"ForeignServer.Rename":             "ALTER SERVER … RENAME TO",
 	"ForeignTable.Drop":                "DROP FOREIGN TABLE",
 	"ForeignTable.Rename":              "ALTER FOREIGN TABLE … RENAME TO",
 	"ForeignTable.SetSchema":           "ALTER FOREIGN TABLE … SET SCHEMA",
