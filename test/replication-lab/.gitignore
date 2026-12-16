@@ -1,0 +1,5 @@
+.pgmo-replication-lab.env
+.pgmo-replication-lab.pgpass
+.pgmo-replication-lab.pg_service.conf
+results/*.json
+__pycache__/
