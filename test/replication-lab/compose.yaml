@@ -1,0 +1,135 @@
+name: pgmo-replication-lab
+
+services:
+  primary:
+    image: postgres:${LAB_VERSION:-18.7}
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${LAB_SUPERUSER_PASSWORD:?run ./lab.sh validate}
+      POSTGRES_DB: replication_lab
+      PGDATA: ${LAB_PGDATA:-/var/lib/postgresql/18/docker}
+      LAB_REPLICATION_PASSWORD: ${LAB_REPLICATION_PASSWORD:?run ./lab.sh validate}
+      LAB_MONITOR_PASSWORD: ${LAB_MONITOR_PASSWORD:?run ./lab.sh validate}
+      LAB_OBSERVER_PASSWORD: ${LAB_OBSERVER_PASSWORD:?run ./lab.sh validate}
+    command:
+      - postgres
+      - -c
+      - listen_addresses=*
+      - -c
+      - wal_level=logical
+      - -c
+      - max_wal_senders=10
+      - -c
+      - max_replication_slots=10
+      - -c
+      - wal_keep_size=256MB
+      - -c
+      - hot_standby=on
+      - -c
+      - track_commit_timestamp=on
+      - -c
+      - synchronous_commit=on
+    volumes:
+      - primary_data:${LAB_DATA_MOUNT:-/var/lib/postgresql}
+      - ./init/primary:/docker-entrypoint-initdb.d:ro
+    ports:
+      - "127.0.0.1:${PRIMARY_PORT:-55418}:5432"
+    networks: [lab]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d replication_lab"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+      start_period: 5s
+
+  standby-bootstrap:
+    image: postgres:${LAB_VERSION:-18.7}
+    depends_on:
+      primary:
+        condition: service_healthy
+    environment:
+      PGPASSWORD: ${LAB_REPLICATION_PASSWORD:?run ./lab.sh validate}
+      PGDATA: ${LAB_PGDATA:-/var/lib/postgresql/18/docker}
+    entrypoint: ["/bin/bash", "/lab/bootstrap-standby.sh"]
+    volumes:
+      - standby_data:${LAB_DATA_MOUNT:-/var/lib/postgresql}
+      - ./scripts/bootstrap-standby.sh:/lab/bootstrap-standby.sh:ro
+    networks: [lab]
+    restart: "no"
+
+  standby:
+    image: postgres:${LAB_VERSION:-18.7}
+    depends_on:
+      primary:
+        condition: service_healthy
+      standby-bootstrap:
+        condition: service_completed_successfully
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: ${LAB_SUPERUSER_PASSWORD:?run ./lab.sh validate}
+      PGDATA: ${LAB_PGDATA:-/var/lib/postgresql/18/docker}
+    command:
+      - postgres
+      - -c
+      - hot_standby=on
+      - -c
+      - primary_conninfo=host=primary port=5432 user=replicator password=${LAB_REPLICATION_PASSWORD} application_name=standby1
+      - -c
+      - primary_slot_name=standby1
+    volumes:
+      - standby_data:${LAB_DATA_MOUNT:-/var/lib/postgresql}
+    ports:
+      - "127.0.0.1:${STANDBY_PORT:-55419}:5432"
+    networks: [lab]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d replication_lab && test \"$(psql -U postgres -Atqc 'select pg_is_in_recovery()')\" = t"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+      start_period: 5s
+
+  cascade:
+    image: postgres:${LAB_VERSION:-18.7}
+    depends_on:
+      standby:
+        condition: service_healthy
+    environment:
+      PGPASSWORD: ${LAB_REPLICATION_PASSWORD:?run ./lab.sh validate}
+      PGDATA: ${LAB_PGDATA:-/var/lib/postgresql/18/docker}
+    entrypoint: ["/bin/bash", "/lab/bootstrap-cascade.sh"]
+    volumes:
+      - cascade_data:${LAB_DATA_MOUNT:-/var/lib/postgresql}
+      - ./scripts/bootstrap-cascade.sh:/lab/bootstrap-cascade.sh:ro
+    ports:
+      - "127.0.0.1:${CASCADE_PORT:-55420}:5432"
+    networks: [lab]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d replication_lab && test \"$(psql -U postgres -Atqc 'select pg_is_in_recovery()')\" = t"]
+      interval: 2s
+      timeout: 2s
+      retries: 30
+      start_period: 5s
+    profiles: [cascade]
+
+  logical-sender:
+    image: postgres:${LAB_VERSION:-18.7}
+    depends_on:
+      primary:
+        condition: service_healthy
+    environment:
+      PGPASSWORD: ${LAB_REPLICATION_PASSWORD:?run ./lab.sh validate}
+    entrypoint: ["/bin/bash", "-ec", "pg_recvlogical -d 'host=primary dbname=replication_lab user=replicator' --slot=logical_probe --start -P pgoutput -o proto_version=1 -o publication_names=lab_pub -f -"]
+    networks: [lab]
+    profiles: [logical]
+
+networks:
+  lab:
+    name: pgmo-replication-lab_net
+
+volumes:
+  primary_data:
+    name: pgmo-replication-lab_primary${LAB_MAJOR:-18}
+  standby_data:
+    name: pgmo-replication-lab_standby${LAB_MAJOR:-18}
+  cascade_data:
+    name: pgmo-replication-lab_cascade${LAB_MAJOR:-18}

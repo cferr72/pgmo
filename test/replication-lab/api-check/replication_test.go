@@ -1,0 +1,197 @@
+package apicheck
+
+import (
+	"context"
+	"os"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/radix29/pgmo"
+)
+
+func connect(t *testing.T, env string) *pgmo.Server {
+	t.Helper()
+	dsn := os.Getenv(env)
+	if dsn == "" {
+		t.Skipf("%s is unset", env)
+	}
+	s, err := pgmo.Connect(t.Context(), pgmo.ConnectionOptions{ConnString: dsn, ApplicationName: "pg-replication-lab API validation"})
+	if err != nil {
+		t.Fatalf("connect %s: %v", env, err)
+	}
+	t.Cleanup(s.Close)
+	return s
+}
+
+func TestPrimaryReplicationAPIs(t *testing.T) {
+	s := connect(t, "PGMO_PRIMARY_DSN")
+	r, err := s.RecoveryStatus(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.InRecovery || r.CurrentLSN == 0 {
+		t.Fatalf("primary RecoveryStatus: %+v", r)
+	}
+	senders, err := s.WALSenders(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(senders) == 0 {
+		t.Fatal("primary reports no WAL senders")
+	}
+	found := false
+	logicalSender := false
+	for _, w := range senders {
+		if w.ApplicationName == "standby1" {
+			found = true
+			if w.DetailsHidden {
+				t.Errorf("admin sender details hidden: %+v", w)
+			}
+		}
+		if strings.Contains(w.ApplicationName, "pg_recvlogical") {
+			logicalSender = true
+			if w.State != "streaming" {
+				t.Errorf("logical sender state: %+v", w)
+			}
+		}
+	}
+	if !found {
+		t.Errorf("standby1 absent from WALSenders: %+v", senders)
+	}
+	if os.Getenv("PGMO_EXPECT_LOGICAL_SENDER") != "" && !logicalSender {
+		t.Errorf("active pg_recvlogical absent from WALSenders: %+v", senders)
+	}
+	if os.Getenv("PGMO_EXPECT_SYNC") != "" {
+		synchronous := false
+		for _, w := range senders {
+			if w.ApplicationName == "standby1" && w.SyncState == "sync" {
+				synchronous = true
+			}
+		}
+		if !synchronous {
+			t.Errorf("standby1 not reported synchronous: %+v", senders)
+		}
+	}
+	slots, err := s.ReplicationSlots(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, slot := range slots {
+		if slot.Name == "standby1" && (!slot.Active || slot.Type != "physical") {
+			t.Errorf("physical slot: %+v", slot)
+		}
+		if slot.Name == "logical_probe" && (slot.Type != "logical" || slot.ConfirmedFlushLSN == 0) {
+			t.Errorf("logical slot: %+v", slot)
+		}
+	}
+	if !containsSlot(slots, "standby1", "physical") || !containsSlot(slots, "logical_probe", "logical") {
+		t.Fatalf("physical/logical slots missing: %+v", slots)
+	}
+	receiver, err := s.WALReceiver(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if receiver != nil {
+		t.Fatalf("WALReceiver on a primary = %+v, want nil", receiver)
+	}
+}
+
+func TestStandbyReplicationAPIs(t *testing.T) {
+	s := connect(t, "PGMO_STANDBY_DSN")
+	r, err := s.RecoveryStatus(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !r.InRecovery || r.CurrentLSN == 0 || r.ReplayLSN == 0 {
+		t.Fatalf("standby RecoveryStatus: %+v", r)
+	}
+	w, err := s.WALReceiver(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if w == nil || w.Status != "streaming" {
+		t.Fatalf("standby WALReceiver: %+v", w)
+	}
+}
+
+func TestRestrictedRoleMasking(t *testing.T) {
+	s := connect(t, "PGMO_OBSERVER_DSN")
+	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
+	defer cancel()
+	senders, err := s.WALSenders(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(senders) == 0 {
+		t.Fatal("observer cannot see sender rows")
+	}
+	for _, w := range senders {
+		t.Logf("restricted sender pid=%d app=%q slot=%q hidden=%t", w.PID, w.ApplicationName, w.SlotName, w.DetailsHidden)
+		if !w.DetailsHidden {
+			t.Errorf("sender should mark restricted details hidden: %+v", w)
+		}
+		if w.ReplayLSN != 0 || w.ReplayLag != 0 {
+			t.Errorf("masked values are not empty: %+v", w)
+		}
+	}
+}
+
+func TestDisconnectedStandby(t *testing.T) {
+	if os.Getenv("PGMO_EXPECT_DISCONNECTED") == "" {
+		t.Skip("run through ./lab.sh validate while the standby is stopped")
+	}
+	s := connect(t, "PGMO_PRIMARY_DSN")
+	senders, err := s.WALSenders(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(senders) != 0 {
+		t.Fatalf("expected no senders after stopping the standby: %+v", senders)
+	}
+	slots, err := s.ReplicationSlots(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, slot := range slots {
+		if slot.Name == "standby1" && slot.Active {
+			t.Errorf("disconnected physical slot remains active: %+v", slot)
+		}
+	}
+	if !containsSlot(slots, "standby1", "physical") {
+		t.Fatalf("physical slot missing while disconnected: %+v", slots)
+	}
+}
+
+func TestPromotedServerAPIs(t *testing.T) {
+	dsn := os.Getenv("PGMO_PROMOTED_DSN")
+	if dsn == "" {
+		t.Skip("run through ./lab.sh validate after promotion")
+	}
+	s := connect(t, "PGMO_PROMOTED_DSN")
+	r, err := s.RecoveryStatus(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if r.InRecovery || r.CurrentLSN == 0 {
+		t.Fatalf("promoted RecoveryStatus: %+v", r)
+	}
+	if _, err := s.WALSenders(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.ReplicationSlots(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if receiver, err := s.WALReceiver(t.Context()); err != nil || receiver != nil {
+		t.Fatalf("promoted WALReceiver = %+v, %v; want nil, nil", receiver, err)
+	}
+}
+
+func containsSlot(slots []*pgmo.ReplicationSlot, name, kind string) bool {
+	for _, slot := range slots {
+		if slot.Name == name && slot.Type == kind {
+			return true
+		}
+	}
+	return false
+}
