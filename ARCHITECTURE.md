@@ -3280,6 +3280,68 @@ ready; column list and row filter applied; plain role sees no conninfo);
 list, a row filter and a schema; a `connect = false` subscription). Green on
 pg15–pg18.
 
+### pg_cron (`cron.go`)
+
+Landed P14.4. gosmo's SQL Server Agent jobs (`agent_job.go`,
+`agent_job_history.go`), replaced by pg_cron's tables and functions; the
+names are gosmo's (`Jobs`, `JobByName`, `JobRef`, `History`, `JobHistory`,
+`SearchJobHistory`, `CreateJob`, `Alter`, `SetEnabled`, `Drop`). pg_cron has
+no steps, schedules of their own, categories, operators, alerts or
+run-now: a job is one command on one schedule.
+
+- Where it is. pg_cron lives in one database per cluster
+  (`cron.database_name`; `CREATE EXTENSION` is refused elsewhere), and its
+  objects are always in schema `cron` (installed into `pg_catalog`, the
+  script creating the schema — so no schema is read, the SQL names
+  `cron.job`). `Server.Cron` reads the setting and then that database's
+  `Database.Cron`; the `cron.*` settings are superuser-only (or
+  `pg_read_all_settings`; `SettingsVisible` asks `pg_has_role`), so for
+  another role the setting reads empty and `Server.Cron` reads the
+  connected database — no other catalog names the database to such a role
+  (`pg_stat_activity` hides the launcher's `backend_type`; checked on 15
+  and 18). `Cron` reports the extension (`Installed`, `Version`), the
+  scheduler's settings, and the role's privileges asked by OID
+  (`has_schema_privilege` on `cron` — PUBLIC has no USAGE — and EXECUTE on
+  `schedule_in_database`/`alter_job`, revoked from PUBLIC by the
+  extension). `Available` refuses a missing extension (naming the database
+  it is in when known) and a version before 1.4 (`cronMinimum`: 1.4 added
+  `alter_job` and `schedule_in_database`, the two `extensionGates`
+  entries, written `cron.alter_job()` as the gate's relation may now name
+  its schema). No USAGE is not a refusal: the server's `42501` is.
+  `CronRef` reads unchecked.
+- `Cron.Jobs` / `JobByID` / `JobByName` / `JobRef(id)`: `cron.job` with each
+  job's latest run — `max(runid)` per job, grouped, joined back on the
+  primary key (no per-row subquery; `job_run_details` has no index on
+  `jobid`). `jobname` was `name` in 1.4, so it is cast to text. A name is
+  unique per user only: `JobByName` tells two users' jobs apart for a
+  superuser (`ErrAmbiguous`). Row-level security keeps a non-superuser to
+  its own jobs and runs.
+- `CronJob.History` / `Cron.JobHistory` / `SearchJobHistory`
+  (`CronJobHistoryFilter`: job, start-time bounds, statuses, max; newest
+  first by `runid`, 100 by default): `cron.job_run_details`, the job's
+  name joined from `cron.job`. `CronRunStatus` keeps pg_cron's strings
+  (`starting`, `connecting`, `sending`, `running`, `succeeded`, `failed`).
+- Writes, every value bound, the job named by id: `CreateJob` —
+  `cron.schedule(schedule, command)` unnamed, `cron.schedule(name, …)`
+  named, `cron.schedule_in_database` for a job naming its database or user
+  or created inactive — through `execScanIn` (`script.go`: `execIn` that
+  reads the returned job id once, never retried), read back by `JobByID`;
+  a name scheduled again replaces that user's job in place (pg_cron's
+  rule). `Alter` (`CronJobChanges`) is one `cron.alter_job` with named
+  arguments; `SetEnabled` its `active`; `Drop` is `cron.unschedule(id)`.
+  pg_cron reports a missing job or another's as `XX000`, so those
+  refusals have no predicate. pg_cron has no rename.
+
+Tests: `cron_test.go` (pgmotest: every field, the refusals and their
+messages, ambiguity, filters bound, the exact statement of each write
+form); `TestLiveCron` (named, unnamed and inactive jobs in another
+database, the rescheduled name keeping its id, alter through a Ref, a
+`1 seconds` job's run read back through each history read, a plain role
+refused by the server and, granted USAGE, seeing none of the others' jobs
+and refused `alter_job`; every job unscheduled and its runs deleted);
+`sweepCron` in the version sweep (the sweep's own inactive job). Green on
+pg15–pg18.
+
 ### Version sweep (`live_versionsweep_test.go`)
 
 gosmo's `TestLiveVersionSweep`, landed P3.8: call every read pgmo sends

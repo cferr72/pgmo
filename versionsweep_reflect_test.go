@@ -59,6 +59,9 @@ var sweptTypes = map[string]reflect.Type{
 
 	"StatStatements": reflect.TypeFor[*StatStatements](),
 
+	"Cron":    reflect.TypeFor[*Cron](),
+	"CronJob": reflect.TypeFor[*CronJob](),
+
 	"Publication":  reflect.TypeFor[*Publication](),
 	"Subscription": reflect.TypeFor[*Subscription](),
 
@@ -92,6 +95,9 @@ var sweepSkip = map[string]string{
 	"Server.AlterSystemResetAll": "ALTER SYSTEM RESET ALL",
 	"Server.ReloadConfiguration": "SELECT pg_reload_conf()",
 
+	// pg_cron (cron.go, P14.4).
+	"CronJob.Drop": "SELECT cron.unschedule(id)",
+
 	// Maintenance (maintenance.go, P6.6).
 	"Database.Cluster":       "CLUSTER",
 	"Database.ReindexSystem": "REINDEX SYSTEM",
@@ -116,6 +122,12 @@ var sweepNotReads = map[string]string{
 	"Setting.AlterSystemSet": "ALTER SYSTEM SET",
 	// Its reads are ConfigLoadTime's, swept on its own.
 	"Server.ReloadConfigurationAndWait": "SELECT pg_reload_conf(), then polls pg_conf_load_time()",
+
+	// pg_cron writes (cron.go, P14.4): CreateJob's read-back is JobByID,
+	// swept on its own.
+	"Cron.CreateJob":     "SELECT cron.schedule(…), read back by JobByID",
+	"CronJob.Alter":      "SELECT cron.alter_job(…)",
+	"CronJob.SetEnabled": "SELECT cron.alter_job(…, active => …)",
 
 	// Signals (activity.go, P6.1).
 	"StatStatements.Reset":    "SELECT pg_stat_statements_reset(…)",
@@ -481,6 +493,15 @@ var sweepReaders = map[string]string{
 	"Database.StatStatements": "Database.StatStatements",
 	"StatStatements.Top":      "StatStatements.Top",
 
+	// pg_cron (P14.4): the setup reads, the listing, by id and by name,
+	// and the history search every history read goes through.
+	"Server.Cron":           "Server.Cron",
+	"Database.Cron":         "Database.Cron",
+	"Cron.Jobs":             "Cron.Jobs",
+	"Cron.JobByID":          "Cron.JobByID",
+	"Cron.JobByName":        "Cron.JobByName",
+	"Cron.SearchJobHistory": "Cron.SearchJobHistory",
+
 	// The server log (P6.4): the settings, the listing and a read.
 	"Server.ServerLog": "Server.ServerLog",
 	"Server.LogFiles":  "Server.LogFiles",
@@ -772,6 +793,18 @@ var sweepMustCall = []string{
 	// its text.
 	"Database.StatStatements",
 	"StatStatements.Top",
+
+	// pg_cron (P14.4), by hand and reflectively: the setup of the cron
+	// database (Server.Cron) and of the scratch one, and on the sweep's own
+	// inactive job the listing, by id and by name, and each history read.
+	"Server.Cron",
+	"Database.Cron",
+	"Cron.Jobs",
+	"Cron.JobByID",
+	"Cron.JobByName",
+	"Cron.JobHistory",
+	"Cron.SearchJobHistory",
+	"CronJob.History",
 
 	// The server log (P6.4), by hand: the settings, the listing and a read
 	// of the newest file, head and tail.

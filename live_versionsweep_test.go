@@ -407,6 +407,7 @@ func TestLiveVersionSweep(t *testing.T) {
 			sweepReplication(sw, slot)
 			sweepLogicalReplication(sw, db)
 			sweepStatStatements(sw)
+			sweepCron(sw, scratch)
 			sweepServerLog(sw)
 			sweepExplain(sw, db)
 			sweepMaintenanceChecks(sw, db)
@@ -2461,6 +2462,105 @@ func sweepStatStatements(sw *sweep) {
 		}
 		return nil
 	})
+}
+
+// sweepCron drives pg_cron (P14.4): the setup of the cron database, read
+// by the connected role, and on a job of the sweep's own — scheduled
+// inactive, so it never runs, and unscheduled when the subtest ends — the
+// listing, the reads by id and by name and the history reads. Where pg_cron
+// cannot be read (not installed, older than 1.4, no USAGE on schema cron —
+// the plain role, which also cannot read cron.database_name and so reads the
+// scratch database) the reads report as refused.
+func sweepCron(sw *sweep, instance string) {
+	var c *Cron
+	sw.call("Server.Cron", func(ctx context.Context) error {
+		var err error
+		c, err = sw.srv.Cron(ctx)
+		return err
+	})
+	usable := func() error {
+		switch {
+		case c == nil:
+			return fmt.Errorf("no setup read")
+		case c.Available() != nil:
+			return refusalf(ErrUnsupportedVersion, "%v", c.Available()) // counted as refused, not failed
+		case !c.CanRead:
+			return refusalf(ErrUnsupportedVersion, "pg_cron in %q: no USAGE on schema cron", c.Database().Name)
+		}
+		return nil
+	}
+	var job *CronJob
+	if usable() == nil && sw.role == "" && c.CanScheduleInDatabase {
+		j, err := c.CreateJob(sw.ctx, CreateCronJobRequest{Name: fmt.Sprintf("pgmo_sweep_%d", time.Now().UnixNano()),
+			Schedule: "0 0 1 1 *", Command: "SELECT 1", Inactive: true})
+		if err != nil {
+			sw.t.Errorf("schedule the sweep's pg_cron job: %v", err)
+		} else {
+			job = j
+			sw.t.Cleanup(func() {
+				if err := j.Drop(context.Background()); err != nil {
+					sw.t.Errorf("unschedule the sweep's pg_cron job: %v", err)
+				}
+			})
+		}
+	}
+	withJob := func(fn func(ctx context.Context) error) func(ctx context.Context) error {
+		return func(ctx context.Context) error {
+			if err := usable(); err != nil {
+				return err
+			}
+			if job == nil {
+				return refusalf(ErrUnsupportedVersion, "no job of the sweep's own (the plain role, or no EXECUTE on cron.schedule_in_database)")
+			}
+			return fn(ctx)
+		}
+	}
+	if usable() == nil {
+		sw.reflectSweep("Cron", instance, c)
+	}
+	sw.call("Cron.Jobs", func(ctx context.Context) error {
+		if err := usable(); err != nil {
+			return err
+		}
+		_, err := c.Jobs(ctx)
+		return err
+	})
+	sw.call("Cron.JobByID", withJob(func(ctx context.Context) error {
+		j, err := c.JobByID(ctx, job.JobID)
+		if err == nil && j.Name != job.Name {
+			err = fmt.Errorf("job %d is named %q, want %q", job.JobID, j.Name, job.Name)
+		}
+		return err
+	}))
+	sw.call("Cron.JobByName", withJob(func(ctx context.Context) error {
+		_, err := c.JobByName(ctx, job.Name)
+		return err
+	}))
+	sw.call("Cron.JobHistory", func(ctx context.Context) error {
+		if err := usable(); err != nil {
+			return err
+		}
+		_, err := c.JobHistory(ctx, 5)
+		return err
+	})
+	sw.call("Cron.SearchJobHistory(every filter)", func(ctx context.Context) error {
+		if err := usable(); err != nil {
+			return err
+		}
+		_, err := c.SearchJobHistory(ctx, CronJobHistoryFilter{JobID: 1, Since: time.Now().Add(-time.Hour), Until: time.Now(),
+			Statuses: []CronRunStatus{CronRunFailed, CronRunSucceeded}, Max: 5})
+		return err
+	})
+	sw.call("CronJob.History", withJob(func(ctx context.Context) error {
+		runs, err := job.History(ctx, 0)
+		if err == nil && len(runs) != 0 {
+			err = fmt.Errorf("an inactive job has %d runs", len(runs))
+		}
+		return err
+	}))
+	if job != nil {
+		sw.reflectSweep("CronJob", instance, job)
+	}
 }
 
 // sweepServerLog drives the server log (P6.4): the settings, the listing

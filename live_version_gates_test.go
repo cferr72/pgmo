@@ -34,6 +34,9 @@ var errRollback = errors.New("rollback")
 // has an argument named column.
 func catalogHas(t *testing.T, ctx context.Context, pool queryRower, schema, relation, column string) bool {
 	t.Helper()
+	if sch, rel, ok := strings.Cut(relation, "."); ok {
+		schema, relation = sch, rel // pg_cron's: its objects are not in its extension schema
+	}
 	if fn, ok := strings.CutSuffix(relation, "()"); ok {
 		return functionHasArgument(t, ctx, pool, schema, fn, column)
 	}

@@ -249,6 +249,28 @@ func (s *Server) execIn(ctx context.Context, name, stmt string, args ...any) (pg
 	return tag, err
 }
 
+// execScanIn is execIn for a write that reads a value back — a SELECT of a
+// function with effects (cron.schedule's job id): under WithScript it
+// captures stmt and scans nothing, leaving dest as it was; otherwise it runs
+// stmt once on database name, never retried (execScan), and scans its one
+// row into dest. Its error is unwrapped, as execIn's.
+func (s *Server) execScanIn(ctx context.Context, name, stmt string, args []any, dest ...any) error {
+	q, err := s.onDatabase(ctx, name)
+	if err != nil {
+		return err
+	}
+	if captured, err := s.capture(ctx, name, stmt, args); captured || err != nil {
+		return err
+	}
+	bctx, release := s.bound(ctx)
+	defer release()
+	if err := execScan(bctx, q, stmt, args, dest...); err != nil {
+		return err
+	}
+	s.observe(ctx, name, stmt, args)
+	return nil
+}
+
 // execOn runs stmt once on q, bounded by the Server's lifetime, so Close
 // cancels a long write (CREATE INDEX) instead of waiting for it.
 func (s *Server) execOn(ctx context.Context, q Querier, stmt string, args []any) (pgconn.CommandTag, error) {

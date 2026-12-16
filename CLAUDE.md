@@ -154,7 +154,10 @@ Module `github.com/radix29/pgmo`, MIT.
   `Publications`, `PublicationByName`, `PublicationRef` and a publication's
   `Tables`/`PublishedTables`/`Schemas`, `Subscriptions` (Server and
   Database), `SubscriptionByName`, `SubscriptionRef`, `Subscription.Tables`,
-  `SubscriptionWorkers`, `SubscriptionStats` in `logical_replication.go`).
+  `SubscriptionWorkers`, `SubscriptionStats` in `logical_replication.go`;
+  P14.4's `Server.Cron`, `Database.Cron`/`CronRef`, `Cron.Jobs`/`JobByID`/
+  `JobByName`/`JobRef`, the history reads and `CreateJob`, `CronJob.Alter`/
+  `SetEnabled`/`Drop` in `cron.go`, `execScanIn` in `script.go`).
   The plan for pgmo *and* pgMS is
   `~/go/pgms/docs/PLAN.md` (`docs/PLAN.md` here points to it); pgmo owns
   phases P1–P6 and shares P14–P16.

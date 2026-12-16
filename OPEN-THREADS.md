@@ -41,7 +41,8 @@ Since 2026-11-20 every lab cluster preloads `pg_stat_statements` and `pg_cron`
 and runs `wal_level = logical` (`PLAN.md` § Lab gaps). The
 `pg_stat_statements` extension version differs by major (1.10 on 15/16, 1.11 on
 17, 1.12 on 18): gate its columns on the extension version, not only the
-server version. There is still no physical standby, so the standby side of
+server version. pg_cron (P14.4) is 1.6 everywhere, so its 1.4 and 1.5
+reads are checked against the update scripts only. There is still no physical standby, so the standby side of
 replication is fake-tested only — `WALReceiver`'s row, `WALSenders`' rows,
 `RecoveryStatus` on a standby (P14.1) —, as are the transient subscription
 workers (table synchronization, parallel apply) and non-zero

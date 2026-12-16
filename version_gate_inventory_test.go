@@ -277,7 +277,7 @@ var statementGates = []statementGate{
 // server's — see extensionAtLeast. Versions are the extension's own.
 type extensionGate struct {
 	extension string
-	relation  string // in the extension's schema, which is wherever it was created
+	relation  string // in the extension's schema, which is wherever it was created; "schema.relation" names another
 	column    string
 	since     string // "": present in every version a supported server ships
 	until     string // "": still present
@@ -334,6 +334,12 @@ var extensionGates = []extensionGate{
 	{"amcheck", "verify_heapam()", "check_toast", "1.3", "", "the function is 1.3's"},
 	{"amcheck", "bt_index_check()", "checkunique", "1.4", "", ""},
 	{"amcheck", "bt_index_parent_check()", "checkunique", "1.4", "", ""},
+
+	// pg_cron is installed into pg_catalog but creates its objects in schema
+	// cron. Its minimum read (cronMinimum) is 1.4, which added the two
+	// functions below (pg_cron--1.3--1.4.sql); 15–18 ship 1.6 on the lab.
+	{"pg_cron", "cron.alter_job()", "job_id", "1.4", "", "the function is 1.4's"},
+	{"pg_cron", "cron.schedule_in_database()", "job_name", "1.4", "", "the function is 1.4's"},
 }
 
 // supportedVersions are the releases a gate may name: above the floor (a gate

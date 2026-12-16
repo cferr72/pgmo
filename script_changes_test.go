@@ -77,6 +77,8 @@ func scriptChanges(s *pgmo.Server) map[string]scriptChange {
 	mv := d.MaterializedViewRef("app", "mv")
 	pol := d.PolicyRef("app", "t", "p")
 	pss := d.StatStatementsRef("public")
+	cron := d.CronRef()
+	job := cron.JobRef(7)
 	setting := s.SettingRef("work_mem")
 	pr := d.ProcedureRef("app", "p", nil)
 	r := s.RoleRef("r")
@@ -365,6 +367,17 @@ func scriptChanges(s *pgmo.Server) map[string]scriptChange {
 		"StatStatements.Reset": {pss, func(ctx context.Context) error {
 			return pss.Reset(ctx, pgmo.StatementReset{QueryID: 7, MinMaxOnly: true})
 		}},
+
+		// pg_cron
+		"Cron.CreateJob": {nil, func(ctx context.Context) error {
+			h, err := cron.CreateJob(ctx, pgmo.CreateCronJobRequest{Name: "nj", Schedule: "@daily", Command: "SELECT 1", Inactive: true})
+			return created(h, err, "nj")
+		}},
+		"CronJob.Alter": {job, func(ctx context.Context) error {
+			return job.Alter(ctx, pgmo.CronJobChanges{Schedule: new("@hourly"), Command: new("SELECT 2"), Active: new(false)})
+		}},
+		"CronJob.SetEnabled": {job, func(ctx context.Context) error { return job.SetEnabled(ctx, false) }},
+		"CronJob.Drop":       {job, func(ctx context.Context) error { return job.Drop(ctx) }},
 
 		// Server
 		"Server.CancelBackend": {nil, func(ctx context.Context) error {
