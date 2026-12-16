@@ -40,6 +40,7 @@ class LabTests(unittest.TestCase):
         for token in (
             "TestPrimaryReplicationAPIs", "TestStandbyReplicationAPIs",
             "TestLiveLogicalReplication", "TestAsynchronousReplicationAPI",
+            "TestWALSenderLagValidityForMonitor",
             "TestSynchronousReplicationAPI", "TestCascadeReplicationAPI",
             "TestDisconnectedStandby", "TestPromotedServerAPIs",
         ):
@@ -109,7 +110,10 @@ class LabTests(unittest.TestCase):
                 self.assertIn("port=56418", env["PGMO_PRIMARY_DSN"])
                 self.assertIn("port=56419", env["PGMO_STANDBY_DSN"])
                 self.assertIn("port=56420", env["PGMO_CASCADE_DSN"])
+                self.assertIn("user=lab_monitor", env["PGMO_MONITOR_DSN"])
+                self.assertIn("port=56418", env["PGMO_MONITOR_DSN"])
                 self.assertIn("56418", lab.PGPASS_FILE.read_text())
+                self.assertIn("lab_monitor", lab.PGPASS_FILE.read_text())
             finally:
                 restore_lab_root(previous)
 

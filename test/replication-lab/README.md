@@ -45,7 +45,10 @@ logical subscription.
 - Logical decoding slot and sender plus pgmo's publication/subscription APIs.
 - Asynchronous and synchronous (`remote_apply`) streaming.
 - Cascading standby receiver state.
-- Restricted-role visibility and masked sender fields.
+- `pg_monitor` sees valid WAL sender lag measurements after WAL activity;
+  bounded polling avoids assuming a particular sample time or duration.
+- Restricted-role visibility and masked sender fields, including invalid lag
+  flags.
 - Standby disconnect, retained physical slot, reconnect and promotion.
 
 The lab binds only to `127.0.0.1` on ports 55418–55420 by default and uses a

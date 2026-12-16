@@ -96,6 +96,7 @@ def write_client_files(values: dict[str, str]) -> None:
             (values["PRIMARY_PORT"], "postgres", "LAB_SUPERUSER_PASSWORD"),
             (values["STANDBY_PORT"], "postgres", "LAB_SUPERUSER_PASSWORD"),
             (values["CASCADE_PORT"], "postgres", "LAB_SUPERUSER_PASSWORD"),
+            (values["PRIMARY_PORT"], "lab_monitor", "LAB_MONITOR_PASSWORD"),
             (values["PRIMARY_PORT"], "lab_observer", "LAB_OBSERVER_PASSWORD"),
         )
     ]
@@ -119,6 +120,7 @@ def client_env() -> dict[str, str]:
     env.update({
         "PGMO_PRIMARY_DSN": f"host=127.0.0.1 port={values['PRIMARY_PORT']} user=postgres dbname=replication_lab",
         "PGMO_STANDBY_DSN": f"host=127.0.0.1 port={values['STANDBY_PORT']} user=postgres dbname=replication_lab",
+        "PGMO_MONITOR_DSN": f"host=127.0.0.1 port={values['PRIMARY_PORT']} user=lab_monitor dbname=replication_lab",
         "PGMO_OBSERVER_DSN": f"host=127.0.0.1 port={values['PRIMARY_PORT']} user=lab_observer dbname=replication_lab",
         "PGMO_CASCADE_DSN": f"host=127.0.0.1 port={values['CASCADE_PORT']} user=postgres dbname=replication_lab",
         "PGMO_PROMOTED_DSN": f"host=127.0.0.1 port={values['STANDBY_PORT']} user=postgres dbname=replication_lab",
@@ -222,7 +224,7 @@ def validate() -> int:
             raise RuntimeError(f"{name}: {result}")
 
     check("real pgmo primary/standby APIs and restricted role", lambda: run_api(
-        "^(TestPrimaryReplicationAPIs|TestStandbyReplicationAPIs|TestRestrictedRoleMasking|TestAsynchronousReplicationAPI)$"))
+        "^(TestPrimaryReplicationAPIs|TestStandbyReplicationAPIs|TestRestrictedRoleMasking|TestWALSenderLagValidityForMonitor|TestAsynchronousReplicationAPI)$"))
 
     def logical_api() -> str:
         compose("--profile", "logical", "up", "-d", "logical-sender", timeout=60)

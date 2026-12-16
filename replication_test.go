@@ -86,16 +86,20 @@ func TestRecoveryStatus(t *testing.T) {
 var walSenderTypes = types(one(pgtype.Int4OID), one(pgtype.OIDOID), txt(4), one(pgtype.Int4OID), tz(1), i8(1), txt(5),
 	f8(3), one(pgtype.Int4OID), txt(1), tz(1), txt(1), one(pgtype.BoolOID), txt(1), tz(1))
 
+func walSenderRow(t0 time.Time, pid int32, app string, writeLag, flushLag, replayLag any) []any {
+	return []any{pid, uint32(10), "replicator", app, "10.0.0.2", app + ".lan", int32(5432), t0, int64(777), "streaming",
+		"1/40", "1/30", "1/20", "1/10", writeLag, flushLag, replayLag, int32(1), "sync", t0.Add(time.Second), app + "_slot", false, "1/50", t0.Add(2 * time.Second)}
+}
+
 // WALSenders fills every field, joins the sender's slot, and a hidden row's
 // withheld fields stay empty.
 func TestWALSenders(t *testing.T) {
 	t0 := time.Date(2026, 12, 16, 10, 0, 0, 0, time.Local)
 	f := pgmotest.New(t)
 	f.On("pg_stat_replication", rowsOf(walSenderTypes,
-		[]any{int32(100), uint32(10), "replicator", "standby1", "10.0.0.2", "standby1.lan", int32(5432), t0, int64(777), "streaming",
-			"1/40", "1/30", "1/20", "1/10", 1.5, 2.0, 3.0, int32(1), "sync", t0.Add(time.Second), "standby1_slot", false, "1/50", t0.Add(2 * time.Second)},
+		walSenderRow(t0, 100, "standby1", 1.5, 2.0, 3.0),
 		[]any{int32(101), uint32(10), "replicator", "standby2", "", "", int32(0), t0, int64(0), "",
-			nil, nil, nil, nil, 0.0, 0.0, 0.0, int32(0), "", nil, "", true, "1/50", t0.Add(2 * time.Second)}))
+			nil, nil, nil, nil, nil, nil, nil, int32(0), "", nil, "", true, "1/50", t0.Add(2 * time.Second)}))
 	got, err := f.Server().WALSenders(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -107,7 +111,8 @@ func TestWALSenders(t *testing.T) {
 	want := pgmo.WALSender{PID: 100, RoleOID: 10, Role: "replicator", ApplicationName: "standby1",
 		ClientAddr: "10.0.0.2", ClientHostname: "standby1.lan", ClientPort: 5432, BackendStart: t0, BackendXmin: 777, State: "streaming",
 		SentLSN: 0x1_00000040, WriteLSN: 0x1_00000030, FlushLSN: 0x1_00000020, ReplayLSN: 0x1_00000010,
-		WriteLag: 1500 * time.Microsecond, FlushLag: 2 * ms, ReplayLag: 3 * ms, SyncPriority: 1, SyncState: "sync",
+		WriteLag: 1500 * time.Microsecond, FlushLag: 2 * ms, ReplayLag: 3 * ms,
+		WriteLagValid: true, FlushLagValid: true, ReplayLagValid: true, SyncPriority: 1, SyncState: "sync",
 		ReplyTime: t0.Add(time.Second), SlotName: "standby1_slot", CurrentLSN: 0x1_00000050, SampledAt: t0.Add(2 * time.Second)}
 	if *got[0] != want {
 		t.Errorf("sender = %+v\nwant     %+v", *got[0], want)
@@ -116,9 +121,58 @@ func TestWALSenders(t *testing.T) {
 		t.Errorf("ReplayLagBytes = %d, want 64", b)
 	}
 	hidden := got[1]
-	if !hidden.DetailsHidden || hidden.SentLSN != 0 || hidden.ReplayLSN != 0 || !hidden.ReplyTime.IsZero() || hidden.ReplayLagBytes() != 0 {
+	if !hidden.DetailsHidden || hidden.SentLSN != 0 || hidden.ReplayLSN != 0 || !hidden.ReplyTime.IsZero() || hidden.ReplayLagBytes() != 0 ||
+		hidden.WriteLagValid || hidden.FlushLagValid || hidden.ReplayLagValid || hidden.WriteLag != 0 || hidden.FlushLag != 0 || hidden.ReplayLag != 0 {
 		t.Errorf("hidden sender = %+v", *hidden)
 	}
+}
+
+func TestWALSenderLagValidityTransitions(t *testing.T) {
+	t0 := time.Date(2026, 12, 16, 10, 0, 0, 0, time.UTC)
+	rows := [][]any{
+		walSenderRow(t0, 100, "standby1", nil, nil, nil),
+		walSenderRow(t0, 100, "standby1", 0.0, 0.001, 1.5),
+		walSenderRow(t0, 100, "standby1", nil, 0.001, 2500.0),
+		walSenderRow(t0, 100, "standby1", 0.001, nil, 0.0),
+		walSenderRow(t0, 100, "standby1", 0.0, 1.5, nil),
+		walSenderRow(t0, 100, "standby1", nil, nil, nil),
+	}
+	read := 0
+	f := pgmotest.New(t)
+	f.On("pg_stat_replication", func(q pgmotest.Query) pgmotest.Result {
+		if read >= len(rows) {
+			return rowsOf(walSenderTypes)(q)
+		}
+		row := rows[read]
+		read++
+		return rowsOf(walSenderTypes, row)(q)
+	})
+	s := f.Server()
+	check := func(want pgmo.WALSender) {
+		t.Helper()
+		got, err := s.WALSenders(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(got) != 1 {
+			t.Fatalf("WALSenders returned %d rows, want 1", len(got))
+		}
+		w := got[0]
+		if w.WriteLag != want.WriteLag || w.FlushLag != want.FlushLag || w.ReplayLag != want.ReplayLag ||
+			w.WriteLagValid != want.WriteLagValid || w.FlushLagValid != want.FlushLagValid || w.ReplayLagValid != want.ReplayLagValid {
+			t.Errorf("lags = (%v,%t) (%v,%t) (%v,%t), want (%v,%t) (%v,%t) (%v,%t)",
+				w.WriteLag, w.WriteLagValid, w.FlushLag, w.FlushLagValid, w.ReplayLag, w.ReplayLagValid,
+				want.WriteLag, want.WriteLagValid, want.FlushLag, want.FlushLagValid, want.ReplayLag, want.ReplayLagValid)
+		}
+	}
+	check(pgmo.WALSender{}) // Idle: all SQL NULL, preserving zero duration defaults.
+	check(pgmo.WALSender{WriteLagValid: true, FlushLag: time.Microsecond, FlushLagValid: true,
+		ReplayLag: 1500 * time.Microsecond, ReplayLagValid: true}) // Active: measured zero, microsecond and millisecond values.
+	check(pgmo.WALSender{FlushLag: time.Microsecond, FlushLagValid: true,
+		ReplayLag: 2500 * time.Millisecond, ReplayLagValid: true}) // Independent NULL and a positive duration.
+	check(pgmo.WALSender{WriteLag: time.Microsecond, WriteLagValid: true, ReplayLagValid: true})       // Flush only is NULL.
+	check(pgmo.WALSender{WriteLagValid: true, FlushLag: 1500 * time.Microsecond, FlushLagValid: true}) // Replay only is NULL.
+	check(pgmo.WALSender{})                                                                            // Active-to-idle clears prior values instead of retaining stale durations.
 }
 
 var replicationSlotTypes = types(txt(3), one(pgtype.OIDOID), txt(1), one(pgtype.BoolOID), one(pgtype.BoolOID), one(pgtype.Int4OID),
