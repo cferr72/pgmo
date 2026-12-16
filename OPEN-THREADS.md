@@ -305,7 +305,9 @@ scripter (P5.1) writes a note for a member, never the member's DDL;
   gossms's does. A pane over hundreds of databases may want one read of
   every size it may see (`CASE WHEN has_database_privilege(oid, 'CONNECT')
   OR pg_has_role('pg_read_all_stats', 'USAGE') THEN pg_database_size(oid)
-  END`). Tables have `Database.TableSizes`.
+  END`). Tables, materialized views and schemas have
+  `Database.TableSizes`, `MaterializedViewSizes`, `SchemaSizes`; a
+  relation's indexes `IndexSizes`.
 - **A partitioned table's size is its own (0)**, in `Table.Size` and
   `TableSizes` alike: summing its partitions is `pg_partition_tree` per
   partitioned table, a subquery per row the listing rule forbids. Add a

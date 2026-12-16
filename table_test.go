@@ -40,6 +40,8 @@ var (
 		pgtype.TextOID, pgtype.TextOID, pgtype.TextOID}
 	childTypes = []uint32{pgtype.OIDOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.BoolOID}
 	sizeTypes  = []uint32{pgtype.Int8OID, pgtype.Int8OID, pgtype.Int8OID}
+	// indexSizeTypes is indexSizesQuery's row: OID, name, size.
+	indexSizeTypes = []uint32{pgtype.OIDOID, pgtype.TextOID, pgtype.Int8OID}
 )
 
 // A partition as pg18 answered for the live test's fixture, with every
@@ -226,6 +228,7 @@ func TestTableRef(t *testing.T) {
 		"Policies":    func() error { _, err := tb.Policies(ctx); return err },
 		"Children":    func() error { _, err := tb.Children(ctx); return err },
 		"Size":        func() error { _, err := tb.Size(ctx); return err },
+		"IndexSizes":  func() error { _, err := tb.IndexSizes(ctx); return err },
 	} {
 		if err := read(); !errors.Is(err, pgmo.ErrHandleNotLoaded) || !strings.Contains(err.Error(), "app.kid") ||
 			!strings.HasPrefix(err.Error(), "pgmo: ") {
@@ -260,6 +263,8 @@ var partReads = []partRead{
 		func(ctx context.Context, t *pgmo.Table) error { _, err := t.Children(ctx); return err }},
 	{"Size", "pg_catalog.pg_table_size(c.oid)", "read size of table app.kid", sizeTypes,
 		func(ctx context.Context, t *pgmo.Table) error { _, err := t.Size(ctx); return err }},
+	{"IndexSizes", "pg_catalog.pg_table_size(i.indexrelid)", "read index sizes of table app.kid", indexSizeTypes,
+		func(ctx context.Context, t *pgmo.Table) error { _, err := t.IndexSizes(ctx); return err }},
 }
 
 // Every read of a part goes to the table's database, keyed by its OID bound

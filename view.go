@@ -424,6 +424,20 @@ func (m *MaterializedView) Indexes(ctx context.Context) ([]*Index, error) {
 	return scanRows(ctx, q, "list indexes of materialized view "+m.QualifiedName(), scanIndex, indexesQuery, m.OID)
 }
 
+// IndexSizes reads the size on disk of each of the materialized view's
+// indexes, as Table.IndexSizes does. A MaterializedViewRef is refused
+// (ErrHandleNotLoaded).
+func (m *MaterializedView) IndexSizes(ctx context.Context) ([]*IndexSize, error) {
+	if err := m.requireLoaded("read index sizes of materialized view"); err != nil {
+		return nil, err
+	}
+	q, err := m.db.server.onDatabase(ctx, m.db.Name)
+	if err != nil {
+		return nil, err
+	}
+	return scanRows(ctx, q, "read index sizes of materialized view "+m.QualifiedName(), scanIndexSize, indexSizesQuery, m.OID)
+}
+
 // Size reads the materialized view's size on disk, as a table's is read
 // (Table.Size): its data with its TOAST table, its indexes, their total.
 // Any role may read it; one dropped since it was read is ErrNotFound.
@@ -439,4 +453,12 @@ func (m *MaterializedView) Size(ctx context.Context) (TableSize, error) {
 	err = queryRowScan(ctx, q, tableSizeQuery, []any{m.OID}, &s.Data, &s.Indexes, &s.Total)
 	return foundRow(s, err, notFoundf("pgmo: materialized view %s not found in database %q", m.QualifiedName(), m.db.Name),
 		"read size of materialized view "+m.QualifiedName())
+}
+
+// MaterializedViewSizes reads the size on disk of every materialized view f
+// keeps, in schema and name order: MaterializedView.Size for a whole
+// listing in one round trip, as TableSizes is Table.Size's. Any role may
+// read it; f compares as MaterializedViews' does.
+func (d *Database) MaterializedViewSizes(ctx context.Context, f ObjectFilter) ([]*TableSizeRow, error) {
+	return d.relationSizes(ctx, f, "('m')", "materialized view")
 }

@@ -622,6 +622,13 @@ func sweepSchemas(sw *sweep, db *Database) {
 		}
 		return check(ss[0])
 	})
+	sw.call("Database.SchemaSizes(app)", func(ctx context.Context) error {
+		ss, err := db.SchemaSizes(ctx, ObjectFilter{Name: []TextCriterion{{TextEquals, "app"}}})
+		if err == nil && (len(ss) != 1 || ss[0].OID == 0 || ss[0].Name != "app" || ss[0].Size <= 0) {
+			err = fmt.Errorf("%d schemas: want app alone, with an OID and a size", len(ss))
+		}
+		return err
+	})
 	sw.call("Database.SchemaByName(app)", func(ctx context.Context) error {
 		s, err := db.SchemaByName(ctx, "app")
 		if err != nil {
@@ -726,6 +733,17 @@ func sweepTables(sw *sweep, db *Database) {
 		xs, err := t.Indexes(ctx)
 		if err == nil && (len(xs) != 2 || xs[0].Name != "child_parent" || !slices.Equal(xs[0].IncludedColumns, []string{"note"})) {
 			err = fmt.Errorf("%d indexes: want child_parent INCLUDE (note) and the key's", len(xs))
+		}
+		return err
+	})
+	sw.call("Table.IndexSizes(app.child)", func(ctx context.Context) error {
+		t, err := byName(ctx, "child")
+		if err != nil {
+			return err
+		}
+		xs, err := t.IndexSizes(ctx)
+		if err == nil && (len(xs) != 2 || xs[0].Name != "child_parent" || xs[0].OID == 0 || xs[0].Size <= 0) {
+			err = fmt.Errorf("%d index sizes: want child_parent's first, sized", len(xs))
 		}
 		return err
 	})
@@ -948,6 +966,25 @@ func sweepViews(sw *sweep, db *Database) {
 		xs, err := m.Indexes(ctx)
 		if err == nil && (len(xs) != 1 || xs[0].Name != "parent_totals_n" || !xs[0].Unique) {
 			err = fmt.Errorf("%d indexes: want the unique parent_totals_n", len(xs))
+		}
+		return err
+	})
+	sw.call("MaterializedView.IndexSizes(app.parent_totals)", func(ctx context.Context) error {
+		m, err := db.MaterializedViewByName(ctx, "app", "parent_totals")
+		if err != nil {
+			return err
+		}
+		xs, err := m.IndexSizes(ctx)
+		if err == nil && (len(xs) != 1 || xs[0].Name != "parent_totals_n" || xs[0].Size <= 0) {
+			err = fmt.Errorf("%d index sizes: want parent_totals_n, sized", len(xs))
+		}
+		return err
+	})
+	sw.call("Database.MaterializedViewSizes(app)", func(ctx context.Context) error {
+		rows, err := db.MaterializedViewSizes(ctx, ObjectFilter{Schema: []TextCriterion{{TextEquals, "app"}}})
+		if err == nil && (len(rows) != 1 || rows[0].Name != "parent_totals" || rows[0].Data <= 0 || rows[0].Indexes <= 0 ||
+			rows[0].Total != rows[0].Data+rows[0].Indexes) {
+			err = fmt.Errorf("%d rows: want app.parent_totals alone, data and an index, Total their sum", len(rows))
 		}
 		return err
 	})

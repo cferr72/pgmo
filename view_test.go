@@ -286,11 +286,12 @@ func TestViewRefs(t *testing.T) {
 	}
 	ctx := t.Context()
 	for name, read := range map[string]func() error{
-		"View.Columns":             func() error { _, err := v.Columns(ctx); return err },
-		"View.Triggers":            func() error { _, err := v.Triggers(ctx); return err },
-		"MaterializedView.Columns": func() error { _, err := m.Columns(ctx); return err },
-		"MaterializedView.Indexes": func() error { _, err := m.Indexes(ctx); return err },
-		"MaterializedView.Size":    func() error { _, err := m.Size(ctx); return err },
+		"View.Columns":                func() error { _, err := v.Columns(ctx); return err },
+		"View.Triggers":               func() error { _, err := v.Triggers(ctx); return err },
+		"MaterializedView.Columns":    func() error { _, err := m.Columns(ctx); return err },
+		"MaterializedView.Indexes":    func() error { _, err := m.Indexes(ctx); return err },
+		"MaterializedView.Size":       func() error { _, err := m.Size(ctx); return err },
+		"MaterializedView.IndexSizes": func() error { _, err := m.IndexSizes(ctx); return err },
 	} {
 		want := "app.totals"
 		if strings.HasPrefix(name, "View.") {
@@ -338,6 +339,11 @@ func TestViewPartReadsRouteAndWrap(t *testing.T) {
 		{"MaterializedView.Size", "pg_catalog.pg_table_size(c.oid)", "read size of materialized view app.totals", 32001,
 			func(ctx context.Context, _ *pgmo.View, m *pgmo.MaterializedView) error {
 				_, err := m.Size(ctx)
+				return err
+			}},
+		{"MaterializedView.IndexSizes", "pg_catalog.pg_table_size(i.indexrelid)", "read index sizes of materialized view app.totals", 32001,
+			func(ctx context.Context, _ *pgmo.View, m *pgmo.MaterializedView) error {
+				_, err := m.IndexSizes(ctx)
 				return err
 			}},
 	} {

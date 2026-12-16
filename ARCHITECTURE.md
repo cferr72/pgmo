@@ -1584,6 +1584,13 @@ An `ObjectFilter`'s `Name` and `Schema` both match the schema's name,
 `System` the system-schema rule, `ExtensionMember` the schema's own
 membership.
 
+`Database.SchemaSizes(ctx, f)` → `[]*SchemaSize` (OID, name, `Size`) reads
+every schema `f` keeps in one round trip, on demand: the sum of
+`pg_total_relation_size` over its `r`/`m`/`S`/`t` relations — each with its
+indexes and TOAST table, wherever that lives; `pg_toast`'s own is its TOAST
+tables, counted again under their owners' schemas (pgMS's Schemas folder
+Details, W10).
+
 Tests: `schema_test.go` (pgmotest: every field, routed to the schema's
 database, the name bound; the filter's exact tail and `ExtensionMember`;
 not found, a server error and each short array wrapped once; `SchemaRef`;
@@ -1639,6 +1646,7 @@ none:
 | `Children` → `[]ChildTable` | `pg_inherits` (`inhparent = oid`) | direct only; `Kind` may be a foreign table; `PartitionBound`, `DetachPending` |
 | `Size` → `TableSize` | `pg_table_size`, `pg_indexes_size`, `pg_total_relation_size` | on demand (stats files); any role may call them; 0 for a partitioned table; a dropped table is `ErrNotFound` |
 | `Database.TableSizes(ctx, f)` → `[]*TableSizeRow` | the same three, over every `r`/`p` relation `f` keeps (`relationFilterColumns`) | `Size` for a whole listing in one round trip (pgMS's Tables folder Details, P8.4c2); a table dropped mid-read is 0 |
+| `IndexSizes` → `[]*IndexSize` | `pg_index` + `pg_class`, `pg_table_size(indexrelid)` (psql's `\di+`) | each index's every fork, in `Indexes`' order, one round trip; also `MaterializedView.IndexSizes` (pgMS's Indexes folder Details, W10) |
 
 **Rendered text follows the session's `search_path`.** `pg_get_expr`,
 `pg_get_constraintdef`, `pg_get_triggerdef` and the expressions inside
@@ -1704,7 +1712,10 @@ is `ErrHandleNotLoaded` before anything is sent: `View.Columns` and
 `MaterializedView.Columns` (`columnsQuery`; a view's column may carry a
 `DEFAULT`, grants and a comment, its `Storage` is its type's and means
 nothing), `MaterializedView.Indexes` (`indexesQuery`) and
-`MaterializedView.Size` (`tableSizeQuery`, a `TableSize`).
+`MaterializedView.Size` (`tableSizeQuery`, a `TableSize`) and
+`MaterializedView.IndexSizes` (`indexSizesQuery`, as `Table.IndexSizes`).
+`Database.MaterializedViewSizes(ctx, f)` is `TableSizes` over `m` relations
+(`relationSizes`, the same `TableSizeRow`).
 
 **The definition follows the session's `search_path`** as every rendered
 expression (§ Tables): `FROM app.t` reads `FROM t` once `app` is on the

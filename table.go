@@ -483,15 +483,15 @@ type TableSizeRow struct {
 	TableSize
 }
 
-// tableSizesSelect is TableSizes' read of every table's sizes, ready for a
-// filter's " AND …" terms. A table dropped mid-read sizes as NULL, read
-// as 0.
-const tableSizesSelect = `SELECT c.oid, n.nspname::pg_catalog.text, c.relname::pg_catalog.text,
+// relationSizesSelect is TableSizes' and MaterializedViewSizes' read of
+// every relation's sizes, given its relkind list and ready for a filter's
+// " AND …" terms. A relation dropped mid-read sizes as NULL, read as 0.
+const relationSizesSelect = `SELECT c.oid, n.nspname::pg_catalog.text, c.relname::pg_catalog.text,
 	COALESCE(pg_catalog.pg_table_size(c.oid), 0), COALESCE(pg_catalog.pg_indexes_size(c.oid), 0),
 	COALESCE(pg_catalog.pg_total_relation_size(c.oid), 0)
 FROM pg_catalog.pg_class c
 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
-WHERE c.relkind IN ('r', 'p')`
+WHERE c.relkind IN `
 
 // TableSizes reads the size on disk of every table f keeps — Tables'
 // relations, partitions included — in schema and name order: Size for a
@@ -499,6 +499,13 @@ WHERE c.relkind IN ('r', 'p')`
 // partitioned table's own size is 0, and the server stats each file on
 // every call. Any role may read it; f compares as Tables' does.
 func (d *Database) TableSizes(ctx context.Context, f ObjectFilter) ([]*TableSizeRow, error) {
+	return d.relationSizes(ctx, f, "('r', 'p')", "table")
+}
+
+// relationSizes is TableSizes and MaterializedViewSizes: the sizes of every
+// relation of the relkind list kinds that f keeps, what naming them in an
+// error.
+func (d *Database) relationSizes(ctx context.Context, f ObjectFilter, kinds, what string) ([]*TableSizeRow, error) {
 	where, args, err := f.clause(relationFilterColumns, nil)
 	if err != nil {
 		return nil, err
@@ -507,10 +514,10 @@ func (d *Database) TableSizes(ctx context.Context, f ObjectFilter) ([]*TableSize
 	if err != nil {
 		return nil, err
 	}
-	return scanRows(ctx, q, fmt.Sprintf("read table sizes of database %q", d.Name), func(scan func(...any) error) (*TableSizeRow, error) {
+	return scanRows(ctx, q, fmt.Sprintf("read %s sizes of database %q", what, d.Name), func(scan func(...any) error) (*TableSizeRow, error) {
 		var r TableSizeRow
 		err := scan(&r.OID, &r.Schema, &r.Name, &r.Data, &r.Indexes, &r.Total)
 		return &r, err
-	}, tableSizesSelect+where+`
+	}, relationSizesSelect+kinds+where+`
 ORDER BY n.nspname, c.relname`, args...)
 }

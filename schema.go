@@ -133,6 +133,48 @@ func (d *Database) Schemas(ctx context.Context, f ObjectFilter) ([]*Schema, erro
 ORDER BY n.nspname`, args...)
 }
 
+// SchemaSize is one schema's size on disk, as SchemaSizes lists it.
+type SchemaSize struct {
+	OID  OID
+	Name string
+
+	// Size is the total size (pg_total_relation_size) of the schema's
+	// tables, materialized views, sequences and TOAST tables: each with its
+	// indexes and TOAST table, wherever that TOAST table lives. pg_toast's
+	// own is its TOAST tables, counted again under their owners' schemas.
+	Size int64
+}
+
+// schemaSizesSelect is SchemaSizes' read, ready for a filter's " AND …"
+// terms. A relation dropped mid-read sizes as NULL, which sum leaves out.
+const schemaSizesSelect = `SELECT n.oid, n.nspname::pg_catalog.text,
+	COALESCE((SELECT pg_catalog.sum(pg_catalog.pg_total_relation_size(c.oid))
+		FROM pg_catalog.pg_class c
+		WHERE c.relnamespace = n.oid AND c.relkind IN ('r', 'm', 'S', 't')), 0)::pg_catalog.int8
+FROM pg_catalog.pg_namespace n
+WHERE true`
+
+// SchemaSizes reads the size on disk of every schema f keeps (SchemaSize),
+// in name order, in one round trip. The server stats every file of each
+// relation on every call, so it is read on demand rather than with
+// Schemas. Any role may read it; f compares as Schemas' does.
+func (d *Database) SchemaSizes(ctx context.Context, f ObjectFilter) ([]*SchemaSize, error) {
+	where, args, err := f.clause(schemaFilterColumns, nil)
+	if err != nil {
+		return nil, err
+	}
+	q, err := d.server.onDatabase(ctx, d.Name)
+	if err != nil {
+		return nil, err
+	}
+	return scanRows(ctx, q, fmt.Sprintf("read schema sizes of database %q", d.Name), func(scan func(...any) error) (*SchemaSize, error) {
+		var r SchemaSize
+		err := scan(&r.OID, &r.Name, &r.Size)
+		return &r, err
+	}, schemaSizesSelect+where+`
+ORDER BY n.nspname`, args...)
+}
+
 // SchemaByName reads the schema named name — a stored name, matched exactly
 // (fold typed input with pgsql.FoldIdent first). One the database does not
 // hold is ErrNotFound. Use SchemaRef instead when only a handle to write

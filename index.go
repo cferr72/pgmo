@@ -136,3 +136,43 @@ func (t *Table) Indexes(ctx context.Context) ([]*Index, error) {
 	}
 	return scanRows(ctx, q, "list indexes of table "+t.QualifiedName(), scanIndex, indexesQuery, t.OID)
 }
+
+// IndexSize is one index's size on disk, as IndexSizes lists it.
+type IndexSize struct {
+	OID  OID
+	Name string
+
+	// Size is every fork of the index (pg_table_size, psql's \di+). A
+	// partitioned table's own index has none: 0.
+	Size int64
+}
+
+// indexSizesQuery reads the sizes of the indexes of the relation $1, by
+// name. One dropped mid-read sizes as NULL, read as 0.
+const indexSizesQuery = `SELECT i.indexrelid, ic.relname::pg_catalog.text,
+	COALESCE(pg_catalog.pg_table_size(i.indexrelid), 0)
+FROM pg_catalog.pg_index i
+JOIN pg_catalog.pg_class ic ON ic.oid = i.indexrelid
+WHERE i.indrelid = $1
+ORDER BY ic.relname`
+
+// scanIndexSize builds an *IndexSize from one indexSizesQuery row.
+func scanIndexSize(scan func(...any) error) (*IndexSize, error) {
+	x := &IndexSize{}
+	return x, scan(&x.OID, &x.Name, &x.Size)
+}
+
+// IndexSizes reads the size on disk of each of the table's indexes, in
+// Indexes' order: one round trip for them all. The server stats each file
+// on every call, so it is read on demand rather than with Indexes. Any role
+// may read it. A TableRef is refused (ErrHandleNotLoaded).
+func (t *Table) IndexSizes(ctx context.Context) ([]*IndexSize, error) {
+	if err := t.requireLoaded("read index sizes of table"); err != nil {
+		return nil, err
+	}
+	q, err := t.on(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return scanRows(ctx, q, "read index sizes of table "+t.QualifiedName(), scanIndexSize, indexSizesQuery, t.OID)
+}

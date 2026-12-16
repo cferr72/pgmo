@@ -351,6 +351,7 @@ var sweepReaders = map[string]string{
 	"Server.Roles":                    "Server.Roles",
 	"Server.RoleByName":               "Server.RoleByName",
 	"Database.Schemas":                "Database.Schemas",
+	"Database.SchemaSizes":            "Database.SchemaSizes",
 	"Database.SchemaByName":           "Database.SchemaByName",
 	"Database.DefaultPrivileges":      "Database.DefaultPrivileges",
 	"Database.Tables":                 "Database.Tables",
@@ -368,7 +369,8 @@ var sweepReaders = map[string]string{
 	"Table.Children":                  "Table.Children",
 	"Table.Size":                      "Table.Size",
 	"Table.Stats":                     "Table.Stats",
-	"Database.TableSizes":             "Database.TableSizes",
+	"Database.relationSizes":          "Database.TableSizes",
+	"Table.IndexSizes":                "Table.IndexSizes",
 	"Database.UsedNames":              "Database.UsedNames",
 	"Database.Catalog":                "Database.Catalog",
 
@@ -380,6 +382,7 @@ var sweepReaders = map[string]string{
 	"MaterializedView.Columns":        "MaterializedView.Columns",
 	"MaterializedView.Indexes":        "MaterializedView.Indexes",
 	"MaterializedView.Size":           "MaterializedView.Size",
+	"MaterializedView.IndexSizes":     "MaterializedView.IndexSizes",
 
 	"Database.Sequences":      "Database.Sequences",
 	"Database.SequenceByName": "Database.SequenceByName",
@@ -570,6 +573,7 @@ var sweepMustCall = []string{
 	// database, and by hand with a filter), the by-name read, and the
 	// database's default privileges (reflective, and by hand).
 	"Database.Schemas",
+	"Database.SchemaSizes",
 	"Database.SchemaByName",
 	"Database.DefaultPrivileges",
 
@@ -589,6 +593,7 @@ var sweepMustCall = []string{
 	"Table.Size",
 	"Table.Stats",
 	"Database.TableSizes",
+	"Table.IndexSizes",
 	"Database.UsedNames",
 	"Database.Catalog",
 
@@ -615,6 +620,8 @@ var sweepMustCall = []string{
 	"MaterializedView.Columns",
 	"MaterializedView.Indexes",
 	"MaterializedView.Size",
+	"MaterializedView.IndexSizes",
+	"Database.MaterializedViewSizes",
 
 	// The routine families (P4.6): the three listings (reflective on the
 	// scratch database, and by hand with a filter), the three by-name reads
