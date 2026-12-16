@@ -17,12 +17,10 @@ import (
 func TestLiveDatabasePools(t *testing.T) {
 	admin, ctx, done := liveDB(t)
 	t.Cleanup(done) // registered first, so it runs after the drops
-	app := fmt.Sprintf("pgmo - live pools %d", time.Now().UnixNano())
-	names := []string{"pgmo_live_pools_a", "pgmo_live_pools_b"}
+	stamp := time.Now().UnixNano()
+	app := fmt.Sprintf("pgmo - live pools %d", stamp)
+	names := []string{fmt.Sprintf("pgmo_live_pools_%d_a", stamp), fmt.Sprintf("pgmo_live_pools_%d_b", stamp)}
 	for _, name := range names {
-		if _, err := admin.Exec(ctx, "DROP DATABASE IF EXISTS "+pgsql.QuoteIdent(name)+" WITH (FORCE)"); err != nil {
-			t.Fatal(err)
-		}
 		if _, err := admin.Exec(ctx, "CREATE DATABASE "+pgsql.QuoteIdent(name)); err != nil {
 			t.Fatal(err)
 		}
@@ -82,7 +80,7 @@ func TestLiveDatabasePools(t *testing.T) {
 	if n := settle(names[1], 0); n != 0 {
 		t.Errorf("%d sessions still in %s after %s reopened", n, names[1], names[0])
 	}
-	if err := s.DatabaseQuerier("pgmo_live_pools_missing").QueryRow(ctx, "SELECT 1").Scan(new(int)); !IsUndefinedObject(err) {
+	if err := s.DatabaseQuerier(fmt.Sprintf("pgmo_live_pools_%d_missing", stamp)).QueryRow(ctx, "SELECT 1").Scan(new(int)); !IsUndefinedObject(err) {
 		t.Errorf("a missing database: %v, want 3D000", err)
 	}
 	s.Close()

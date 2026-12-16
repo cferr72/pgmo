@@ -149,6 +149,7 @@ var sweepSchema = []string{
 }
 
 func TestLiveVersionSweep(t *testing.T) {
+	skipSlowInShort(t)
 	checkSweepKeys(t)
 
 	admin, ctx, done := liveDBTimeout(t, 10*time.Minute)

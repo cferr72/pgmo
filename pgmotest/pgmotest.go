@@ -52,9 +52,12 @@
 //
 // A Fake is one database, CurrentDatabase. Every other database the Server
 // reads (pgmo.Server.DatabaseQuerier) is answered by a Fake of its own,
-// returned by Database, with its own rules and Queries. When the Server
-// evicts that database's Querier the Fake is closed; when it opens it again
-// the same Fake is reopened, rules and Queries kept.
+// returned by Database, with its own rules and Queries. Each time the Server
+// opens that database it gets a handle of its own on the Fake, as it would a
+// new pool, and closing the handle on eviction closes only that one: the
+// Fake is closed while no handle is open, and the same Fake answers when the
+// Server opens it again, rules and Queries kept — even when the reopen
+// overtakes the close of the handle it replaces.
 //
 // A Fake is safe for concurrent use.
 package pgmotest
@@ -63,6 +66,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync"
@@ -72,6 +76,7 @@ import (
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/radix29/pgmo"
+	"github.com/radix29/pgmo/pgsql"
 )
 
 // DefaultVersion is the server version a new Fake reports.
@@ -127,6 +132,57 @@ func (q Query) Arg(i int) any {
 		return nil
 	}
 	return q.Args[i]
+}
+
+// Bound is the statement with each positional parameter ($1, …) replaced by
+// the literal its argument would be written as — what it amounts to, as a
+// captured script shows it, where Text reads "WHERE rolname = $1" and only
+// this form says which role. Parameters are found as the server's lexer
+// finds them (pgsql.Spans), so a "$1" inside a string literal, a
+// dollar-quoted body or a comment is left alone. A parameter with no
+// argument, or an argument of a type with no literal here, is left as is.
+func (q Query) Bound() string {
+	if len(q.Args) == 0 {
+		return q.Text
+	}
+	var sb strings.Builder
+	for sp := range pgsql.Spans(q.Text) {
+		text := q.Text[sp.Start:sp.End]
+		if sp.Kind == pgsql.SpanParam {
+			if n, err := strconv.Atoi(text[1:]); err == nil && n >= 1 && n <= len(q.Args) {
+				if lit, ok := literal(q.Args[n-1]); ok {
+					text = lit
+				}
+			}
+		}
+		sb.WriteString(text)
+	}
+	return sb.String()
+}
+
+// literal is v written as a PostgreSQL constant, for Bound.
+func literal(v any) (string, bool) {
+	switch v := v.(type) {
+	case nil:
+		return "NULL", true
+	case string:
+		return pgsql.QuoteLiteral(v), true
+	case bool:
+		return strconv.FormatBool(v), true
+	case int, int8, int16, int32, int64, uint8, uint16, uint32, uint64, float32, float64:
+		return fmt.Sprint(v), true
+	}
+	return "", false
+}
+
+// String is the statement as a failure message names it: its text, then its
+// arguments.
+func (q Query) String() string {
+	s := strings.TrimSpace(q.Text)
+	if len(q.Args) > 0 {
+		s += fmt.Sprintf(" %v", q.Args)
+	}
+	return s
 }
 
 // Result is a rule's answer.
@@ -199,8 +255,7 @@ func Canceled() *pgconn.PgError {
 }
 
 type rule struct {
-	match    string
-	writes   bool // OnExec: Exec and CopyFrom only
+	match    func(Query) bool
 	respond  Responder
 	fallback bool // the Fake's own defaults, tried after every test rule
 }
@@ -221,9 +276,12 @@ type Fake struct {
 	others map[string]*Fake
 	opens  int // how often the Server opened this database
 
+	handles int // the Server's handles open on f, under mu
+
 	mu       sync.Mutex
 	rules    []rule
 	queries  []Query
+	txLog    []string
 	txs      int
 	closed   bool
 	openRows map[*rows]string // not yet closed → their query
@@ -254,7 +312,7 @@ func newFake(t testing.TB, database string) *Fake {
 		openTxs:         map[*tx]struct{}{},
 	}
 	f.rules = append(f.rules, rule{
-		match:    "pg_catalog.current_setting('server_version_num')",
+		match:    contains("pg_catalog.current_setting('server_version_num')"),
 		fallback: true,
 		respond: func(Query) Result {
 			f.mu.Lock()
@@ -308,25 +366,122 @@ func (f *Fake) Idle() bool {
 	return len(f.openRows) == 0 && len(f.openTxs) == 0
 }
 
-// open is the Server's pgmo.DatabaseOpener over f.
+// open is the Server's pgmo.DatabaseOpener over f: a new handle on name's
+// Fake, as a new pool.
 func (f *Fake) open(_ context.Context, name string) (pgmo.Querier, error) {
 	o := f.Database(name)
 	o.mu.Lock()
 	o.closed = false
 	o.opens++
+	o.handles++
 	o.mu.Unlock()
-	return o, nil
+	return &handle{f: o}, nil
+}
+
+// handle is one open of a Fake by the Server, as one pgxpool.Pool over its
+// database: a Server closes the pool it evicted outside its lock, so the
+// close can land after the database was opened again, and must end only
+// that open — not the new one, which a Close on the shared Fake would.
+type handle struct {
+	f *Fake
+
+	mu     sync.Mutex
+	closed bool
+}
+
+var _ pgmo.Querier = (*handle)(nil)
+
+func (h *handle) live() error {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.closed {
+		return errClosed
+	}
+	return nil
+}
+
+func (h *handle) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
+	if err := h.live(); err != nil {
+		return pgconn.CommandTag{}, err
+	}
+	return h.f.Exec(ctx, sql, args...)
+}
+
+func (h *handle) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
+	if err := h.live(); err != nil {
+		return &rows{err: err, closed: true}, err
+	}
+	return h.f.Query(ctx, sql, args...)
+}
+
+func (h *handle) QueryRow(ctx context.Context, sql string, args ...any) pgx.Row {
+	r, _ := h.Query(ctx, sql, args...)
+	return row{r}
+}
+
+func (h *handle) CopyFrom(ctx context.Context, table pgx.Identifier, columns []string, src pgx.CopyFromSource) (int64, error) {
+	if err := h.live(); err != nil {
+		return 0, err
+	}
+	return h.f.CopyFrom(ctx, table, columns, src)
+}
+
+func (h *handle) Begin(ctx context.Context) (pgx.Tx, error) {
+	if err := h.live(); err != nil {
+		return nil, err
+	}
+	return h.f.Begin(ctx)
+}
+
+// Idle is the Fake's: what the Server checks before evicting it.
+func (h *handle) Idle() bool { return h.f.Idle() }
+
+// Close ends this open; the Fake is closed when it was the last.
+func (h *handle) Close() {
+	h.mu.Lock()
+	if h.closed {
+		h.mu.Unlock()
+		return
+	}
+	h.closed = true
+	h.mu.Unlock()
+	f := h.f
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.handles--; f.handles == 0 {
+		f.closed = true
+	}
+}
+
+func contains(s string) func(Query) bool {
+	return func(q Query) bool { return strings.Contains(q.Text, s) }
 }
 
 // On answers every statement whose text contains match. Rules are tried in
-// the order they were added, before the Fake's defaults.
-func (f *Fake) On(match string, r Responder) { f.add(rule{match: match, respond: r}) }
+// the order they were added, before the Fake's defaults; the first that
+// matches answers. It returns f, so rules chain.
+func (f *Fake) On(match string, r Responder) *Fake {
+	return f.OnFunc(contains(match), r)
+}
 
 // OnExec is On for writes only: Exec (pgx's transaction statements among
-// them) and CopyFrom.
-func (f *Fake) OnExec(match string, r Responder) { f.add(rule{match: match, writes: true, respond: r}) }
+// them) and CopyFrom. A rule that fails or holds a write this way is not
+// consulted for a read that happens to contain the same text.
+func (f *Fake) OnExec(match string, r Responder) *Fake {
+	return f.OnFunc(func(q Query) bool { return q.Kind != KindQuery && strings.Contains(q.Text, match) }, r)
+}
 
-func (f *Fake) add(r rule) {
+// OnRegexp answers every statement whose text matches the regular
+// expression expr. An expr that does not compile panics, as
+// regexp.MustCompile.
+func (f *Fake) OnRegexp(expr string, r Responder) *Fake {
+	re := regexp.MustCompile(expr)
+	return f.OnFunc(func(q Query) bool { return re.MatchString(q.Text) }, r)
+}
+
+// OnFunc answers every statement match accepts — for a rule that depends on
+// the arguments, the kind or the transaction as well as the text.
+func (f *Fake) OnFunc(match func(Query) bool, r Responder) *Fake {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	// Before the defaults, after the earlier test rules.
@@ -334,7 +489,8 @@ func (f *Fake) add(r rule) {
 	for i > 0 && f.rules[i-1].fallback {
 		i--
 	}
-	f.rules = append(f.rules[:i], append([]rule{r}, f.rules[i:]...)...)
+	f.rules = append(f.rules[:i], append([]rule{{match: match, respond: r}}, f.rules[i:]...)...)
+	return f
 }
 
 // Queries is every statement sent so far, in order.
@@ -342,6 +498,17 @@ func (f *Fake) Queries() []Query {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return append([]Query(nil), f.queries...)
+}
+
+// TxLog is every statement pgx sent to begin or end a transaction or a
+// savepoint ("begin", "savepoint sp_1", "release savepoint sp_1", "commit",
+// "rollback to savepoint sp_1", "rollback"), in order — not an Exec of the
+// same text by the caller's code. A statement not sent (its context already
+// ended, the Fake closed) is not listed.
+func (f *Fake) TxLog() []string {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return append([]string(nil), f.txLog...)
 }
 
 // Server is the pgmo.Server over f, built on the first call (with opts)
@@ -368,14 +535,17 @@ func (f *Fake) Server(opts ...pgmo.ServerOption) *pgmo.Server {
 }
 
 // Close marks f closed, as a closed pool: every later statement fails.
-// Server.Close calls it. Calling it again does nothing.
+// Server.Close calls it on the Fake New returned (a database's Fake is
+// closed when the Server has closed every handle it opened on it). Calling
+// it again does nothing.
 func (f *Fake) Close() {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.closed = true
 }
 
-// Closed reports whether Close was called.
+// Closed reports whether f is closed: Close was called, or, on a database's
+// Fake, the Server has no handle open on it (never opened, or evicted).
 func (f *Fake) Closed() bool {
 	f.mu.Lock()
 	defer f.mu.Unlock()
@@ -398,8 +568,10 @@ func (f *Fake) checkLeaks() {
 
 // answer records q and finds its answer; ok is false when no rule matched.
 // A statement whose context has already ended is not sent, as pgx sends
-// none: it fails with the context's error and is not recorded.
-func (f *Fake) answer(q Query) (Result, bool, error) {
+// none: it fails with the context's error and is not recorded. control is
+// whether pgx sent it itself to begin or end a transaction (TxLog). Rules
+// are matched outside f.mu, so an OnFunc may read f.
+func (f *Fake) answer(q Query, control bool) (Result, bool, error) {
 	if q.Ctx != nil && q.Ctx.Err() != nil {
 		return Result{}, false, q.Ctx.Err()
 	}
@@ -409,17 +581,18 @@ func (f *Fake) answer(q Query) (Result, bool, error) {
 		return Result{}, false, errClosed
 	}
 	f.queries = append(f.queries, q)
+	if control {
+		f.txLog = append(f.txLog, q.Text)
+	}
+	rules := append([]rule(nil), f.rules...)
+	f.mu.Unlock()
 	var respond Responder
-	for _, r := range f.rules {
-		if r.writes && q.Kind == KindQuery {
-			continue
-		}
-		if strings.Contains(q.Text, r.match) {
+	for _, r := range rules {
+		if r.match(q) {
 			respond = r.respond
 			break
 		}
 	}
-	f.mu.Unlock()
 	if respond == nil {
 		return Result{}, false, nil
 	}
@@ -431,7 +604,7 @@ func (f *Fake) answer(q Query) (Result, bool, error) {
 // ------------------------------------------------------------
 
 func (f *Fake) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandTag, error) {
-	return f.exec(ctx, 0, sql, args)
+	return f.exec(ctx, 0, sql, args, false)
 }
 
 func (f *Fake) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {
@@ -453,7 +626,7 @@ func (f *Fake) Begin(ctx context.Context) (pgx.Tx, error) {
 	f.txs++
 	id := f.txs
 	f.mu.Unlock()
-	if _, err := f.exec(ctx, id, "begin", nil); err != nil {
+	if _, err := f.exec(ctx, id, "begin", nil, true); err != nil {
 		return nil, err
 	}
 	t := &tx{f: f, id: id}
@@ -493,12 +666,13 @@ loop:
 	return sql, args, nil
 }
 
-func (f *Fake) exec(ctx context.Context, txID int, sql string, args []any) (pgconn.CommandTag, error) {
+// exec sends an Exec; control is whether pgx sends it itself (TxLog).
+func (f *Fake) exec(ctx context.Context, txID int, sql string, args []any, control bool) (pgconn.CommandTag, error) {
 	sql, args, err := leadingOptions(ctx, sql, args, false)
 	if err != nil {
 		return pgconn.CommandTag{}, err
 	}
-	res, _, err := f.answer(Query{Kind: KindExec, Text: sql, Args: args, Tx: txID, Ctx: ctx})
+	res, _, err := f.answer(Query{Kind: KindExec, Text: sql, Args: args, Tx: txID, Ctx: ctx}, control)
 	if err == nil {
 		err = res.Err
 	}
@@ -513,7 +687,7 @@ func (f *Fake) query(ctx context.Context, txID int, sql string, args []any) (pgx
 	if err != nil {
 		return &rows{err: err, closed: true}, err
 	}
-	res, ok, err := f.answer(Query{Kind: KindQuery, Text: sql, Args: args, Tx: txID, Ctx: ctx})
+	res, ok, err := f.answer(Query{Kind: KindQuery, Text: sql, Args: args, Tx: txID, Ctx: ctx}, false)
 	if err == nil && !ok {
 		f.t.Errorf("pgmotest: no rule answers query %q", sql)
 		err = fmt.Errorf("pgmotest: no rule answers query %q", sql)
@@ -556,7 +730,7 @@ func (f *Fake) copyFrom(ctx context.Context, txID int, table pgx.Identifier, col
 		quoted[i] = pgx.Identifier{c}.Sanitize()
 	}
 	text := fmt.Sprintf("copy %s ( %s ) from stdin binary;", table.Sanitize(), strings.Join(quoted, ", "))
-	res, _, err := f.answer(Query{Kind: KindCopy, Text: text, Copy: data, Tx: txID, Ctx: ctx})
+	res, _, err := f.answer(Query{Kind: KindCopy, Text: text, Copy: data, Tx: txID, Ctx: ctx}, false)
 	if err == nil {
 		err = res.Err
 	}
@@ -810,7 +984,7 @@ func (t *tx) Begin(ctx context.Context) (pgx.Tx, error) {
 	t.root.savepoints++
 	n := t.root.savepoints
 	t.root.mu.Unlock()
-	if _, err := t.f.exec(ctx, t.id, "savepoint sp_"+strconv.Itoa(n), nil); err != nil {
+	if _, err := t.f.exec(ctx, t.id, "savepoint sp_"+strconv.Itoa(n), nil, true); err != nil {
 		return nil, err
 	}
 	return &tx{f: t.f, id: t.id, root: t.root, savepoint: n}, nil
@@ -833,7 +1007,7 @@ func (t *tx) end(ctx context.Context, sql string) (pgconn.CommandTag, error) {
 	} else if t.root.isClosed() {
 		return pgconn.CommandTag{}, pgx.ErrTxClosed
 	}
-	return t.f.exec(ctx, t.id, sql, nil)
+	return t.f.exec(ctx, t.id, sql, nil, true)
 }
 
 func (t *tx) Commit(ctx context.Context) error {
@@ -864,7 +1038,7 @@ func (t *tx) Exec(ctx context.Context, sql string, args ...any) (pgconn.CommandT
 	if err := t.live(); err != nil {
 		return pgconn.CommandTag{}, err
 	}
-	return t.f.exec(ctx, t.id, sql, args)
+	return t.f.exec(ctx, t.id, sql, args, false)
 }
 
 func (t *tx) Query(ctx context.Context, sql string, args ...any) (pgx.Rows, error) {

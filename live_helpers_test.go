@@ -27,6 +27,18 @@ func liveDB(t *testing.T) (*pgxpool.Pool, context.Context, func()) {
 	return liveDBTimeout(t, 60*time.Second)
 }
 
+// skipSlowInShort skips a live test that takes 15 s or more on a lab cluster
+// (the version sweep, which builds a database of every object kind and reads
+// it twice) when -short is given. A quick run is then `go test -tags livedb
+// -short`; the full run and a -run that names the test leave out -short and
+// keep it.
+func skipSlowInShort(t *testing.T) {
+	t.Helper()
+	if testing.Short() {
+		t.Skip("slow live test (15 s or more), skipped under -short")
+	}
+}
+
 // liveDBTimeout is liveDB with a longer deadline, for a test whose setup
 // alone outlasts the minute. Taking it here, rather than shadowing liveDB's
 // ctx with a fresh one, keeps a single context per test.

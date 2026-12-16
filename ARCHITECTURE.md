@@ -238,9 +238,15 @@ offline; `TestLiveNewServerOverOneSession` on pg15 and pg18.
 
 `pgmotest` (`pgmotest/pgmotest.go`) is a scripted `Querier`, gosmotest's
 shape over pgx instead of a `database/sql` driver: `New(t)`, `On`/`OnExec`
-(first rule whose text contains the match; test rules before the defaults),
-`Rows`/`Fail`/`Tag` or a `Result` literal, `Queries()`, `Server()`. Fidelity
-to pgx, each pinned by a test:
+(first rule whose text contains the match), `OnRegexp`, `OnFunc` (test rules
+in order, before the defaults, matched outside the Fake's lock; each returns
+the Fake so rules chain), `Rows`/`Fail`/`Tag` or a `Result` literal,
+`Queries()`, `TxLog()` (pgx's own transaction statements only),
+`Query.Bound()` (each `$N` the lexer finds replaced by its argument's
+literal) and `Query.String()`, `Server()`. gosmotest's `Sets` has no
+counterpart (a pgx `Query` returns one result), nor its `Connect`: a Server
+closes its Querier, and pgmo code is handed a Server rather than dialling
+one. Fidelity to pgx, each pinned by a test:
 
 - rows are encoded under their column type (`Result.Types`, else pgx's type
   for the first non-nil value) and scanned with pgx's own scan plans, so a
@@ -264,9 +270,13 @@ The version read (`versionQuery` in `server.go`: version and
 `current_database()`) has a default rule answered from `Fake.Version` and
 `Fake.CurrentDatabase` (`DefaultDatabase` `postgres`); a change to that read
 keeps the rule in step. Every other database is a `Fake` of its own
-(`Fake.Database(name)`: own rules and `Queries`, closed on eviction, the same
-Fake reopened, `Opens()` counted); `Fake.Server(opts...)` wires it in through
-`WithDatabaseOpener`.
+(`Fake.Database(name)`: own rules and `Queries`, `Opens()` counted);
+`Fake.Server(opts...)` wires it in through `WithDatabaseOpener`, which hands
+the Server a new handle on that Fake per open, as a new pool. The Server
+closes an evicted Querier outside its lock, so a reopen can overtake the
+close: the handle closes only itself, and the Fake is `Closed()` while no
+handle is open (`TestReopenOvertakesTheClose`; with the shared Fake returned,
+`TestDatabasePoolsUnderConcurrency` failed intermittently with "closed pool").
 
 ### Sessions and notices
 
@@ -3341,6 +3351,38 @@ refused by the server and, granted USAGE, seeing none of the others' jobs
 and refused `alter_job`; every job unscheduled and its runs deleted);
 `sweepCron` in the version sweep (the sweep's own inactive job). Green on
 pg15–pg18.
+
+### Live-run guard (`live_guard_test.go`)
+
+Every live test works in a database, schema or role of its own, named
+`pgmo_live_<area>_<UnixNano>` (the stamp keeps two runs on one cluster
+apart), drops it in a `t.Cleanup`, and leaves what was on the cluster before
+it untouched (P15.1.3). The package's `TestMain` enforces that for the whole
+run under `-livedb`: it fingerprints the cluster before `m.Run` and after,
+and fails the run — exit 1 even when every test passed — listing each
+pre-existing object **changed** or **dropped** and each object **left
+behind**, whichever test did it.
+
+The fingerprint is an md5 per row: every row of each `pg_catalog` table with
+an `oid` column (`to_jsonb` of the row, less the columns VACUUM, ANALYZE and
+autovacuum move: `relpages`, `reltuples`, `relallvisible`, `relallfrozen`,
+`relfrozenxid`, `relminmxid`, `datfrozenxid`, `datminmxid`); the columns
+(`pg_attribute`), `pg_index` and `pg_sequence` entries of user relations;
+comments and security labels; `pg_cron`'s `cron.job` where installed; and,
+read once in the `-livedb` database, the per-database/per-role settings,
+`postgresql.auto.conf`, replication slots and the statistics reset times
+(`pg_stat_database`, bgwriter/archiver/WAL, `pg_stat_statements_info`).
+Shared catalogs are read in the `-livedb` database; the rest in every
+database that took connections before the run, all at once (about a second
+per snapshot on the lab); each connection is closed before `m.Run`, so none
+holds `template1` against a test's `CREATE DATABASE`. A rewrite of a
+pre-existing table (`VACUUM FULL`, `CLUSTER`) shows as a changed
+`relfilenode`. Built-in rows are named by catalog and oid in the report
+(`pg_describe_object` on thousands of them was most of the cost); user
+objects by `pg_describe_object`. Allowed: the `pg_temp_N`/`pg_toast_temp_N`
+schemas the server keeps after a backend's first temporary table, and
+rotating the server log (`TestLiveServerLog`), which changes no catalog.
+Someone else's DDL on the cluster during the run shows too.
 
 ### Version sweep (`live_versionsweep_test.go`)
 

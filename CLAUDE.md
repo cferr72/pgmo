@@ -228,7 +228,9 @@ Rules carried over from gosmo (`~/go/gosmo/CLAUDE.md` § Build & verify):
 - **A live test closes its connection with `t.Cleanup`, never `defer`,** when
   it drops objects in a `t.Cleanup`.
 - **A live test creates its own throwaway database or schema** and drops it;
-  never mutates pre-existing objects.
+  never mutates pre-existing objects. The `TestMain` guard
+  (`live_guard_test.go`, ARCHITECTURE § Live-run guard) fails the run on
+  anything changed, dropped or left behind.
 - **After a change to quoting or `pgsql.Spans`**, fuzz (`FuzzNames`,
   `FuzzSpans`) for 60 s with `-fuzzminimizetime 0`.
 - Build and test **here** before relying on a change from pgMS.
