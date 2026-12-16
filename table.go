@@ -481,6 +481,11 @@ type TableSizeRow struct {
 	OID          OID
 	Schema, Name string
 	TableSize
+
+	// RowEstimate is the planner's row count (reltuples), as Table's: as of
+	// the last VACUUM, ANALYZE or CREATE INDEX, -1 when none has run yet. It
+	// costs the read nothing, so a size listing can rank by rows too.
+	RowEstimate int64
 }
 
 // relationSizesSelect is TableSizes' and MaterializedViewSizes' read of
@@ -488,7 +493,7 @@ type TableSizeRow struct {
 // " AND …" terms. A relation dropped mid-read sizes as NULL, read as 0.
 const relationSizesSelect = `SELECT c.oid, n.nspname::pg_catalog.text, c.relname::pg_catalog.text,
 	COALESCE(pg_catalog.pg_table_size(c.oid), 0), COALESCE(pg_catalog.pg_indexes_size(c.oid), 0),
-	COALESCE(pg_catalog.pg_total_relation_size(c.oid), 0)
+	COALESCE(pg_catalog.pg_total_relation_size(c.oid), 0), c.reltuples::pg_catalog.int8
 FROM pg_catalog.pg_class c
 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
 WHERE c.relkind IN `
@@ -516,7 +521,7 @@ func (d *Database) relationSizes(ctx context.Context, f ObjectFilter, kinds, wha
 	}
 	return scanRows(ctx, q, fmt.Sprintf("read %s sizes of database %q", what, d.Name), func(scan func(...any) error) (*TableSizeRow, error) {
 		var r TableSizeRow
-		err := scan(&r.OID, &r.Schema, &r.Name, &r.Data, &r.Indexes, &r.Total)
+		err := scan(&r.OID, &r.Schema, &r.Name, &r.Data, &r.Indexes, &r.Total, &r.RowEstimate)
 		return &r, err
 	}, relationSizesSelect+kinds+where+`
 ORDER BY n.nspname, c.relname`, args...)
