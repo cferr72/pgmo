@@ -365,6 +365,8 @@ var sweepReaders = map[string]string{
 	"relationRules":                   "Table.Rules",
 	"Database.RuleByName":             "Database.RuleByName",
 	"relationStatisticsObjects":       "Table.StatisticsObjects",
+	"Table.ColumnStatistics":          "Table.ColumnStatistics",
+	"Table.ExtendedStatistics":        "Table.ExtendedStatistics",
 	"Database.StatisticsObjectByName": "Database.StatisticsObjectByName",
 	"Table.Children":                  "Table.Children",
 	"Table.Size":                      "Table.Size",
@@ -374,15 +376,17 @@ var sweepReaders = map[string]string{
 	"Database.UsedNames":              "Database.UsedNames",
 	"Database.Catalog":                "Database.Catalog",
 
-	"Database.Views":                  "Database.Views",
-	"Database.ViewByName":             "Database.ViewByName",
-	"View.Columns":                    "View.Columns",
-	"Database.MaterializedViews":      "Database.MaterializedViews",
-	"Database.MaterializedViewByName": "Database.MaterializedViewByName",
-	"MaterializedView.Columns":        "MaterializedView.Columns",
-	"MaterializedView.Indexes":        "MaterializedView.Indexes",
-	"MaterializedView.Size":           "MaterializedView.Size",
-	"MaterializedView.IndexSizes":     "MaterializedView.IndexSizes",
+	"Database.Views":                      "Database.Views",
+	"Database.ViewByName":                 "Database.ViewByName",
+	"View.Columns":                        "View.Columns",
+	"Database.MaterializedViews":          "Database.MaterializedViews",
+	"Database.MaterializedViewByName":     "Database.MaterializedViewByName",
+	"MaterializedView.Columns":            "MaterializedView.Columns",
+	"MaterializedView.Indexes":            "MaterializedView.Indexes",
+	"MaterializedView.Size":               "MaterializedView.Size",
+	"MaterializedView.IndexSizes":         "MaterializedView.IndexSizes",
+	"MaterializedView.ColumnStatistics":   "MaterializedView.ColumnStatistics",
+	"MaterializedView.ExtendedStatistics": "MaterializedView.ExtendedStatistics",
 
 	"Database.Sequences":      "Database.Sequences",
 	"Database.SequenceByName": "Database.SequenceByName",
@@ -609,6 +613,12 @@ var sweepMustCall = []string{
 	"Table.StatisticsObjects",
 	"MaterializedView.StatisticsObjects",
 	"Database.StatisticsObjectByName",
+	// What ANALYZE gathered (column_statistics.go): reflective on the
+	// fixture's table and materialized view, and by hand on app.parent.
+	"Table.ColumnStatistics",
+	"Table.ExtendedStatistics",
+	"MaterializedView.ColumnStatistics",
+	"MaterializedView.ExtendedStatistics",
 
 	// The view family (P4.5): both listings (reflective on the scratch
 	// database, and by hand with a filter), both by-name reads, and each

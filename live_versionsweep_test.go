@@ -811,6 +811,44 @@ func sweepTables(sw *sweep, db *Database) {
 		}
 		return checkStats(ss[0])
 	})
+	sw.call("Table.ColumnStatistics(app.parent)", func(ctx context.Context) error {
+		t, err := byName(ctx, "parent")
+		if err != nil {
+			return err
+		}
+		cs, err := t.ColumnStatistics(ctx)
+		if err != nil {
+			return err
+		}
+		// ANALYZE ran on two rows: every column gathered, id all distinct
+		// with its two values the histogram's bounds. The plain role, with
+		// no SELECT on the table, sees every column and none of it.
+		if len(cs) != 3 || cs[0].Column != "id" || cs[2].Column != "amount" || cs[0].StatisticsTarget != -1 {
+			return fmt.Errorf("%s: want id, name, amount", describeAll(cs))
+		}
+		for _, c := range cs {
+			if c.Visible != (sw.role == "") || c.Analyzed != c.Visible || c.Inherited {
+				return fmt.Errorf("%s: want each visible and analyzed but to the plain role", describeAll(cs))
+			}
+		}
+		if sw.role == "" && (cs[0].DistinctValues != -1 || cs[0].HistogramBounds != 2 || !cs[0].HasCorrelation) {
+			return fmt.Errorf("%s: want id all distinct, two histogram bounds, a correlation", describeAll(cs))
+		}
+		return nil
+	})
+	sw.call("Table.ExtendedStatistics(app.parent)", func(ctx context.Context) error {
+		t, err := byName(ctx, "parent")
+		if err != nil {
+			return err
+		}
+		es, err := t.ExtendedStatistics(ctx)
+		// The plain role does not own the table: its object is hidden.
+		if err == nil && (len(es) != 1 || es[0].Name != "parent_stats" || es[0].Schema != "app" ||
+			es[0].Visible != (sw.role == "") || es[0].Built != es[0].Visible || (es[0].NDistinct == "") == es[0].Built) {
+			err = fmt.Errorf("%s: want app.parent_stats, built with its ndistinct but to the plain role", describeAll(es))
+		}
+		return err
+	})
 	sw.call("Database.StatisticsObjectByName(app.parent_stats)", func(ctx context.Context) error {
 		s, err := db.StatisticsObjectByName(ctx, "app", "parent_stats")
 		if err != nil {
@@ -996,6 +1034,28 @@ func sweepViews(sw *sweep, db *Database) {
 		ss, err := m.StatisticsObjects(ctx)
 		if err == nil && len(ss) != 0 {
 			err = fmt.Errorf("%d statistics objects: want none", len(ss))
+		}
+		return err
+	})
+	sw.call("MaterializedView.ColumnStatistics(app.parent_totals)", func(ctx context.Context) error {
+		m, err := db.MaterializedViewByName(ctx, "app", "parent_totals")
+		if err != nil {
+			return err
+		}
+		cs, err := m.ColumnStatistics(ctx)
+		if err == nil && (len(cs) != 1 || cs[0].Column != "n" || cs[0].Visible != (sw.role == "") || cs[0].Analyzed != cs[0].Visible) {
+			err = fmt.Errorf("%s: want n alone", describeAll(cs))
+		}
+		return err
+	})
+	sw.call("MaterializedView.ExtendedStatistics(app.parent_totals)", func(ctx context.Context) error {
+		m, err := db.MaterializedViewByName(ctx, "app", "parent_totals")
+		if err != nil {
+			return err
+		}
+		es, err := m.ExtendedStatistics(ctx)
+		if err == nil && len(es) != 0 {
+			err = fmt.Errorf("%d: want none", len(es))
 		}
 		return err
 	})
@@ -2777,6 +2837,15 @@ func dumpPublicationTables(ts []*PublicationTable) string {
 	var b strings.Builder
 	for _, t := range ts {
 		fmt.Fprintf(&b, "%s.%s%q %q; ", t.Schema, t.Name, t.Columns, t.RowFilter)
+	}
+	return b.String()
+}
+
+// describeAll prints each element of xs, pointers followed, for a failure.
+func describeAll[T any](xs []*T) string {
+	var b strings.Builder
+	for _, x := range xs {
+		fmt.Fprintf(&b, "%+v ", *x)
 	}
 	return b.String()
 }

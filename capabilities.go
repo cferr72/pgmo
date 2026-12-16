@@ -25,7 +25,8 @@ var ProbedPredefinedRoles = []string{
 	"pg_signal_backend",
 	"pg_read_server_files",
 	"pg_checkpoint",
-	"pg_maintain", // 17
+	"pg_stat_scan_tables", // pgstattuple's functions (TupleStats, BTreeIndexStats)
+	"pg_maintain",         // 17
 }
 
 // Capabilities is what the connected role may do at the cluster scope: the
