@@ -94,8 +94,12 @@ func TestLiveServerInfo(t *testing.T) {
 		if !got.StartTime.Equal(w.StartTime) || !got.ConfigLoadTime.Equal(w.ConfigLoadTime) {
 			t.Errorf("times = %v, %v; want %v, %v", got.StartTime, got.ConfigLoadTime, w.StartTime, w.ConfigLoadTime)
 		}
+		// ReadTime is the server's clock at the read: after the start.
+		if !got.ReadTime.After(got.StartTime) {
+			t.Errorf("ReadTime %v not after StartTime %v", got.ReadTime, got.StartTime)
+		}
 		g := *got
-		g.StartTime, g.ConfigLoadTime = w.StartTime, w.ConfigLoadTime
+		g.StartTime, g.ConfigLoadTime, g.ReadTime = w.StartTime, w.ConfigLoadTime, w.ReadTime
 		if g != w {
 			t.Errorf("Info =\n%+v\nwant\n%+v", g, w)
 		}

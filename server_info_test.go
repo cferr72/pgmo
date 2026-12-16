@@ -21,6 +21,7 @@ func serverInfoRow(dataDir, configFile, hbaFile any, roles []string, aurora bool
 		time.Date(2026, 11, 20, 22, 16, 9, 0, time.UTC), time.Date(2026, 11, 21, 8, 0, 0, 0, time.UTC),
 		"17/main", "UTF8", true,
 		dataDir, configFile, hbaFile, roles, aurora,
+		time.Date(2026, 11, 21, 9, 30, 0, 0, time.UTC),
 	}
 }
 
@@ -45,16 +46,18 @@ func TestServerInfoFillsEveryField(t *testing.T) {
 		MaxConnections: 250, SuperuserReservedConnections: 5,
 		StartTime:      time.Date(2026, 11, 20, 22, 16, 9, 0, time.UTC),
 		ConfigLoadTime: time.Date(2026, 11, 21, 8, 0, 0, 0, time.UTC),
+		ReadTime:       time.Date(2026, 11, 21, 9, 30, 0, 0, time.UTC),
 		ClusterName:    "17/main", Encoding: "UTF8", DataChecksums: true,
 		DataDirectory: "/var/lib/postgresql/17/main",
 		ConfigFile:    "/etc/postgresql/17/main/postgresql.conf",
 		HBAFile:       "/etc/postgresql/17/main/pg_hba.conf",
 		Managed:       pgmo.ManagedAzure,
 	}
-	if !got.StartTime.Equal(want.StartTime) || !got.ConfigLoadTime.Equal(want.ConfigLoadTime) {
-		t.Errorf("times = %v, %v; want %v, %v", got.StartTime, got.ConfigLoadTime, want.StartTime, want.ConfigLoadTime)
+	if !got.StartTime.Equal(want.StartTime) || !got.ConfigLoadTime.Equal(want.ConfigLoadTime) || !got.ReadTime.Equal(want.ReadTime) {
+		t.Errorf("times = %v, %v, %v; want %v, %v, %v", got.StartTime, got.ConfigLoadTime, got.ReadTime,
+			want.StartTime, want.ConfigLoadTime, want.ReadTime)
 	}
-	got.StartTime, got.ConfigLoadTime = want.StartTime, want.ConfigLoadTime
+	got.StartTime, got.ConfigLoadTime, got.ReadTime = want.StartTime, want.ConfigLoadTime, want.ReadTime
 	if *got != want {
 		t.Errorf("Info =\n%+v\nwant\n%+v", *got, want)
 	}

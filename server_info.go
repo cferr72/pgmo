@@ -68,6 +68,11 @@ type ServerInfo struct {
 	// start, or the last reload).
 	StartTime, ConfigLoadTime time.Time
 
+	// ReadTime is statement_timestamp(): the server's clock when Info read
+	// the rest, so ReadTime.Sub(StartTime) is the uptime on the server's own
+	// clock, whatever the caller's says.
+	ReadTime time.Time
+
 	// ClusterName is cluster_name ("17/main" on Debian's packages), empty
 	// where it is not set. Encoding is server_encoding.
 	ClusterName, Encoding string
@@ -118,7 +123,8 @@ const serverInfoQuery = `SELECT pg_catalog.current_setting('server_version_num')
 	(SELECT s.setting FROM pg_catalog.pg_settings s WHERE s.name = 'hba_file'),
 	ARRAY(SELECT r.rolname::pg_catalog.text FROM pg_catalog.pg_roles r
 		WHERE r.rolname::pg_catalog.text = ANY ($1::pg_catalog.text[]) ORDER BY 1),
-	EXISTS (SELECT FROM pg_catalog.pg_proc p WHERE p.proname = 'aurora_version')`
+	EXISTS (SELECT FROM pg_catalog.pg_proc p WHERE p.proname = 'aurora_version'),
+	pg_catalog.statement_timestamp()`
 
 // managedRoleNames is managedRoles' keys, sorted: serverInfoQuery's $1.
 func managedRoleNames() []string {
@@ -159,7 +165,7 @@ func (s *Server) Info(ctx context.Context) (*ServerInfo, error) {
 		&num, &i.VersionString, &i.Banner, &i.InRecovery,
 		&i.MaxConnections, &i.SuperuserReservedConnections,
 		&i.StartTime, &i.ConfigLoadTime, &i.ClusterName, &i.Encoding, &i.DataChecksums,
-		&dataDir, &configFile, &hbaFile, &roles, &aurora)
+		&dataDir, &configFile, &hbaFile, &roles, &aurora, &i.ReadTime)
 	if err != nil {
 		return nil, fmt.Errorf("pgmo: read server info: %w", err)
 	}
