@@ -108,6 +108,13 @@ var goldenQueries = []goldenQuery{
 		relations: []string{"pg_wait_events"},
 		render:    waitEventsSelect,
 	},
+	// Physical replication (P14.1).
+	{
+		name:      "replication_slots",
+		relations: []string{"pg_replication_slots"},
+		columns:   []string{"conflicting", "inactive_since", "invalidation_reason", "failover", "synced", "two_phase_at"},
+		render:    replicationSlotsSelect,
+	},
 	{
 		name:      "wal_stats",
 		relations: []string{"pg_stat_wal"},

@@ -455,6 +455,13 @@ var sweepReaders = map[string]string{
 	"Database.SequenceStats":   "Database.SequenceStats",
 	"readProgress":             "Server.Progress",
 
+	// Physical replication (P14.1).
+	"Server.RecoveryStatus":        "Server.RecoveryStatus",
+	"Server.WALSenders":            "Server.WALSenders",
+	"Server.ReplicationSlots":      "Server.ReplicationSlots",
+	"Server.ReplicationSlotByName": "Server.ReplicationSlotByName",
+	"Server.WALReceiver":           "Server.WALReceiver",
+
 	// pg_stat_statements (P6.3): the setup read and the listing.
 	"Database.StatStatements": "Database.StatStatements",
 	"StatStatements.Top":      "StatStatements.Top",
@@ -720,6 +727,15 @@ var sweepMustCall = []string{
 	"Database.SequenceStats",
 	"Server.Progress",
 	"Database.Progress",
+
+	// Physical replication (P14.1), reflective and by hand: the sweep's
+	// temporary slot, by listing and by name, and the primary's answers —
+	// no WAL receiver, not in recovery.
+	"Server.RecoveryStatus",
+	"Server.WALSenders",
+	"Server.ReplicationSlots",
+	"Server.ReplicationSlotByName",
+	"Server.WALReceiver",
 
 	// pg_stat_statements (P6.3), by hand: the setup of the reading database
 	// (reflective too) and the listing under each order, with and without

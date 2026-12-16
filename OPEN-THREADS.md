@@ -42,8 +42,8 @@ and runs `wal_level = logical` (`PLAN.md` § Lab gaps). The
 `pg_stat_statements` extension version differs by major (1.10 on 15/16, 1.11 on
 17, 1.12 on 18): gate its columns on the extension version, not only the
 server version. There is still no physical standby, so the standby side of
-replication (`pg_stat_wal_receiver`) is fake-tested only, as is
-`ServerInfo.InRecovery = true`. No managed service either: `ServerInfo.Managed`
+replication is fake-tested only — `WALReceiver`'s row, `WALSenders`' rows,
+`RecoveryStatus` on a standby (P14.1) — as is `ServerInfo.InRecovery = true`. No managed service either: `ServerInfo.Managed`
 (by the services' administrator roles) is a hint checked only against the fake
 until P16.2.
 

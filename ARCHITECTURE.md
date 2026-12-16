@@ -3186,6 +3186,49 @@ restored, and skipped if the parameter is in `postgresql.auto.conf`
 already. `sweepSettings`; `Setting` is a swept type; `FileSettings` and
 `ConfigLoadTime` reflective (`sweepPrivileged` for the plain role).
 
+### Physical replication (`replication.go`)
+
+Landed P14.1. gosmo's Always On availability-group reads, replaced by
+PostgreSQL's physical replication views — read only. All are cluster-wide,
+on `Server`, one round trip each:
+
+- `RecoveryStatus` — `pg_is_in_recovery` and the WAL positions: a primary's
+  `CurrentLSN`/`InsertLSN`/`FlushLSN`, a standby's `ReceiveLSN`/`ReplayLSN`,
+  `LastReplayTime`, `ReplayPauseState`; `ReplayDelay()` derives the time lag.
+  Each of `pg_current_wal_*_lsn` and `pg_get_wal_replay_pause_state` fails on
+  the other kind of server, so a `CASE` on `pg_is_in_recovery()` calls each
+  only where it answers (all PUBLIC-executable on 15–18).
+- `WALSenders` — `pg_stat_replication`, joined to `pg_replication_slots` on
+  `active_pid` for the sender's `SlotName`; lags as `time.Duration`
+  (`EXTRACT(epoch …)`, NULL → 0); `ReplayLagBytes()`.
+- `ReplicationSlots` / `ReplicationSlotByName` (exact, `$1`, `ErrNotFound`) —
+  `pg_replication_slots`, physical and logical; `RetainedBytes()`. The one
+  gated read (`replication_slots` golden): `conflicting` 16, `inactive_since`,
+  `invalidation_reason`, `failover`, `synced` 17, `two_phase_at` 18.
+  `SafeWALSize` is -1 for the view's NULL (no limit, or lost).
+- `WALReceiver` — `pg_stat_wal_receiver`; **nil, nil** when no receiver runs
+  (a primary, a standby not streaming): an absent receiver is a state, not a
+  failed lookup, and keeps the method reflectively sweepable.
+
+`LSN` (`uint64`) is a `pgtype.TextScanner`: the reads cast each `pg_lsn` to
+text and scan straight into it (NULL → 0, `InvalidXLogRecPtr`); `String` is
+the server's `%X/%X`, `ParseLSN` accepts it (and 19's zero-padded low half),
+`Sub` is `pg_wal_lsn_diff`. Every row carries `CurrentLSN` — the server's
+position read in the same statement (replay position on a standby) — and
+`SampledAt`, so a byte lag never mixes two reads. `DetailsHidden` on
+`WALSender`/`WALReceiver` is the server's own test (`pg_read_all_stats`),
+asked with `pg_has_role`.
+
+Tests: `replication_test.go` (pgmotest: `LSN` round trips; every field of
+every type, a primary's and a standby's `RecoveryStatus`, a hidden sender, no
+receiver → nil, the by-name read's `$1`/not-found/empty-name refusal, the
+slot columns each release lacks); `TestLiveReplication` (a temporary physical
+slot reserving WAL held by its own session — `Active`, `ActivePID` — and an
+unused `pgoutput` slot; the primary's positions; no receiver; the same reads
+as a plain role); `sweepReplication` in the version sweep (an unreserved
+physical slot). Green on pg15–pg18. The lab has no standby: the standby
+half is fake-tested only (`OPEN-THREADS.md`).
+
 ### Version sweep (`live_versionsweep_test.go`)
 
 gosmo's `TestLiveVersionSweep`, landed P3.8: call every read pgmo sends

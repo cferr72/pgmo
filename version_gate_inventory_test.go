@@ -184,6 +184,13 @@ var stableColumns = map[string][]string{
 		"write_lag", "flush_lag", "replay_lag", "sync_priority", "sync_state",
 		"reply_time",
 	},
+	// pg_stat_wal_receiver (P14.1, checked on 15–18).
+	"pg_stat_wal_receiver": {
+		"pid", "status", "receive_start_lsn", "receive_start_tli", "written_lsn",
+		"flushed_lsn", "received_tli", "last_msg_send_time", "last_msg_receipt_time",
+		"latest_end_lsn", "latest_end_time", "slot_name", "sender_host", "sender_port",
+		"conninfo",
+	},
 	// pg_locks (P6.1, checked on 15 and 18): waitstart is 14's.
 	"pg_locks": {
 		"locktype", "database", "relation", "page", "tuple", "virtualxid",

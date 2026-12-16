@@ -199,6 +199,17 @@ func TestLiveVersionSweep(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	// A physical slot for the replication reads (P14.1); not reserving WAL,
+	// it holds nothing back while it exists.
+	slot := fmt.Sprintf("pgmo_live_sweep_slot_%d", stamp)
+	if _, err := admin.Exec(ctx, "SELECT pg_catalog.pg_create_physical_replication_slot($1)", slot); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := admin.Exec(ctx, "SELECT pg_catalog.pg_drop_replication_slot($1)", slot); err != nil {
+			t.Errorf("drop slot: %v", err)
+		}
+	})
 
 	srv, err := Connect(ctx, ConnectionOptions{
 		ConnString: *liveConnString, Database: scratch, ApplicationName: "pgmo - live version sweep",
@@ -367,6 +378,7 @@ func TestLiveVersionSweep(t *testing.T) {
 			sweepScripter(sw, db)
 			sweepActivity(sw)
 			sweepStatistics(sw, db)
+			sweepReplication(sw, slot)
 			sweepStatStatements(sw)
 			sweepServerLog(sw)
 			sweepExplain(sw, db)
@@ -2128,6 +2140,46 @@ func sweepActivity(sw *sweep) {
 		names, err := sw.srv.DatabaseRef(sw.srv.CurrentDatabase()).RelationNames(ctx, []OID{1259})
 		if err == nil && names[1259] != (ObjectName{"pg_catalog", "pg_class"}) {
 			err = fmt.Errorf("names %v, want pg_catalog.pg_class for 1259", names)
+		}
+		return err
+	})
+}
+
+// sweepReplication drives the physical replication reads (P14.1) against
+// the sweep's slot and the lab's primaries: not in recovery, no WAL
+// receiver.
+func sweepReplication(sw *sweep, slot string) {
+	sw.call("Server.RecoveryStatus(primary)", func(ctx context.Context) error {
+		r, err := sw.srv.RecoveryStatus(ctx)
+		if err == nil && (r.InRecovery || r.CurrentLSN == 0 || r.InsertLSN < r.CurrentLSN || r.ReplayPauseState != "") {
+			err = fmt.Errorf("%+v: want a primary's", *r)
+		}
+		return err
+	})
+	sw.call("Server.ReplicationSlots(sweep)", func(ctx context.Context) error {
+		rs, err := sw.srv.ReplicationSlots(ctx)
+		if err == nil && !slices.ContainsFunc(rs, func(r *ReplicationSlot) bool { return r.Name == slot && r.Type == "physical" }) {
+			err = fmt.Errorf("%d slots, no physical %q", len(rs), slot)
+		}
+		return err
+	})
+	sw.call("Server.ReplicationSlotByName(sweep)", func(ctx context.Context) error {
+		r, err := sw.srv.ReplicationSlotByName(ctx, slot)
+		if err == nil && (r.Name != slot || r.Active || r.RestartLSN != 0 || r.CurrentLSN == 0) {
+			err = fmt.Errorf("%+v: want the unused, unreserved slot", *r)
+		}
+		return err
+	})
+	sw.call("Server.ReplicationSlotByName(absent)", func(ctx context.Context) error {
+		if _, err := sw.srv.ReplicationSlotByName(ctx, slot+"_absent"); !errors.Is(err, ErrNotFound) {
+			return fmt.Errorf("err = %v, want ErrNotFound", err)
+		}
+		return nil
+	})
+	sw.call("Server.WALReceiver(primary)", func(ctx context.Context) error {
+		w, err := sw.srv.WALReceiver(ctx)
+		if err == nil && w != nil {
+			err = fmt.Errorf("%+v: a primary runs none", *w)
 		}
 		return err
 	})
