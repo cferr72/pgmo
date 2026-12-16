@@ -3221,7 +3221,9 @@ on `Server`, one round trip each:
   only where it answers (all PUBLIC-executable on 15–18).
 - `WALSenders` — `pg_stat_replication`, joined to `pg_replication_slots` on
   `active_pid` for the sender's `SlotName`; lags as `time.Duration`
-  (`EXTRACT(epoch …)`, NULL → 0); `ReplayLagBytes()`.
+  (`EXTRACT(epoch …)`) with per-field `WriteLagValid`, `FlushLagValid` and
+  `ReplayLagValid` flags. PostgreSQL NULL keeps the duration at zero and its
+  validity flag false; a measured zero has a true flag. `ReplayLagBytes()`.
 - `ReplicationSlots` / `ReplicationSlotByName` (exact, `$1`, `ErrNotFound`) —
   `pg_replication_slots`, physical and logical; `RetainedBytes()`. The one
   gated read (`replication_slots` golden): `conflicting` 16, `inactive_since`,
@@ -3241,9 +3243,12 @@ position read in the same statement (replay position on a standby) — and
 asked with `pg_has_role`.
 
 Tests: `replication_test.go` (pgmotest: `LSN` round trips; every field of
-every type, a primary's and a standby's `RecoveryStatus`, a hidden sender, no
-receiver → nil, the by-name read's `$1`/not-found/empty-name refusal, the
-slot columns each release lacks); `TestLiveReplication` (a temporary physical
+every type, a primary's and a standby's `RecoveryStatus`, lag NULL/zero and
+independent validity transitions, a hidden sender, no receiver → nil, the
+by-name read's `$1`/not-found/empty-name refusal, the slot columns each
+release lacks); the replication lab checks `pg_monitor` lag validity after
+WAL activity with bounded polling and confirms masked roles expose no lag
+validity; `TestLiveReplication` (a temporary physical
 slot reserving WAL held by its own session — `Active`, `ActivePID` — and an
 unused `pgoutput` slot; the primary's positions; no receiver; the same reads
 as a plain role); `sweepReplication` in the version sweep (an unreserved

@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/radix29/pgmo"
 )
 
@@ -131,8 +132,59 @@ func TestRestrictedRoleMasking(t *testing.T) {
 		if !w.DetailsHidden {
 			t.Errorf("sender should mark restricted details hidden: %+v", w)
 		}
-		if w.ReplayLSN != 0 || w.ReplayLag != 0 {
-			t.Errorf("masked values are not empty: %+v", w)
+		if w.ReplayLSN != 0 || w.WriteLag != 0 || w.FlushLag != 0 || w.ReplayLag != 0 ||
+			w.WriteLagValid || w.FlushLagValid || w.ReplayLagValid {
+			t.Errorf("masked values are not empty or lag validity was exposed: %+v", w)
+		}
+	}
+}
+
+func TestWALSenderLagValidityForMonitor(t *testing.T) {
+	monitor := connect(t, "PGMO_MONITOR_DSN")
+	adminDSN := os.Getenv("PGMO_PRIMARY_DSN")
+	if adminDSN == "" {
+		t.Skip("PGMO_PRIMARY_DSN is unset")
+	}
+	admin, err := pgx.Connect(t.Context(), adminDSN)
+	if err != nil {
+		t.Fatalf("connect primary workload client: %v", err)
+	}
+	t.Cleanup(func() { _ = admin.Close(context.Background()) })
+
+	check := func(ctx context.Context) bool {
+		t.Helper()
+		senders, err := monitor.WALSenders(ctx)
+		if err != nil {
+			t.Fatalf("monitor WALSenders: %v", err)
+		}
+		for _, sender := range senders {
+			if sender.ApplicationName != "standby1" {
+				continue
+			}
+			if sender.DetailsHidden {
+				t.Fatalf("pg_monitor sender details hidden: %+v", sender)
+			}
+			return sender.WriteLagValid || sender.FlushLagValid || sender.ReplayLagValid
+		}
+		t.Fatalf("standby1 absent from monitor WALSenders: %+v", senders)
+		return false
+	}
+
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	ticker := time.NewTicker(200 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if _, err := admin.Exec(ctx, "INSERT INTO public.replication_probe(payload) VALUES ('lag-validity-probe')"); err != nil {
+			t.Fatalf("write lag probe: %v", err)
+		}
+		if check(ctx) {
+			return
+		}
+		select {
+		case <-ctx.Done():
+			t.Fatal("valid lag measurement was not observed within the polling deadline")
+		case <-ticker.C:
 		}
 	}
 }

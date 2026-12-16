@@ -204,9 +204,14 @@ type WALSender struct {
 	// WriteLag, FlushLag and ReplayLag are the time between this server
 	// flushing recent WAL and the standby reporting it written, flushed and
 	// replayed — what synchronous_commit's remote_write, on and
-	// remote_apply wait for. 0 when the standby has caught up and nothing is
-	// being written (the view's NULL) as well as for no lag.
+	// remote_apply wait for. They remain zero when their measurements are
+	// unavailable; check the corresponding Valid field to distinguish that
+	// case from a measured zero.
 	WriteLag, FlushLag, ReplayLag time.Duration
+	// WriteLagValid, FlushLagValid and ReplayLagValid report whether the
+	// corresponding lag measurement is available. PostgreSQL reports NULL
+	// when it has no recent measurement or the connected role cannot see it.
+	WriteLagValid, FlushLagValid, ReplayLagValid bool
 
 	// SyncPriority is the standby's priority for being chosen synchronous
 	// (0 for asynchronous); SyncState "async", "potential", "sync" or
@@ -247,9 +252,9 @@ const walSendersQuery = `SELECT r.pid, COALESCE(r.usesysid, 0), COALESCE(r.usena
 	COALESCE(pg_catalog.host(r.client_addr), ''), COALESCE(r.client_hostname, ''), COALESCE(r.client_port, 0),
 	r.backend_start, COALESCE(r.backend_xmin::pg_catalog.text::bigint, 0), COALESCE(r.state, ''),
 	r.sent_lsn::pg_catalog.text, r.write_lsn::pg_catalog.text, r.flush_lsn::pg_catalog.text, r.replay_lsn::pg_catalog.text,
-	COALESCE((EXTRACT(epoch FROM r.write_lag) * 1000)::double precision, 0),
-	COALESCE((EXTRACT(epoch FROM r.flush_lag) * 1000)::double precision, 0),
-	COALESCE((EXTRACT(epoch FROM r.replay_lag) * 1000)::double precision, 0),
+	(EXTRACT(epoch FROM r.write_lag) * 1000)::double precision,
+	(EXTRACT(epoch FROM r.flush_lag) * 1000)::double precision,
+	(EXTRACT(epoch FROM r.replay_lag) * 1000)::double precision,
 	COALESCE(r.sync_priority, 0), COALESCE(r.sync_state, ''), r.reply_time,
 	COALESCE(sl.slot_name::pg_catalog.text, ''),
 	NOT pg_catalog.pg_has_role('pg_read_all_stats', 'USAGE'),
@@ -266,7 +271,7 @@ func (s *Server) WALSenders(ctx context.Context) ([]*WALSender, error) {
 			w                             WALSender
 			start, reply, sampled         pgtype.Timestamptz
 			xmin                          int64
-			writeLag, flushLag, replayLag float64
+			writeLag, flushLag, replayLag pgtype.Float8
 		)
 		if err := scan(&w.PID, &w.RoleOID, &w.Role, &w.ApplicationName,
 			&w.ClientAddr, &w.ClientHostname, &w.ClientPort,
@@ -279,7 +284,8 @@ func (s *Server) WALSenders(ctx context.Context) ([]*WALSender, error) {
 		}
 		w.BackendStart, w.ReplyTime, w.SampledAt = start.Time, reply.Time, sampled.Time
 		w.BackendXmin = uint32(xmin)
-		w.WriteLag, w.FlushLag, w.ReplayLag = msDuration(writeLag), msDuration(flushLag), msDuration(replayLag)
+		w.WriteLag, w.FlushLag, w.ReplayLag = msDuration(writeLag.Float64), msDuration(flushLag.Float64), msDuration(replayLag.Float64)
+		w.WriteLagValid, w.FlushLagValid, w.ReplayLagValid = writeLag.Valid, flushLag.Valid, replayLag.Valid
 		return &w, nil
 	}, walSendersQuery)
 }
