@@ -293,6 +293,78 @@ func (s *Server) LogFiles(ctx context.Context) ([]*LogFile, error) {
 	return files, wrapRead(what, err)
 }
 
+// richestLogFormats are the formats by how much an entry carries: csvlog
+// and jsonlog every field the server had, stderr only what log_line_prefix
+// writes.
+var richestLogFormats = [...]LogFormat{LogCSV, LogJSON, LogStderr}
+
+// IsCurrent reports f as the file the collector writes now in its format:
+// as listed (LogFile.Current), or as pg_current_logfile names it (Current).
+func (l *ServerLog) IsCurrent(f *LogFile) bool {
+	if f == nil {
+		return false
+	}
+	if f.Current {
+		return true
+	}
+	cur := l.Current[f.Format]
+	return cur != "" && (cur == f.Path || cur[strings.LastIndexAny(cur, `/\`)+1:] == f.Name)
+}
+
+// CurrentFiles returns a handle (LogFileRef, Current set) for each file the
+// collector writes now, in LogFormat order: the files a role that may name
+// them (CanNameCurrent) but not list the directory (CanList) can still read.
+func (l *ServerLog) CurrentFiles() []*LogFile {
+	var out []*LogFile
+	for f := range logFormatNames {
+		if p := l.Current[LogFormat(f)]; p != "" {
+			lf := l.server.LogFileRef(p)
+			lf.Current = true
+			out = append(out, lf)
+		}
+	}
+	return out
+}
+
+// PreferredFormat is the format to read when the caller names none: the
+// richest (csvlog, jsonlog, then stderr) the collector writes now, else the
+// richest any of files has, else stderr.
+func (l *ServerLog) PreferredFormat(files []*LogFile) LogFormat {
+	for _, f := range richestLogFormats {
+		if l.Current[f] != "" {
+			return f
+		}
+	}
+	for _, f := range richestLogFormats {
+		for _, lf := range files {
+			if lf.Format == f {
+				return f
+			}
+		}
+	}
+	return LogStderr
+}
+
+// CurrentFile is the file of format among files that the collector writes
+// now, or the first of format when it names none (the format is no longer
+// written, or the role may not ask) — the newest, files being in LogFiles'
+// order; nil when files hold none of format.
+func (l *ServerLog) CurrentFile(files []*LogFile, format LogFormat) *LogFile {
+	var first *LogFile
+	for _, f := range files {
+		if f.Format != format {
+			continue
+		}
+		if l.IsCurrent(f) {
+			return f
+		}
+		if first == nil {
+			first = f
+		}
+	}
+	return first
+}
+
 // LogChunk is a byte range of a log file, read by LogFile.Read.
 type LogChunk struct {
 	// Offset is where Data begins in the file; FileSize the file's size

@@ -172,6 +172,55 @@ func TestLogFileRead(t *testing.T) {
 	}
 }
 
+// The file choice: the current file by listing or by pg_current_logfile's
+// path, the newest of a format no longer written, the richest format written,
+// and the current files as handles.
+func TestServerLogFileChoice(t *testing.T) {
+	f := pgmotest.New(t)
+	f.On("pg_settings c", rowsOf(serverLogTypes,
+		[]any{true, "stderr,jsonlog", "log", "p-%a.log", false, "%m ", "UTC", "C", false, true, true, false}))
+	f.On("SELECT ARRAY[", rowsOf(types(one(pgtype.TextArrayOID)), []any{[]string{"log/p-Mon.log", "", "log/p-Mon.json"}}))
+	l, err := f.Server().ServerLog(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := f.Server()
+	files := []*pgmo.LogFile{s.LogFileRef("log/p-Mon.json"), s.LogFileRef("log/p-Sun.csv"),
+		s.LogFileRef("log/p-Mon.log"), s.LogFileRef("log/p-Sun.log"), s.LogFileRef("log/p-Sat.csv")}
+	files[3].Path = "" // log_directory hidden: matched by name
+	if !l.IsCurrent(files[0]) || l.IsCurrent(files[1]) || !l.IsCurrent(files[2]) || l.IsCurrent(nil) {
+		t.Error("IsCurrent by path")
+	}
+	byName := s.LogFileRef("p-Mon.log")
+	byName.Path = ""
+	if !l.IsCurrent(byName) {
+		t.Error("IsCurrent by name")
+	}
+	if got := l.CurrentFile(files, pgmo.LogStderr); got != files[2] {
+		t.Errorf("CurrentFile(stderr) = %v", got)
+	}
+	if got := l.CurrentFile(files, pgmo.LogCSV); got != files[1] {
+		t.Errorf("CurrentFile(csvlog), none current = %v, want the first listed", got)
+	}
+	if got := l.CurrentFile(files[2:4], pgmo.LogJSON); got != nil {
+		t.Errorf("CurrentFile(jsonlog) of none = %v", got)
+	}
+	if got := l.PreferredFormat(files); got != pgmo.LogJSON {
+		t.Errorf("PreferredFormat = %v, want jsonlog (written; csvlog is not)", got)
+	}
+	none := &pgmo.ServerLog{}
+	if got := none.PreferredFormat(files); got != pgmo.LogCSV {
+		t.Errorf("PreferredFormat, nothing written = %v, want csvlog (listed)", got)
+	}
+	if got := none.PreferredFormat(nil); got != pgmo.LogStderr {
+		t.Errorf("PreferredFormat of nothing = %v", got)
+	}
+	cur := l.CurrentFiles()
+	if len(cur) != 2 || cur[0].Path != "log/p-Mon.log" || cur[1].Path != "log/p-Mon.json" || !cur[0].Current || cur[1].Format != pgmo.LogJSON {
+		t.Errorf("CurrentFiles = %v", cur)
+	}
+}
+
 func TestLogFormatNames(t *testing.T) {
 	for f, want := range map[pgmo.LogFormat]string{pgmo.LogStderr: "stderr", pgmo.LogCSV: "csvlog", pgmo.LogJSON: "jsonlog", 7: "LogFormat(7)"} {
 		if got := f.String(); got != want {
