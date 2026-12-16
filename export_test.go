@@ -166,3 +166,14 @@ func (t *ForeignTable) SetDatabase(d *Database) { t.db = d }
 // SetServer replaces the Setting's back-pointer, so a test can compare the
 // rest of it.
 func (st *Setting) SetServer(s *Server) { st.server = s }
+
+// SetDatabase replaces the Publication's back-pointer, so a test can compare
+// the catalog fields of two Publications with reflect.DeepEqual.
+func (p *Publication) SetDatabase(d *Database) { p.db = d }
+
+// SetPublication replaces the PublicationTable's back-pointer, for
+// reflect.DeepEqual.
+func (t *PublicationTable) SetPublication(p *Publication) { t.pub = p }
+
+// SetServer replaces the Subscription's back-pointer, for reflect.DeepEqual.
+func (s *Subscription) SetServer(srv *Server) { s.srv = srv }

@@ -220,6 +220,7 @@ func TestObjectAddresses(t *testing.T) {
 		{d.DomainRef("s", "d").Address(), "pg_type"},
 		{d.TriggerRef("s", "t", "g").Address(), "pg_trigger"},
 		{d.EventTriggerRef("e").Address(), "pg_event_trigger"},
+		{d.PublicationRef("p").Address(), "pg_publication"},
 		{d.PolicyRef("s", "t", "p").Address(), "pg_policy"},
 		{d.ExtensionRef("e").Address(), "pg_extension"},
 		{d.CollationRef("s", "c").Address(), "pg_collation"},

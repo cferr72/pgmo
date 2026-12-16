@@ -115,6 +115,28 @@ var goldenQueries = []goldenQuery{
 		columns:   []string{"conflicting", "inactive_since", "invalidation_reason", "failover", "synced", "two_phase_at"},
 		render:    replicationSlotsSelect,
 	},
+	// Logical replication (P14.2). The subscription read is rendered with
+	// the conninfo column; without it only that column differs.
+	{
+		name:      "publications",
+		relations: []string{"pg_publication"},
+		render:    publicationsSelect,
+	},
+	{
+		name:      "subscriptions",
+		relations: []string{"pg_subscription"},
+		render:    func(num int) string { return subscriptionsSelect(num, true) },
+	},
+	{
+		name:      "subscription_workers",
+		relations: []string{"pg_stat_subscription"},
+		render:    subscriptionWorkersSelect,
+	},
+	{
+		name:      "subscription_stats",
+		relations: []string{"pg_stat_subscription_stats"},
+		render:    subscriptionStatsSelect,
+	},
 	{
 		name:      "wal_stats",
 		relations: []string{"pg_stat_wal"},

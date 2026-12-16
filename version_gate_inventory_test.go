@@ -146,6 +146,7 @@ var catalogGates = []catalogGate{
 	{"pg_replication_slots", "failover", PostgreSQL17, 0, ""},
 	{"pg_replication_slots", "synced", PostgreSQL17, 0, ""},
 	{"pg_replication_slots", "two_phase_at", PostgreSQL18, 0, ""},
+	{"pg_publication", "pubgencols", PostgreSQL18, 0, "checked on 15–18 on 2026-12-16 (P14.2)"},
 	{"pg_subscription", "subpasswordrequired", PostgreSQL16, 0, ""},
 	{"pg_subscription", "subrunasowner", PostgreSQL16, 0, ""},
 	{"pg_subscription", "suborigin", PostgreSQL16, 0, ""},
@@ -191,6 +192,12 @@ var stableColumns = map[string][]string{
 		"latest_end_lsn", "latest_end_time", "slot_name", "sender_host", "sender_port",
 		"conninfo",
 	},
+	// The logical replication catalogs read ungated (P14.2, checked on
+	// 15–18).
+	"pg_publication_rel":       {"oid", "prpubid", "prrelid", "prqual", "prattrs"},
+	"pg_publication_namespace": {"oid", "pnpubid", "pnnspid"},
+	"pg_publication_tables":    {"pubname", "schemaname", "tablename", "attnames", "rowfilter"},
+	"pg_subscription_rel":      {"srsubid", "srrelid", "srsubstate", "srsublsn"},
 	// pg_locks (P6.1, checked on 15 and 18): waitstart is 14's.
 	"pg_locks": {
 		"locktype", "database", "relation", "page", "tuple", "virtualxid",

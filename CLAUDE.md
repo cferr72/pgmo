@@ -150,7 +150,11 @@ Module `github.com/radix29/pgmo`, MIT.
   `Server.AlterSystemResetAll`, `ReloadConfiguration`,
   `ReloadConfigurationAndWait`, `ConfigLoadTime` in `setting_write.go`;
   P14.1's `LSN`, `RecoveryStatus`, `WALSenders`, `ReplicationSlots`,
-  `ReplicationSlotByName`, `WALReceiver` in `replication.go`).
+  `ReplicationSlotByName`, `WALReceiver` in `replication.go`; P14.2's
+  `Publications`, `PublicationByName`, `PublicationRef` and a publication's
+  `Tables`/`PublishedTables`/`Schemas`, `Subscriptions` (Server and
+  Database), `SubscriptionByName`, `SubscriptionRef`, `Subscription.Tables`,
+  `SubscriptionWorkers`, `SubscriptionStats` in `logical_replication.go`).
   The plan for pgmo *and* pgMS is
   `~/go/pgms/docs/PLAN.md` (`docs/PLAN.md` here points to it); pgmo owns
   phases P1–P6 and shares P14–P16.

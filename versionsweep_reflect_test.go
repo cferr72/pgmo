@@ -59,6 +59,9 @@ var sweptTypes = map[string]reflect.Type{
 
 	"StatStatements": reflect.TypeFor[*StatStatements](),
 
+	"Publication":  reflect.TypeFor[*Publication](),
+	"Subscription": reflect.TypeFor[*Subscription](),
+
 	"Setting": reflect.TypeFor[*Setting](),
 
 	"ForeignDataWrapper": reflect.TypeFor[*ForeignDataWrapper](),
@@ -462,6 +465,18 @@ var sweepReaders = map[string]string{
 	"Server.ReplicationSlotByName": "Server.ReplicationSlotByName",
 	"Server.WALReceiver":           "Server.WALReceiver",
 
+	// Logical replication (P14.2).
+	"Database.Publications":         "Database.Publications",
+	"Database.PublicationByName":    "Database.PublicationByName",
+	"Publication.publicationTables": "Publication.Tables",
+	"Publication.Schemas":           "Publication.Schemas",
+	"Server.connInfoReadable":       "Server.Subscriptions",
+	"Server.subscriptions":          "Server.Subscriptions",
+	"Database.SubscriptionByName":   "Database.SubscriptionByName",
+	"Subscription.Tables":           "Subscription.Tables",
+	"Server.SubscriptionWorkers":    "Server.SubscriptionWorkers",
+	"Server.SubscriptionStats":      "Server.SubscriptionStats",
+
 	// pg_stat_statements (P6.3): the setup read and the listing.
 	"Database.StatStatements": "Database.StatStatements",
 	"StatStatements.Top":      "StatStatements.Top",
@@ -736,6 +751,21 @@ var sweepMustCall = []string{
 	"Server.ReplicationSlots",
 	"Server.ReplicationSlotByName",
 	"Server.WALReceiver",
+
+	// Logical replication (P14.2), reflective and by hand: the sweep's
+	// publications and its subscription (connect = false: no worker, no
+	// tables), by listing and by name.
+	"Database.Publications",
+	"Database.PublicationByName",
+	"Publication.Tables",
+	"Publication.PublishedTables",
+	"Publication.Schemas",
+	"Server.Subscriptions",
+	"Database.Subscriptions",
+	"Database.SubscriptionByName",
+	"Subscription.Tables",
+	"Server.SubscriptionWorkers",
+	"Server.SubscriptionStats",
 
 	// pg_stat_statements (P6.3), by hand: the setup of the reading database
 	// (reflective too) and the listing under each order, with and without

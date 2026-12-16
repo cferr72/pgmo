@@ -43,7 +43,9 @@ and runs `wal_level = logical` (`PLAN.md` § Lab gaps). The
 17, 1.12 on 18): gate its columns on the extension version, not only the
 server version. There is still no physical standby, so the standby side of
 replication is fake-tested only — `WALReceiver`'s row, `WALSenders`' rows,
-`RecoveryStatus` on a standby (P14.1) — as is `ServerInfo.InRecovery = true`. No managed service either: `ServerInfo.Managed`
+`RecoveryStatus` on a standby (P14.1) —, as are the transient subscription
+workers (table synchronization, parallel apply) and non-zero
+`SubscriptionStats` counters (P14.2; the live test sees an apply worker only), as is `ServerInfo.InRecovery = true`. No managed service either: `ServerInfo.Managed`
 (by the services' administrator roles) is a hint checked only against the fake
 until P16.2.
 

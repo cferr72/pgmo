@@ -137,6 +137,12 @@ var sweepSchema = []string{
 	`GRANT USAGE ON SCHEMA app TO pg_monitor WITH GRANT OPTION`,
 	`ALTER DEFAULT PRIVILEGES IN SCHEMA app GRANT SELECT ON TABLES TO pg_monitor`,
 	`ALTER DEFAULT PRIVILEGES REVOKE EXECUTE ON FUNCTIONS FROM PUBLIC`,
+	// Publications of their own for the logical replication reads (P14.2),
+	// leaving sweep_pub above as it was: members with a column list and a
+	// row filter, and a schema.
+	`CREATE PUBLICATION sweep_repl_pub FOR TABLE app.parent (id, name) WHERE (id > 0), app.child`,
+	`CREATE PUBLICATION sweep_repl_schema_pub FOR TABLES IN SCHEMA app`,
+	`COMMENT ON PUBLICATION sweep_repl_pub IS 'sweep'`,
 	`INSERT INTO app.parent VALUES (1, 'One', 1.00), (2, 'two', 2.00)`,
 	`INSERT INTO app.child VALUES (1, 1, 'a'), (2, 2, 'b')`,
 	`ANALYZE`,
@@ -228,6 +234,18 @@ func TestLiveVersionSweep(t *testing.T) {
 		}
 	}
 
+	// A subscription to the sweep's own publication, never connected: no
+	// slot, no worker, no tables — but a row in every subscription read.
+	// Dropped before the database, which refuses to drop under one.
+	if _, err := srv.Pool().Exec(ctx, `CREATE SUBSCRIPTION sweep_sub CONNECTION 'dbname=pgmo_sweep_nowhere'
+	PUBLICATION sweep_repl_pub WITH (connect = false, slot_name = NONE)`); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := srv.Pool().Exec(ctx, "DROP SUBSCRIPTION sweep_sub"); err != nil {
+			t.Errorf("drop subscription: %v", err)
+		}
+	})
 	db, err := srv.DatabaseByName(ctx, scratch)
 	if err != nil {
 		t.Fatal(err)
@@ -336,6 +354,14 @@ func TestLiveVersionSweep(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	pub, err := db.PublicationByName(ctx, "sweep_repl_pub")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sub, err := db.SubscriptionByName(ctx, "sweep_sub")
+	if err != nil {
+		t.Fatal(err)
+	}
 	workMem, err := srv.SettingByName(ctx, "work_mem")
 	if err != nil {
 		t.Fatal(err)
@@ -354,7 +380,7 @@ func TestLiveVersionSweep(t *testing.T) {
 				"Tablespace": pgDefault, "Collation": sweepC, "TextSearchParser": tsParser, "TextSearchTemplate": tsTemplate,
 				"TextSearchDictionary": tsDict, "TextSearchConfiguration": tsConfig, "Language": lang, "Cast": cast, "Operator": op,
 				"ForeignDataWrapper": fdw, "ForeignServer": remoteServer, "UserMapping": mapping, "ForeignTable": remote,
-				"Setting": workMem} {
+				"Setting": workMem, "Publication": pub, "Subscription": sub} {
 				sw.reflectSweep(typeName, scratch, recv)
 			}
 			sweepServerReads(sw, scratch)
@@ -379,6 +405,7 @@ func TestLiveVersionSweep(t *testing.T) {
 			sweepActivity(sw)
 			sweepStatistics(sw, db)
 			sweepReplication(sw, slot)
+			sweepLogicalReplication(sw, db)
 			sweepStatStatements(sw)
 			sweepServerLog(sw)
 			sweepExplain(sw, db)
@@ -2185,6 +2212,125 @@ func sweepReplication(sw *sweep, slot string) {
 	})
 }
 
+// sweepLogicalReplication drives the logical replication reads (P14.2)
+// against the sweep's publications and its unconnected subscription.
+func sweepLogicalReplication(sw *sweep, db *Database) {
+	sw.call("Database.Publications(sweep)", func(ctx context.Context) error {
+		ps, err := db.Publications(ctx, ObjectFilter{Name: []TextCriterion{{TextContains, "sweep_repl"}}})
+		if err == nil && (len(ps) != 2 || ps[0].Name != "sweep_repl_pub" || ps[1].Name != "sweep_repl_schema_pub") {
+			err = fmt.Errorf("%d publications, want sweep_repl_pub and sweep_repl_schema_pub", len(ps))
+		}
+		return err
+	})
+	sw.call("Database.PublicationByName(sweep_repl_pub)", func(ctx context.Context) error {
+		p, err := db.PublicationByName(ctx, "sweep_repl_pub")
+		if err == nil && (p.OID == 0 || p.Owner == "" || p.AllTables || !p.Insert || !p.Truncate || p.Comment != "sweep" ||
+			(p.GeneratedColumns == "") != before(int(sw.srv.Version()), PostgreSQL18)) {
+			err = fmt.Errorf("%+v", *p)
+		}
+		return err
+	})
+	sw.call("Database.PublicationByName(absent)", func(ctx context.Context) error {
+		if _, err := db.PublicationByName(ctx, "Sweep_pub"); !errors.Is(err, ErrNotFound) {
+			return fmt.Errorf("err = %v, want ErrNotFound", err)
+		}
+		return nil
+	})
+	sw.call("Publication.Tables(sweep_repl_pub)", func(ctx context.Context) error {
+		ts, err := db.PublicationRef("sweep_repl_pub").Tables(ctx)
+		if err == nil && (len(ts) != 2 || ts[0].Name != "child" || ts[0].Columns != nil || ts[0].RowFilter != "" ||
+			ts[1].Name != "parent" || !slices.Equal(ts[1].Columns, []string{"id", "name"}) || ts[1].RowFilter != "(id > 0)") {
+			err = fmt.Errorf("tables %s", dumpPublicationTables(ts))
+		}
+		return err
+	})
+	sw.call("Publication.PublishedTables(sweep_repl_schema_pub)", func(ctx context.Context) error {
+		ts, err := db.PublicationRef("sweep_repl_schema_pub").PublishedTables(ctx)
+		if err == nil && !slices.ContainsFunc(ts, func(t *PublicationTable) bool {
+			return t.Schema == "app" && t.Name == "parent" && t.RelationOID != 0 && slices.Equal(t.Columns, []string{"id", "name", "amount"})
+		}) {
+			err = fmt.Errorf("%d tables, no app.parent with every column", len(ts))
+		}
+		return err
+	})
+	sw.call("Publication.Schemas(sweep_repl_schema_pub)", func(ctx context.Context) error {
+		ss, err := db.PublicationRef("sweep_repl_schema_pub").Schemas(ctx)
+		if err == nil && !slices.Equal(ss, []string{"app"}) {
+			err = fmt.Errorf("schemas %q", ss)
+		}
+		return err
+	})
+	checkSub := func(s *Subscription) error {
+		hidden := sw.role != ""
+		if s.OID == 0 || s.Name != "sweep_sub" || s.Database != db.Name || s.DatabaseOID != db.OID || s.Enabled ||
+			!slices.Equal(s.Publications, []string{"sweep_repl_pub"}) || s.SlotName != "" || s.ConnInfoHidden != hidden ||
+			(s.ConnInfo == "") != hidden || s.Streaming == "" || s.TwoPhaseState != "disabled" ||
+			(s.OriginFilter == "") != before(int(sw.srv.Version()), PostgreSQL16) {
+			return fmt.Errorf("%+v", *s)
+		}
+		return nil
+	}
+	sw.call("Server.Subscriptions(sweep)", func(ctx context.Context) error {
+		ss, err := sw.srv.Subscriptions(ctx, ObjectFilter{Name: []TextCriterion{{TextEquals, "sweep_sub"}}})
+		if err == nil {
+			i := slices.IndexFunc(ss, func(s *Subscription) bool { return s.Database == db.Name })
+			if i < 0 {
+				return fmt.Errorf("%d subscriptions, none in %q", len(ss), db.Name)
+			}
+			err = checkSub(ss[i])
+		}
+		return err
+	})
+	sw.call("Database.Subscriptions(sweep)", func(ctx context.Context) error {
+		ss, err := db.Subscriptions(ctx, ObjectFilter{})
+		if err == nil && len(ss) != 1 {
+			return fmt.Errorf("%d subscriptions, want 1", len(ss))
+		}
+		if err == nil {
+			err = checkSub(ss[0])
+		}
+		return err
+	})
+	sw.call("Database.SubscriptionByName(sweep_sub)", func(ctx context.Context) error {
+		s, err := db.SubscriptionByName(ctx, "sweep_sub")
+		if err == nil {
+			err = checkSub(s)
+		}
+		return err
+	})
+	sw.call("Database.SubscriptionByName(absent)", func(ctx context.Context) error {
+		if _, err := db.SubscriptionByName(ctx, "Sweep_sub"); !errors.Is(err, ErrNotFound) {
+			return fmt.Errorf("err = %v, want ErrNotFound", err)
+		}
+		return nil
+	})
+	sw.call("Subscription.Tables(sweep_sub)", func(ctx context.Context) error {
+		ts, err := db.SubscriptionRef("sweep_sub").Tables(ctx)
+		if err == nil && len(ts) != 0 {
+			err = fmt.Errorf("%d tables for an unconnected subscription", len(ts))
+		}
+		return err
+	})
+	sw.call("Server.SubscriptionWorkers(sweep)", func(ctx context.Context) error {
+		ws, err := sw.srv.SubscriptionWorkers(ctx)
+		if err == nil && !slices.ContainsFunc(ws, func(w *SubscriptionWorker) bool {
+			return w.Subscription == "sweep_sub" && w.Database == db.Name && w.PID == 0 && w.WorkerType == "" && !w.SampledAt.IsZero()
+		}) {
+			err = fmt.Errorf("%d rows, no workerless sweep_sub", len(ws))
+		}
+		return err
+	})
+	sw.call("Server.SubscriptionStats(sweep)", func(ctx context.Context) error {
+		ss, err := sw.srv.SubscriptionStats(ctx)
+		if err == nil && !slices.ContainsFunc(ss, func(s *SubscriptionStats) bool {
+			return s.Subscription == "sweep_sub" && s.Database == db.Name && s.ApplyErrorCount == 0
+		}) {
+			err = fmt.Errorf("%d rows, no sweep_sub", len(ss))
+		}
+		return err
+	})
+}
+
 // sweepStatistics drives the cumulative statistics and progress reads
 // (P6.2): the scratch database has its row, and its fixture's tables,
 // indexes and sequences theirs; pg_stat_io is refused on 15 alone.
@@ -2470,4 +2616,13 @@ func sweepSettings(sw *sweep) {
 		}
 		return err
 	})
+}
+
+// dumpPublicationTables is ts for a failure message.
+func dumpPublicationTables(ts []*PublicationTable) string {
+	var b strings.Builder
+	for _, t := range ts {
+		fmt.Fprintf(&b, "%s.%s%q %q; ", t.Schema, t.Name, t.Columns, t.RowFilter)
+	}
+	return b.String()
 }

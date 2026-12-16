@@ -3229,6 +3229,57 @@ as a plain role); `sweepReplication` in the version sweep (an unreserved
 physical slot). Green on pg15–pg18. The lab has no standby: the standby
 half is fake-tested only (`OPEN-THREADS.md`).
 
+### Logical replication (`logical_replication.go`)
+
+Landed P14.2. gosmo's publication and subscription reads, replaced by
+PostgreSQL's logical replication catalogs — read only.
+
+- `Database.Publications` (`ObjectFilter`: name; System on the OID; no
+  schema, no extension membership) / `PublicationByName` / `PublicationRef`,
+  through the database's pool. `Publication` is `pg_publication` with its
+  comment; `GeneratedColumns` is 18's `pubgencols` (the one gate,
+  `publications` golden). `Address()` is `pg_publication`.
+- A publication's members, each read by its *name* (`$1`) so a Ref reads
+  them: `Tables` — `pg_publication_rel` (FOR TABLE), the column list as
+  names (`prattrs` joined to `pg_attribute` and grouped, `nil` for none) and
+  the row filter (`pg_get_expr`); `Schemas` — `pg_publication_namespace`
+  (TABLES IN SCHEMA); `PublishedTables` — the server's own expansion,
+  `pg_publication_tables`, whose `Columns` are those actually sent (18
+  leaves generated columns out unless published).
+- `Server.Subscriptions`, `Database.Subscriptions`, `SubscriptionByName`,
+  `SubscriptionRef`. `pg_subscription` is shared, but a subscription's
+  comment is in its own database's `pg_description` (not
+  `pg_shdescription` — checked on 18), so the Database reads go through
+  that database's pool and `Server.Subscriptions` (the Server's connection)
+  has comments only for its database's subscriptions. `subconninfo` is
+  superuser-only by column ACL, checked at prepare time: `connInfoReadable`
+  asks `has_column_privilege` first and the read leaves the column out
+  (`ConnInfoHidden`). A password in `ConnInfo` is masked
+  (`MaskedPassword`, the string re-rendered keyword/value), as the server
+  masks `pg_stat_wal_receiver.conninfo`. `substream` changed type on 16
+  (boolean → "char"): its text is mapped in Go (`true`/`t` → on, `p` →
+  parallel), no gate. Gated: `subpasswordrequired`, `subrunasowner`,
+  `suborigin` (16), `subfailover` (17) — `subscriptions` golden.
+- `Subscription.Tables` — `pg_subscription_rel` through the subscription's
+  database's pool; `SubscriptionTableState` is the server's code.
+- `Server.SubscriptionWorkers` — `pg_stat_subscription`, a row per worker
+  and one with PID 0 for a subscription none runs for; `WorkerType` is 17's
+  column, derived the same way before (relid → sync, leader_pid → parallel
+  apply). `Server.SubscriptionStats` — `pg_stat_subscription_stats`, the
+  conflict counters 18's. Both join `pg_subscription`/`pg_database` for the
+  database's name.
+
+Tests: `logical_replication_test.go` (pgmotest: every field of every type,
+the codes, masking, the hidden conninfo read never naming the column, each
+release's gated columns, the derived worker types, per-database routing);
+`TestLiveLogicalReplication` (two throwaway databases of one cluster, a slot
+made first and a subscription connecting as postgres over the Unix socket —
+peer auth, no password — so a real apply worker runs and the table reaches
+ready; column list and row filter applied; plain role sees no conninfo);
+`sweepLogicalReplication` in the version sweep (publications with a column
+list, a row filter and a schema; a `connect = false` subscription). Green on
+pg15–pg18.
+
 ### Version sweep (`live_versionsweep_test.go`)
 
 gosmo's `TestLiveVersionSweep`, landed P3.8: call every read pgmo sends
