@@ -497,3 +497,44 @@ func (d *Database) TypeByName(ctx context.Context, schema, name string) (*Type, 
 func (d *Database) TypeRef(schema, name string) *Type {
 	return &Type{db: d, Schema: schema, Name: name}
 }
+
+// typeOIDsQuery resolves each name as the server reads a type name in a
+// statement, NULL (0) for none.
+const typeOIDsQuery = `SELECT COALESCE(pg_catalog.to_regtype(u.n)::pg_catalog.oid, 0)
+FROM pg_catalog.unnest($1::pg_catalog.text[]) WITH ORDINALITY AS u(n, i)
+ORDER BY u.i`
+
+// TypeOIDs resolves names, type names as a person writes them in a
+// signature (int, character varying, public.mood, text[]), to their OIDs in
+// the database, in order — what Database.FunctionByName and its siblings
+// take as argument types. Each is read as the server reads a type name in a
+// statement (to_regtype): the SQL spellings and aliases resolve (int is
+// integer), a typmod is ignored, and an unqualified name is looked up on
+// the session's search_path, pg_catalog first — as DROP FUNCTION f(mood)
+// looks it up. A name that names no type is ErrNotFound naming it; text
+// that is no type name at all is ErrNotFound from 16, the server's syntax
+// error before it. A schema-qualified name in a schema the role lacks USAGE
+// on is the server's permission error (42501), not ErrNotFound.
+func (d *Database) TypeOIDs(ctx context.Context, names []string) ([]OID, error) {
+	if len(names) == 0 {
+		return nil, nil
+	}
+	q, err := d.server.onDatabase(ctx, d.Name)
+	if err != nil {
+		return nil, err
+	}
+	oids, err := scanRows(ctx, q, fmt.Sprintf("resolve type names in database %q", d.Name), func(scan func(...any) error) (OID, error) {
+		var o OID
+		err := scan(&o)
+		return o, err
+	}, typeOIDsQuery, names)
+	if err != nil {
+		return nil, err
+	}
+	for i, o := range oids {
+		if o == 0 {
+			return nil, notFoundf("pgmo: no type %q in database %q", names[i], d.Name)
+		}
+	}
+	return oids, nil
+}

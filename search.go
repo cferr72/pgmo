@@ -206,3 +206,82 @@ func (d *Database) SearchDefinitions(ctx context.Context, text string, f ObjectF
 	}
 	return scanRows(ctx, q, what, scanSearchResult, definitionSearchQuery+where+searchOrder, args...)
 }
+
+// ColumnSearchResult is one column a column search found.
+type ColumnSearchResult struct {
+	// Origin is the relation's, as SearchResult's.
+	Origin
+
+	// OID is the relation's (pg_class), Type its kind: table, view,
+	// materialized view or foreign table — SearchResult's names.
+	OID  OID
+	Type string
+
+	// Schema and Name are the relation's stored names, Column the
+	// column's; Number is its attnum.
+	Schema, Name string
+	Column       string
+	Number       int
+
+	// DataType is the column's type as format_type renders it, typmod
+	// included (character varying(40)).
+	DataType string
+}
+
+// columnSearchQuery reads every user column (attnum > 0, not dropped) of the
+// tables, partitioned tables, views, materialized views and foreign tables,
+// joined to the extension owning the relation.
+var columnSearchQuery = `SELECT c.oid,
+	CASE c.relkind WHEN 'v' THEN 'view' WHEN 'm' THEN 'materialized view' WHEN 'f' THEN 'foreign table' ELSE 'table' END,
+	n.nspname::pg_catalog.text, c.relname::pg_catalog.text, a.attname::pg_catalog.text, a.attnum,
+	pg_catalog.format_type(a.atttypid, a.atttypmod), ` + systemSchema("n.nspname") + `,
+	COALESCE(ext.extname::pg_catalog.text, '')
+FROM pg_catalog.pg_attribute a
+JOIN pg_catalog.pg_class c ON c.oid = a.attrelid
+JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+LEFT JOIN pg_catalog.pg_depend d ON d.classid = 'pg_catalog.pg_class'::pg_catalog.regclass AND d.objid = c.oid
+	AND d.objsubid = 0 AND d.refclassid = 'pg_catalog.pg_extension'::pg_catalog.regclass AND d.deptype = 'e'
+LEFT JOIN pg_catalog.pg_extension ext ON ext.oid = d.refobjid
+WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') AND a.attnum > 0 AND NOT a.attisdropped`
+
+// columnSearchRelation is the relation's columns for the filter, the
+// column criteria compare against attname.
+var (
+	columnSearchRelation = filterColumns{
+		name:      "c.relname",
+		schema:    "n.nspname",
+		system:    systemSchema("n.nspname"),
+		extension: "ext.oid IS NOT NULL",
+	}
+	columnSearchColumn = filterColumns{name: "a.attname"}
+)
+
+// SearchColumns finds the columns of the database's tables (partitioned
+// ones and partitions too), views, materialized views and foreign tables
+// whose name every criterion of column matches — gosmo's SearchColumns,
+// which matched a column name containing a pattern, is SearchColumns(ctx,
+// []TextCriterion{{TextContains, pattern}}, ObjectFilter{}). The criteria
+// fold and compare as an ObjectFilter's Name criteria do; f narrows the
+// relations searched (their name and schema, System, ExtensionMember), a
+// zero f searching the system catalogs' columns too. Results are ordered by
+// schema, relation name and column number.
+func (d *Database) SearchColumns(ctx context.Context, column []TextCriterion, f ObjectFilter) ([]ColumnSearchResult, error) {
+	where, args, err := f.clause(columnSearchRelation, nil)
+	if err != nil {
+		return nil, err
+	}
+	cw, args, err := ObjectFilter{Name: column}.clause(columnSearchColumn, args)
+	if err != nil {
+		return nil, err
+	}
+	q, err := d.server.onDatabase(ctx, d.Name)
+	if err != nil {
+		return nil, err
+	}
+	return scanRows(ctx, q, fmt.Sprintf("search columns of database %q", d.Name), func(scan func(...any) error) (ColumnSearchResult, error) {
+		var r ColumnSearchResult
+		err := scan(&r.OID, &r.Type, &r.Schema, &r.Name, &r.Column, &r.Number, &r.DataType, &r.IsSystem, &r.Extension)
+		return r, err
+	}, columnSearchQuery+where+cw+`
+ORDER BY n.nspname COLLATE pg_catalog."C", c.relname COLLATE pg_catalog."C", a.attnum`, args...)
+}

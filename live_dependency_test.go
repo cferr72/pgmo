@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"maps"
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/radix29/pgmo/pgsql"
@@ -440,6 +441,29 @@ func (l *liveObjectWrites) searches() {
 	if rs, err := d.SearchDefinitions(ctx, "int4pl", ObjectFilter{}); err != nil ||
 		slices.ContainsFunc(rs, func(r SearchResult) bool { return r.Name == "int4pl" }) {
 		t.Errorf("SearchDefinitions(int4pl) = %+v, %v; an internal function's symbol is no body", rs, err)
+	}
+
+	cols, err := d.SearchColumns(ctx, []TextCriterion{{TextEquals, "M"}}, user)
+	l.ok("SearchColumns(M)", err)
+	var got []string
+	for _, c := range cols {
+		got = append(got, fmt.Sprintf("%s %s.%s.%s#%d %s", c.Type, c.Schema, c.Name, c.Column, c.Number, c.DataType))
+	}
+	check("SearchColumns(M)", got, []string{
+		"table " + liveObjSchema + ".T t.m#2 " + sc + ".mood",
+		"view " + liveObjSchema + ".v.m#2 " + sc + ".mood",
+	})
+	if cols, err := d.SearchColumns(ctx, []TextCriterion{{TextContains, "relnamespace"}}, ObjectFilter{System: new(true)}); err != nil ||
+		len(cols) != 1 || cols[0].Name != "pg_class" || !cols[0].IsSystem || cols[0].DataType != "oid" {
+		t.Errorf("SearchColumns(relnamespace) = %+v, %v; want pg_class's", cols, err)
+	}
+	oids, err := d.TypeOIDs(ctx, []string{"int", "character varying(10)", sc + ".mood", "text[]"})
+	l.ok("TypeOIDs", err)
+	if len(oids) != 4 || oids[0] != 23 || oids[1] != 1043 || oids[2] < 16384 || oids[3] != 1009 {
+		t.Errorf("TypeOIDs = %v; want 23, 1043, mood's, 1009", oids)
+	}
+	if _, err := d.TypeOIDs(ctx, []string{"int", "no_such_type"}); !errors.Is(err, ErrNotFound) || !strings.Contains(err.Error(), "no_such_type") {
+		t.Errorf("TypeOIDs(no_such_type): %v, want ErrNotFound naming it", err)
 	}
 }
 

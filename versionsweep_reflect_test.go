@@ -452,6 +452,8 @@ var sweepReaders = map[string]string{
 	"readRolePrivileges":         "Database.RolePrivileges",
 	"Database.Search":            "Database.Search",
 	"Database.SearchDefinitions": "Database.SearchDefinitions",
+	"Database.SearchColumns":     "Database.SearchColumns",
+	"Database.TypeOIDs":          "Database.TypeOIDs",
 
 	// Activity (P6.1): the two lock reads share one reader, driven through
 	// each (sweepMustCall lists both).
@@ -740,6 +742,8 @@ var sweepMustCall = []string{
 	"Server.RolePrivileges",
 	"Database.Search",
 	"Database.SearchDefinitions",
+	"Database.SearchColumns",
+	"Database.TypeOIDs",
 
 	// The whole-database script (P5.3): its dependency and parts reads,
 	// and the description of what it does not script, by hand on the

@@ -114,3 +114,38 @@ func TestSearchDefinitions(t *testing.T) {
 		t.Errorf("server error: err = %v, want it wrapped once naming the read", err)
 	}
 }
+
+// The column search binds the relation filter first and the column
+// criteria after it, both folded; every field lands; the read goes to the
+// database's own pool.
+func TestSearchColumns(t *testing.T) {
+	f := pgmotest.New(t)
+	other := f.Database("appdb")
+	other.On("FROM pg_catalog.pg_attribute a", rowsOf([]uint32{pgtype.OIDOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID,
+		pgtype.TextOID, pgtype.Int2OID, pgtype.TextOID, pgtype.BoolOID, pgtype.TextOID},
+		[]any{uint32(60), "view", "app", "V v", "Cust_ID", int16(3), "character varying(40)", false, "ext"}))
+	got, err := f.Server().DatabaseRef("appdb").SearchColumns(t.Context(),
+		[]pgmo.TextCriterion{{Op: pgmo.TextContains, Value: "Cust"}},
+		pgmo.ObjectFilter{Schema: []pgmo.TextCriterion{{Op: pgmo.TextEquals, Value: "APP"}}, System: new(false)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []pgmo.ColumnSearchResult{{Origin: pgmo.Origin{Extension: "ext"}, OID: 60, Type: "view", Schema: "app",
+		Name: "V v", Column: "Cust_ID", Number: 3, DataType: "character varying(40)"}}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("SearchColumns = %+v\nwant %+v", got, want)
+	}
+	if n := reflect.TypeFor[pgmo.ColumnSearchResult]().NumField(); n != 8 {
+		t.Errorf("ColumnSearchResult has %d fields; this test checks 8 — add the new one", n)
+	}
+	last := lastQuery(other)
+	for _, w := range []string{"n.nspname = $1::pg_catalog.text", "pg_catalog.strpos(a.attname, $2) > 0",
+		"AND NOT (pg_catalog.starts_with(n.nspname, 'pg_')", "a.attnum > 0 AND NOT a.attisdropped"} {
+		if !strings.Contains(last.Text, w) {
+			t.Errorf("no %q in\n%s", w, last.Text)
+		}
+	}
+	if last.Arg(0) != "app" || last.Arg(1) != "cust" || len(last.Args) != 2 {
+		t.Errorf("args %v, want the folded schema, then the folded column", last.Args)
+	}
+}

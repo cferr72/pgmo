@@ -2083,6 +2083,22 @@ func sweepDependencies(sw *sweep, db *Database, plain *Role) {
 		}
 		return err
 	})
+	sw.call("Database.SearchColumns(amount)", func(ctx context.Context) error {
+		rs, err := db.SearchColumns(ctx, []TextCriterion{{TextEquals, "amount"}}, ObjectFilter{Schema: []TextCriterion{{TextEquals, "app"}}})
+		if err == nil && (len(rs) == 0 || rs[0].Name != "parent" || rs[0].DataType != "numeric(18,2)") {
+			err = fmt.Errorf("%+v: want app.parent.amount first", rs)
+		}
+		return err
+	})
+	sw.call("Database.TypeOIDs(int, text[])", func(ctx context.Context) error {
+		// No type of app's: the plain role lacks USAGE on it, which
+		// to_regtype refuses (42501) rather than reading as no type.
+		oids, err := db.TypeOIDs(ctx, []string{"int", "text[]"})
+		if err == nil && !slices.Equal(oids, []OID{23, 1009}) {
+			err = fmt.Errorf("%v: want 23, 1009", oids)
+		}
+		return err
+	})
 }
 
 // sweepScripter drives the whole-database script's reads (P5.3): the
