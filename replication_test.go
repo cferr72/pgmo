@@ -205,9 +205,19 @@ func TestReplicationSlots(t *testing.T) {
 	if len(got) != 2 {
 		t.Fatalf("%d slots", len(got))
 	}
+	var sent string
+	for _, query := range f.Queries() {
+		if strings.Contains(query.Text, "pg_replication_slots") {
+			sent = query.Text
+			break
+		}
+	}
+	if !strings.Contains(sent, "r.safe_wal_size") || strings.Contains(sent, "COALESCE(r.safe_wal_size") {
+		t.Errorf("safe_wal_size query should preserve SQL NULL: %s", sent)
+	}
 	want := pgmo.ReplicationSlot{Name: "sub_slot", Type: "logical", Plugin: "pgoutput", DatabaseOID: 16385, Database: "app",
 		Active: true, ActivePID: 200, CatalogXmin: 900, RestartLSN: 0x1_00000010, ConfirmedFlushLSN: 0x1_00000030,
-		WALStatus: "extended", SafeWALSize: 1 << 20, TwoPhase: true, TwoPhaseAt: 0x1_00000008, InactiveSince: t0,
+		WALStatus: "extended", SafeWALSize: 1 << 20, SafeWALSizeValid: true, TwoPhase: true, TwoPhaseAt: 0x1_00000008, InactiveSince: t0,
 		Conflicting: true, InvalidationReason: "rows_removed", Failover: true, CurrentLSN: 0x1_00000050, SampledAt: t0.Add(time.Second)}
 	if *got[0] != want {
 		t.Errorf("logical = %+v\nwant      %+v", *got[0], want)
@@ -233,6 +243,66 @@ func TestReplicationSlots(t *testing.T) {
 	}
 	if len(f.Queries()) != n {
 		t.Errorf("an empty name sent %q", f.Queries()[n].Text)
+	}
+}
+
+// Both slot APIs preserve the -1 SQL NULL sentinel while exposing whether
+// PostgreSQL reported a signed safe_wal_size measurement.
+func TestReplicationSlotSafeWALSizeValidity(t *testing.T) {
+	cases := []struct {
+		name       string
+		value      any
+		want       int64
+		valid      bool
+		status     string
+		restartLSN any
+	}{
+		{name: "null unlimited retention", value: nil, want: -1, status: "reserved", restartLSN: "1/10"},
+		{name: "negative", value: int64(-17), want: -17, valid: true, status: "extended", restartLSN: "1/10"},
+		{name: "measured minus one", value: int64(-1), want: -1, valid: true, status: "unreserved", restartLSN: "1/10"},
+		{name: "zero", value: int64(0), want: 0, valid: true, status: "reserved", restartLSN: "1/10"},
+		{name: "positive", value: int64(23), want: 23, valid: true, status: "extended", restartLSN: "1/10"},
+		{name: "lost slot null", value: nil, want: -1, status: "lost", restartLSN: "1/10"},
+		{name: "missing restart lsn", value: nil, want: -1, status: "", restartLSN: nil},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			row := []any{"safe_slot", "physical", "", uint32(0), "", false, false, int32(0), int64(0), int64(0),
+				tc.restartLSN, nil, tc.status, tc.value, false, nil, nil, false, "", false, false, "1/50", time.Time{}}
+			f := pgmotest.New(t)
+			f.On("pg_replication_slots", func(q pgmotest.Query) pgmotest.Result {
+				return rowsOf(replicationSlotTypes, row)(q)
+			})
+			s := f.Server()
+			for _, read := range []struct {
+				name string
+				call func() (*pgmo.ReplicationSlot, error)
+			}{
+				{name: "list", call: func() (*pgmo.ReplicationSlot, error) {
+					slots, err := s.ReplicationSlots(t.Context())
+					if err != nil || len(slots) == 0 {
+						return nil, err
+					}
+					return slots[0], nil
+				}},
+				{name: "by name", call: func() (*pgmo.ReplicationSlot, error) {
+					return s.ReplicationSlotByName(t.Context(), "safe_slot")
+				}},
+			} {
+				t.Run(read.name, func(t *testing.T) {
+					slot, err := read.call()
+					if err != nil {
+						t.Fatal(err)
+					}
+					if slot.SafeWALSize != tc.want || slot.SafeWALSizeValid != tc.valid {
+						t.Errorf("SafeWALSize = %d, valid %t; want %d, valid %t", slot.SafeWALSize, slot.SafeWALSizeValid, tc.want, tc.valid)
+					}
+					if tc.restartLSN == nil && (slot.RestartLSN != 0 || slot.RetainedBytes() != 0) {
+						t.Errorf("missing restart LSN produced RestartLSN=%v RetainedBytes=%d", slot.RestartLSN, slot.RetainedBytes())
+					}
+				})
+			}
+		})
 	}
 }
 
