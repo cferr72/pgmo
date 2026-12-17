@@ -336,10 +336,15 @@ type ReplicationSlot struct {
 	WALStatus string
 
 	// SafeWALSize is how many more bytes of WAL can be written before the
-	// slot risks "lost"; -1 when there is no such limit
-	// (max_slot_wal_keep_size -1, the default) or the slot is already lost
-	// (the view's NULL).
+	// slot risks "lost". It preserves PostgreSQL's signed measurement,
+	// including negative values and a measured -1. When the view returns
+	// NULL, it is -1 for backward compatibility; check SafeWALSizeValid to
+	// distinguish NULL from a measured value.
 	SafeWALSize int64
+	// SafeWALSizeValid reports whether PostgreSQL returned a measurement.
+	// A false value means safe_wal_size was NULL, for example with unlimited
+	// retention or a lost slot; the numeric SafeWALSize remains the -1 sentinel.
+	SafeWALSizeValid bool
 
 	// TwoPhase reports a logical slot decoding prepared transactions;
 	// TwoPhaseAt the position from which it does (PostgreSQL 18; 0 before).
@@ -385,7 +390,7 @@ func replicationSlotsSelect(num int) string {
 	COALESCE(r.datoid, 0), COALESCE(r.database::pg_catalog.text, ''), r.temporary, r.active, COALESCE(r.active_pid, 0),
 	COALESCE(r.xmin::pg_catalog.text::bigint, 0), COALESCE(r.catalog_xmin::pg_catalog.text::bigint, 0),
 	r.restart_lsn::pg_catalog.text, r.confirmed_flush_lsn::pg_catalog.text,
-	COALESCE(r.wal_status, ''), COALESCE(r.safe_wal_size, -1), r.two_phase,
+	COALESCE(r.wal_status, ''), r.safe_wal_size, r.two_phase,
 	(` + colSince(num, PostgreSQL18, "r.two_phase_at", "NULL::pg_catalog.pg_lsn") + `)::pg_catalog.text,
 	` + colSince(num, PostgreSQL17, "r.inactive_since", "NULL::timestamp with time zone") + `,
 	COALESCE(` + colSince(num, PostgreSQL16, "r.conflicting", "false") + `, false),
@@ -401,16 +406,22 @@ func scanReplicationSlot(_ *Server, scan func(...any) error) (*ReplicationSlot, 
 	var (
 		r                 ReplicationSlot
 		xmin, catalogXmin int64
+		safeWALSize       pgtype.Int8
 		inactive, sampled pgtype.Timestamptz
 	)
 	if err := scan(&r.Name, &r.Type, &r.Plugin, &r.DatabaseOID, &r.Database,
 		&r.Temporary, &r.Active, &r.ActivePID, &xmin, &catalogXmin,
-		&r.RestartLSN, &r.ConfirmedFlushLSN, &r.WALStatus, &r.SafeWALSize, &r.TwoPhase,
+		&r.RestartLSN, &r.ConfirmedFlushLSN, &r.WALStatus, &safeWALSize, &r.TwoPhase,
 		&r.TwoPhaseAt, &inactive, &r.Conflicting, &r.InvalidationReason, &r.Failover, &r.Synced,
 		&r.CurrentLSN, &sampled); err != nil {
 		return nil, err
 	}
 	r.Xmin, r.CatalogXmin = uint32(xmin), uint32(catalogXmin)
+	r.SafeWALSize = -1 // Preserve the pre-validity API value for SQL NULL.
+	if safeWALSize.Valid {
+		r.SafeWALSize = safeWALSize.Int64
+		r.SafeWALSizeValid = true
+	}
 	r.InactiveSince, r.SampledAt = inactive.Time, sampled.Time
 	return &r, nil
 }

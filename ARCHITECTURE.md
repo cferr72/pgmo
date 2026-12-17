@@ -3233,7 +3233,9 @@ on `Server`, one round trip each:
   `pg_replication_slots`, physical and logical; `RetainedBytes()`. The one
   gated read (`replication_slots` golden): `conflicting` 16, `inactive_since`,
   `invalidation_reason`, `failover`, `synced` 17, `two_phase_at` 18.
-  `SafeWALSize` is -1 for the view's NULL (no limit, or lost).
+  `SafeWALSize` preserves the signed measurement, including negative values
+  and a measured -1; SQL NULL retains the compatibility value -1 and sets
+  `SafeWALSizeValid` false. The validity flag is independent of the number.
 - `WALReceiver` — `pg_stat_wal_receiver`; **nil, nil** when no receiver runs
   (a primary, a standby not streaming): an absent receiver is a state, not a
   failed lookup, and keeps the method reflectively sweepable.

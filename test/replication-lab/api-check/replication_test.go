@@ -79,10 +79,10 @@ func TestPrimaryReplicationAPIs(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, slot := range slots {
-		if slot.Name == "standby1" && (!slot.Active || slot.Type != "physical") {
+		if slot.Name == "standby1" && (!slot.Active || slot.Type != "physical" || slot.SafeWALSizeValid) {
 			t.Errorf("physical slot: %+v", slot)
 		}
-		if slot.Name == "logical_probe" && (slot.Type != "logical" || slot.ConfirmedFlushLSN == 0) {
+		if slot.Name == "logical_probe" && (slot.Type != "logical" || slot.ConfirmedFlushLSN == 0 || slot.SafeWALSizeValid) {
 			t.Errorf("logical slot: %+v", slot)
 		}
 	}
@@ -96,6 +96,43 @@ func TestPrimaryReplicationAPIs(t *testing.T) {
 	if receiver != nil {
 		t.Fatalf("WALReceiver on a primary = %+v, want nil", receiver)
 	}
+}
+
+// TestNegativeSafeWALSizeForDisposableSlot checks a live negative headroom
+// measurement when pointed at a dedicated disposable PostgreSQL instance.
+// Provisioning and WAL pressure are kept out of the shared replication lab.
+func TestNegativeSafeWALSizeForDisposableSlot(t *testing.T) {
+	dsn := os.Getenv("PGMO_NEGATIVE_SAFE_WAL_DSN")
+	if dsn == "" {
+		return
+	}
+	s, err := pgmo.Connect(t.Context(), pgmo.ConnectionOptions{ConnString: dsn, ApplicationName: "pgmo negative safe WAL size check"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+
+	slot, err := s.ReplicationSlotByName(t.Context(), "c4a_safe_wal_probe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if slot.SafeWALSize >= 0 || !slot.SafeWALSizeValid || slot.WALStatus == "lost" {
+		t.Fatalf("live slot has SafeWALSize=%d valid=%t WALStatus=%q; want negative, valid, and not lost", slot.SafeWALSize, slot.SafeWALSizeValid, slot.WALStatus)
+	}
+
+	slots, err := s.ReplicationSlots(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, listed := range slots {
+		if listed.Name == slot.Name {
+			if listed.SafeWALSize != slot.SafeWALSize || !listed.SafeWALSizeValid {
+				t.Fatalf("list returned SafeWALSize=%d valid=%t; by-name returned %d valid=%t", listed.SafeWALSize, listed.SafeWALSizeValid, slot.SafeWALSize, slot.SafeWALSizeValid)
+			}
+			return
+		}
+	}
+	t.Fatalf("ReplicationSlots omitted %q", slot.Name)
 }
 
 func TestStandbyReplicationAPIs(t *testing.T) {
