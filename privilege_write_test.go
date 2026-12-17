@@ -459,3 +459,28 @@ func TestRolePrivilegesRead(t *testing.T) {
 		t.Errorf("shared: %+v, %v", shared, err)
 	}
 }
+
+// EffectivePrivileges reads each row's object and privilege, binds the role
+// as a parameter, and goes through the database's own pool; the Server form
+// asks about the shared objects and the other roles.
+func TestEffectivePrivilegesRead(t *testing.T) {
+	f := pgmotest.New(t)
+	other := f.Database("app")
+	other.On("has_schema_privilege", rowsOf(types(txt(3)), []any{"schema", "sales", "CREATE"}))
+	f.On("pg_has_role", rowsOf(types(txt(3)), []any{"role", "pg_monitor", "USAGE"}))
+	s := f.Server()
+	got, err := s.DatabaseRef("app").EffectivePrivileges(t.Context(), "alice")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (pgmo.EffectivePrivilege{Type: "schema", Name: "sales", Privilege: pgmo.PrivilegeCreate}); len(got) != 1 || got[0] != want {
+		t.Errorf("database: %+v\nwant %+v", got, want)
+	}
+	if q := other.Queries(); len(q) == 0 || q[len(q)-1].Arg(0) != "alice" || strings.Contains(q[len(q)-1].Text, "alice") {
+		t.Errorf("the role is not a bound parameter: %+v", q)
+	}
+	shared, err := s.EffectivePrivileges(t.Context(), "alice")
+	if err != nil || len(shared) != 1 || shared[0].Name != "pg_monitor" || shared[0].Privilege != pgmo.PrivilegeUsage {
+		t.Errorf("shared: %+v, %v", shared, err)
+	}
+}

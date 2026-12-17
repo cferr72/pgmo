@@ -451,3 +451,115 @@ func (s *Server) RolePrivileges(ctx context.Context, role string) ([]RolePrivile
 	what := fmt.Sprintf("read privileges of role %q on shared objects", role)
 	return readRolePrivileges(ctx, s.on(ctx), what, sharedRolePrivilegesQuery, role)
 }
+
+// EffectivePrivilege is one privilege a role holds on an object once its
+// memberships are resolved, as the server's has_*_privilege functions
+// answer it: granted to the role itself, to PUBLIC, or to a role whose
+// privileges it inherits; held by owning the object; or held by being a
+// superuser, which answers true for everything.
+type EffectivePrivilege struct {
+	// Type is the object's kind: "database", "schema", "tablespace",
+	// "parameter", or "role" for a role whose privileges the role holds
+	// (USAGE: without SET ROLE) or may take on (MEMBER: pg_has_role's).
+	Type string
+
+	// Name is the object's name; a parameter's as pg_parameter_acl stores
+	// it.
+	Name string
+
+	Privilege Privilege
+}
+
+// effectivePrivilegesSelect is the effective-privilege read over the
+// (type, name, privilege) rows sources yields for the role $1, each source a
+// SELECT k, type, name, privilege, n: k orders the sources, n the
+// privileges within one object.
+func effectivePrivilegesSelect(sources ...string) string {
+	return `SELECT e.type, e.name, e.privilege FROM (
+	` + strings.Join(sources, "\n\tUNION ALL\n\t") + `
+) AS e(k, type, name, privilege, n)
+ORDER BY e.k, e.name COLLATE pg_catalog."C", e.n`
+}
+
+// effectiveSource is one effectivePrivilegesSelect source: the objects of
+// catalog alias, named by name, filtered by where, crossed with privileges
+// and kept where check(r.oid, arg, privilege) answers true — r the role $1,
+// arg the object as check takes it (its OID, or a parameter's name). Each
+// source looks the role up itself, so the read declares no CTE.
+func effectiveSource(k int, typ, catalog, alias, name, arg, where, check string, privileges ...string) string {
+	return fmt.Sprintf(`SELECT %d, '%s', %s::pg_catalog.text, p.privilege, p.n
+	FROM pg_catalog.%s %s
+	CROSS JOIN (SELECT r.oid FROM pg_catalog.pg_roles r WHERE r.rolname = $1::pg_catalog.text) AS r
+	CROSS JOIN pg_catalog.unnest(ARRAY['%s']::pg_catalog.text[]) WITH ORDINALITY AS p(privilege, n)
+	WHERE %s AND pg_catalog.%s(r.oid, %s, p.privilege)`,
+		k, typ, name, catalog, alias, strings.Join(privileges, "', '"), where, check, arg)
+}
+
+// databaseEffectivePrivilegesQuery reads what a role may do in the
+// connection's database: on the database itself, and on each schema but the
+// system ones (pg_*, information_schema). Checked on pg15 and pg18.
+var databaseEffectivePrivilegesQuery = effectivePrivilegesSelect(
+	effectiveSource(1, "database", "pg_database", "d", "d.datname", "d.oid", "d.datname = pg_catalog.current_database()",
+		"has_database_privilege", "CONNECT", "CREATE", "TEMPORARY"),
+	effectiveSource(2, "schema", "pg_namespace", "n", "n.nspname", "n.oid", "NOT "+systemSchema("n.nspname"),
+		"has_schema_privilege", "USAGE", "CREATE"),
+)
+
+// sharedEffectivePrivilegesQuery reads what a role may do cluster-wide: on
+// every database, every tablespace, the parameters pg_parameter_acl
+// records (15+; any other parameter is SET by whoever its context allows),
+// and the other roles it holds or may take on. Checked on pg15 and pg18.
+var sharedEffectivePrivilegesQuery = effectivePrivilegesSelect(
+	effectiveSource(1, "database", "pg_database", "d", "d.datname", "d.oid", "true",
+		"has_database_privilege", "CONNECT", "CREATE", "TEMPORARY"),
+	effectiveSource(2, "tablespace", "pg_tablespace", "t", "t.spcname", "t.oid", "true",
+		"has_tablespace_privilege", "CREATE"),
+	// has_parameter_privilege takes the parameter's name, not its OID.
+	effectiveSource(3, "parameter", "pg_parameter_acl", "a", "a.parname", "a.parname", "true",
+		"has_parameter_privilege", "SET", "ALTER SYSTEM"),
+	effectiveSource(4, "role", "pg_roles", "g", "g.rolname", "g.oid", "g.oid <> r.oid",
+		"pg_has_role", "USAGE", "MEMBER"),
+)
+
+// readEffectivePrivileges runs one of the effective-privilege queries on q.
+func readEffectivePrivileges(ctx context.Context, q Querier, what, sql, role string) ([]EffectivePrivilege, error) {
+	return scanRows(ctx, q, what, func(scan func(...any) error) (EffectivePrivilege, error) {
+		var p EffectivePrivilege
+		var privilege string
+		err := scan(&p.Type, &p.Name, &privilege)
+		p.Privilege = Privilege(privilege)
+		return p, err
+	}, sql, role)
+}
+
+// EffectivePrivileges lists what the role may do in the database once its
+// memberships are resolved, as the server's has_database_privilege and
+// has_schema_privilege answer: CONNECT, CREATE and TEMPORARY on the
+// database, then USAGE and CREATE on each schema but the system ones, by
+// name; only what the role holds is listed. Grants on tables, routines and
+// the other objects inside a schema are not asked. nil for a role that does
+// not exist. Any role may ask about any other: the functions need no
+// privilege, and nothing is impersonated.
+//
+// It is read through the database's own pool, and keys on the name, so it
+// works on a DatabaseRef.
+func (d *Database) EffectivePrivileges(ctx context.Context, role string) ([]EffectivePrivilege, error) {
+	what := fmt.Sprintf("read effective privileges of role %q in database %q", role, d.Name)
+	q, err := d.server.onDatabase(ctx, d.Name)
+	if err != nil {
+		return nil, err
+	}
+	return readEffectivePrivileges(ctx, q, what, databaseEffectivePrivilegesQuery, role)
+}
+
+// EffectivePrivileges lists what the role may do cluster-wide once its
+// memberships are resolved, as Database.EffectivePrivileges does in one
+// database: CONNECT, CREATE and TEMPORARY on each database (whether the
+// database allows connections at all is datallowconn, not a privilege),
+// CREATE on each tablespace, SET and ALTER SYSTEM on each parameter
+// pg_parameter_acl records, then USAGE and MEMBER (pg_has_role's) on each
+// other role — a superuser holds every role. By type, then name.
+func (s *Server) EffectivePrivileges(ctx context.Context, role string) ([]EffectivePrivilege, error) {
+	what := fmt.Sprintf("read effective privileges of role %q on shared objects", role)
+	return readEffectivePrivileges(ctx, s.on(ctx), what, sharedEffectivePrivilegesQuery, role)
+}

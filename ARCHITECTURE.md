@@ -2336,6 +2336,7 @@ catalogs of roles, databases, tablespaces and `pg_parameter_acl`.
 | `Server.Dependencies` / `Server.Dependents` | `pg_shdepend` with `dbid = 0` | shared only; anything else `ErrInvalidRequest` |
 | `Server.DependentDatabases(ctx, addr)` | `pg_shdepend` grouped by `dbid` | shared only: the databases whose `Dependents` find more |
 | `Database.RolePrivileges(ctx, role)` / `Server.RolePrivileges` | every ACL of the database (relations, columns, schemas, routines, types, languages, large objects, FDWs, servers) / of the shared catalogs (databases, tablespaces, `pg_parameter_acl`), `aclexplode`d | the privileges granted to the role or by it; an owner's self-entry (grantor = grantee) is ownership and left out. The role is `$1`; one statement, `pg_identify_object` naming each object. `DependentDatabases` says which databases to ask (an ACL naming a role is a `pg_shdepend` `a` edge). Checked on pg15/pg18, cost ~540 |
+| `Database.EffectivePrivileges(ctx, role)` / `Server.EffectivePrivileges` | `has_database_privilege`/`has_schema_privilege` on the connection's database and its non-system schemas / `has_database_privilege`, `has_tablespace_privilege`, `has_parameter_privilege` (the `pg_parameter_acl` rows) and `pg_has_role` (USAGE, MEMBER) cluster-wide | what the role holds once memberships, PUBLIC, ownership and superuser are resolved — the server's own answer, no impersonation, any role may ask. The role is `$1`, looked up in each source (no CTE); only true rows. Checked on pg15/pg18, NOINHERIT member included |
 
 One statement each, through `s.onDatabase` (the database's pool) or
 `s.on` (the Server's). The address is bound (`$1` catalog name, resolved in
@@ -2644,8 +2645,10 @@ Landed P6.1. gosmo's `ActiveSessions`/`SessionByID`/`KillSession` and
   name, client address/host/port (`-1` for a Unix socket), the four
   timestamps (zero for NULL), wait event, state, `BackendXID`/`BackendXmin`,
   query id and text, backend type, `IsCurrent` (the reading session — the
-  listing includes it, unlike gosmo's) and `BlockedBy`. Cluster-wide,
-  through `s.on(ctx)`.
+  listing includes it, unlike gosmo's), `BlockedBy` and `SampledAt` (the
+  read's `statement_timestamp()`, one value per read, so a caller ages
+  `XactStart`/`QueryStart` on the server's clock). Cluster-wide, through
+  `s.on(ctx)`.
 - **Visibility.** Without the privileges of a session's role or of
   `pg_read_all_stats`, the server returns only its PID, database, role,
   application name and xids, and `<insufficient privilege>` as its query.

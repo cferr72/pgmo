@@ -2117,6 +2117,20 @@ func sweepDependencies(sw *sweep, db *Database, plain *Role) {
 		}
 		return err
 	})
+	sw.call("Database.EffectivePrivileges(pg_monitor)", func(ctx context.Context) error {
+		ps, err := db.EffectivePrivileges(ctx, "pg_monitor")
+		if err == nil && !slices.Contains(ps, EffectivePrivilege{Type: "schema", Name: "app", Privilege: PrivilegeUsage}) {
+			err = fmt.Errorf("%+v: want USAGE on schema app", ps)
+		}
+		return err
+	})
+	sw.call("Server.EffectivePrivileges(pg_monitor)", func(ctx context.Context) error {
+		ps, err := sw.srv.EffectivePrivileges(ctx, "pg_monitor")
+		if err == nil && !slices.Contains(ps, EffectivePrivilege{Type: "role", Name: "pg_read_all_stats", Privilege: PrivilegeUsage}) {
+			err = fmt.Errorf("%+v: want USAGE of pg_read_all_stats", ps)
+		}
+		return err
+	})
 	sw.call("Server.DependentDatabases(plain role)", func(ctx context.Context) error {
 		_, err := sw.srv.DependentDatabases(ctx, plain.Address())
 		return err
@@ -2266,8 +2280,12 @@ func sweepActivity(sw *sweep) {
 			return fmt.Errorf("no current session to read")
 		}
 		s, err := sw.srv.SessionByPID(ctx, current)
-		if err == nil && s.PID != current {
+		switch {
+		case err != nil:
+		case s.PID != current:
 			err = fmt.Errorf("read %d, want %d", s.PID, current)
+		case s.SampledAt.IsZero() || s.SampledAt.Before(s.BackendStart):
+			err = fmt.Errorf("SampledAt %v, backend started %v", s.SampledAt, s.BackendStart)
 		}
 		return err
 	})

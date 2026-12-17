@@ -453,7 +453,9 @@ var sweepReaders = map[string]string{
 	"Scripter.dmlRelation":      "Scripter.ScriptSelect",
 	"Server.DependentDatabases": "Server.DependentDatabases",
 	// A role's privileges: both forms share one reader.
-	"readRolePrivileges":         "Database.RolePrivileges",
+	"readRolePrivileges": "Database.RolePrivileges",
+	// A role's effective privileges: both forms share one reader.
+	"readEffectivePrivileges":    "Database.EffectivePrivileges",
 	"Database.Search":            "Database.Search",
 	"Database.SearchDefinitions": "Database.SearchDefinitions",
 	"Database.SearchColumns":     "Database.SearchColumns",
@@ -750,6 +752,8 @@ var sweepMustCall = []string{
 	"Server.DependentDatabases",
 	"Database.RolePrivileges",
 	"Server.RolePrivileges",
+	"Database.EffectivePrivileges",
+	"Server.EffectivePrivileges",
 	"Database.Search",
 	"Database.SearchDefinitions",
 	"Database.SearchColumns",

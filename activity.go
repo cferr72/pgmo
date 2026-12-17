@@ -111,6 +111,12 @@ type Session struct {
 	// since). Waits that are not lock waits (I/O, a latch, a client) are not
 	// blocking in this sense and leave it nil.
 	BlockedBy []int
+
+	// SampledAt is the server's time of the read (statement_timestamp()),
+	// the same for every session one read returns: what an age — how long a
+	// query or transaction has run — is measured against, rather than the
+	// caller's clock.
+	SampledAt time.Time
 }
 
 // IsBlocked reports whether the session waits on a lock another process
@@ -156,7 +162,8 @@ const sessionColumns = `a.pid, COALESCE(a.leader_pid, 0), COALESCE(a.datid, 0), 
 	COALESCE(a.query_id, 0), COALESCE(a.query, ''), COALESCE(a.backend_type, ''),
 	a.pid = pg_catalog.pg_backend_pid(),
 	NOT (COALESCE(pg_catalog.pg_has_role(a.usesysid, 'USAGE'), false) OR pg_catalog.pg_has_role('pg_read_all_stats', 'USAGE')),
-	CASE WHEN w.pid IS NULL THEN NULL ELSE pg_catalog.pg_blocking_pids(a.pid) END`
+	CASE WHEN w.pid IS NULL THEN NULL ELSE pg_catalog.pg_blocking_pids(a.pid) END,
+	pg_catalog.statement_timestamp()`
 
 const sessionFrom = `FROM pg_catalog.pg_stat_activity a
 LEFT JOIN (SELECT DISTINCT l.pid FROM pg_catalog.pg_locks l WHERE NOT l.granted) w ON w.pid = a.pid`
@@ -201,10 +208,10 @@ func (s *Server) SessionByPID(ctx context.Context, pid int) (*Session, error) {
 
 func scanSession(scan func(...any) error) (*Session, error) {
 	var (
-		ss                                 Session
-		backendStart, xact, query, changed pgtype.Timestamptz
-		xid, xmin                          int64
-		blockedBy                          []int
+		ss                                          Session
+		backendStart, xact, query, changed, sampled pgtype.Timestamptz
+		xid, xmin                                   int64
+		blockedBy                                   []int
 	)
 	if err := scan(&ss.PID, &ss.LeaderPID, &ss.DatabaseOID, &ss.Database,
 		&ss.RoleOID, &ss.Role, &ss.ApplicationName,
@@ -212,10 +219,11 @@ func scanSession(scan func(...any) error) (*Session, error) {
 		&backendStart, &xact, &query, &changed,
 		&ss.WaitEventType, &ss.WaitEvent, &ss.State,
 		&xid, &xmin, &ss.QueryID, &ss.Query, &ss.BackendType,
-		&ss.IsCurrent, &ss.DetailsHidden, &blockedBy); err != nil {
+		&ss.IsCurrent, &ss.DetailsHidden, &blockedBy, &sampled); err != nil {
 		return nil, err
 	}
 	ss.BackendStart, ss.XactStart, ss.QueryStart, ss.StateChange = backendStart.Time, xact.Time, query.Time, changed.Time
+	ss.SampledAt = sampled.Time
 	ss.BackendXID, ss.BackendXmin = uint32(xid), uint32(xmin)
 	if ss.DetailsHidden {
 		ss.Query = "" // the server's "<insufficient privilege>", which is no query

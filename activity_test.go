@@ -22,7 +22,7 @@ var sessionTypes = []uint32{
 	pgtype.TimestamptzOID, pgtype.TimestamptzOID, pgtype.TimestamptzOID, pgtype.TimestamptzOID,
 	pgtype.TextOID, pgtype.TextOID, pgtype.TextOID,
 	pgtype.Int8OID, pgtype.Int8OID, pgtype.Int8OID, pgtype.TextOID, pgtype.TextOID,
-	pgtype.BoolOID, pgtype.BoolOID, pgtype.Int4ArrayOID,
+	pgtype.BoolOID, pgtype.BoolOID, pgtype.Int4ArrayOID, pgtype.TimestamptzOID,
 }
 
 // Every Session field is filled from its own column; a NULL timestamp is the
@@ -37,13 +37,13 @@ func TestSessionsFillEveryField(t *testing.T) {
 				t0, t0.Add(time.Second), t0.Add(2 * time.Second), t0.Add(3 * time.Second),
 				"Lock", "relation", "active",
 				int64(4000000000), int64(733), int64(-42), "UPDATE t SET a = 1", "client backend",
-				false, false, []int32{99, 100}},
+				false, false, []int32{99, 100}, t0.Add(4 * time.Second)},
 			{int32(102), int32(0), uint32(0), "", uint32(0), "", "",
 				"", "", int32(0),
 				nil, nil, nil, nil,
 				"", "", "",
 				int64(0), int64(0), int64(0), "<insufficient privilege>", "",
-				true, true, nil},
+				true, true, nil, t0.Add(4 * time.Second)},
 		}}
 	})
 	s := f.Server()
@@ -64,8 +64,8 @@ func TestSessionsFillEveryField(t *testing.T) {
 		BackendXID: 4000000000, BackendXmin: 733, QueryID: -42, Query: "UPDATE t SET a = 1", BackendType: "client backend",
 		BlockedBy: []int{99, 100},
 	}
-	if !a.BackendStart.Equal(want.BackendStart) || !a.StateChange.Equal(want.StateChange) {
-		t.Errorf("times = %v, %v", a.BackendStart, a.StateChange)
+	if !a.BackendStart.Equal(want.BackendStart) || !a.StateChange.Equal(want.StateChange) || !a.SampledAt.Equal(t0.Add(4*time.Second)) {
+		t.Errorf("times = %v, %v, %v", a.BackendStart, a.StateChange, a.SampledAt)
 	}
 	a.BackendStart, a.XactStart, a.QueryStart, a.StateChange = want.BackendStart, want.XactStart, want.QueryStart, want.StateChange
 	if a.PID != want.PID || a.DatabaseOID != want.DatabaseOID || a.Database != want.Database || a.RoleOID != want.RoleOID ||
