@@ -34,7 +34,9 @@ type LogEntry struct {
 
 	// Time is when it was logged. Severity is the level as written —
 	// "LOG", "ERROR", "DEBUG1" …, in lc_messages's language; SQLState the
-	// error code ("00000" for no error).
+	// error code when the format carries it. Stderr parsing fills SQLState only
+	// from log_line_prefix's %e field; it does not infer a code from message text.
+	// CSV and JSON retain their explicit SQLSTATE fields.
 	Time     time.Time
 	Severity string
 	SQLState string
@@ -114,7 +116,11 @@ type LogParser struct {
 }
 
 // NewLogParser returns a parser starting at the beginning of a file. An
-// unknown format is refused with ErrInvalidRequest.
+// unknown format is refused with ErrInvalidRequest. In stderr logs, SQLState
+// is taken only from %e in LinePrefix. A VERBOSE SQLSTATE prefix in message
+// text is kept intact because log verbosity may vary between entries and
+// cannot be established from the bytes reliably. CSV and JSON SQLSTATE fields
+// remain authoritative.
 func NewLogParser(opts LogParserOptions) (*LogParser, error) {
 	if !opts.Format.valid() {
 		return nil, invalidf("pgmo: parse the server log: unrecognized format %d", opts.Format)
@@ -412,9 +418,6 @@ func (p *LogParser) stderrLine(out []*LogEntry, line string, off int64) []*LogEn
 	}
 	if ok {
 		e.Offset, e.Severity, e.Message, e.Raw = off, label, text, line
-		if m := verboseSQLState.FindStringSubmatch(text); m != nil {
-			e.SQLState, e.Message = m[1], text[len(m[0]):] // log_error_verbosity = verbose
-		}
 		p.held, p.heldField = e, &e.Message
 	} else {
 		p.held = &LogEntry{Offset: off, Message: line, Raw: line}
@@ -422,10 +425,6 @@ func (p *LogParser) stderrLine(out []*LogEntry, line string, off int64) []*LogEn
 	}
 	return out
 }
-
-// verboseSQLState is the SQLSTATE log_error_verbosity = verbose writes
-// before an entry's message in the stderr format.
-var verboseSQLState = regexp.MustCompile(`^([0-9A-Z]{5}): `)
 
 // linePrefix is log_line_prefix compiled into a pattern matching a line's
 // prefix and label, with what each capture group fills.

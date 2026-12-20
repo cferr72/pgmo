@@ -94,8 +94,9 @@ func TestParseServerLogSamples(t *testing.T) {
 				t.Errorf("pg%d entry %d:\ncsv  %+v\njson %+v", v, i, c, j)
 			}
 			want := commonOf(csv[i], false)
-			if s.SQLState == "" {
-				want.SQLState = ""
+			want.SQLState = ""
+			if c.SQLState != "" && strings.HasPrefix(s.Message, c.SQLState+": ") {
+				want.Message = c.SQLState + ": " + want.Message
 			}
 			if got := commonOf(&s, true); got != want {
 				t.Errorf("pg%d entry %d:\nstderr %+v\ncsv    %+v", v, i, got, want)
@@ -115,7 +116,7 @@ func TestParseServerLogSamples(t *testing.T) {
 			t.Errorf("pg%d: time %v, want CET (UTC+1) read as 19h UTC", v, e.Time)
 		}
 		w := stderr[6] // the warning: detail over two lines
-		if w.Severity != "WARNING" || w.SQLState != "01000" || w.Message != "warn" || w.Detail != "two\nline detail" ||
+		if w.Severity != "WARNING" || w.SQLState != "" || w.Message != "01000: warn" || w.Detail != "two\nline detail" ||
 			w.Hint != "a hint" || w.Context != "PL/pgSQL function inline_code_block line 1 at RAISE" ||
 			strings.Count(w.Raw, "\n") != 5 || w.PID == 0 {
 			t.Errorf("pg%d stderr warning: %+v", v, w)
@@ -277,5 +278,38 @@ func TestParseServerLogMalformed(t *testing.T) {
 	}
 	if _, err := pgmo.NewLogParser(pgmo.LogParserOptions{Format: 9}); !errors.Is(err, pgmo.ErrInvalidRequest) {
 		t.Errorf("unknown format: %v", err)
+	}
+}
+
+func TestStderrSQLStateIsNeverInferredFromMessage(t *testing.T) {
+	parse := func(prefix, line string) *pgmo.LogEntry {
+		t.Helper()
+		p, err := pgmo.NewLogParser(pgmo.LogParserOptions{Format: pgmo.LogStderr, LinePrefix: prefix})
+		if err != nil {
+			t.Fatal(err)
+		}
+		entries := append(p.Feed([]byte(line+"\n")), p.Flush()...)
+		if len(entries) != 1 {
+			t.Fatalf("entries = %d", len(entries))
+		}
+		return entries[0]
+	}
+	ordinary := parse("", "ERROR:  ABCDE: Invalid customer")
+	if ordinary.SQLState != "" || ordinary.Message != "ABCDE: Invalid customer" {
+		t.Fatalf("ordinary: %+v", ordinary)
+	}
+	for _, msg := range []string{"42P01: relation missing", "ABCDE: customer text", "ABCDE: Invalid customer"} {
+		got := parse("", "ERROR:  "+msg)
+		if got.SQLState != "" || got.Message != msg {
+			t.Errorf("message %q: %+v", msg, got)
+		}
+	}
+	withPrefix := parse("%e ", "42P01 ERROR:  42P01: division by zero")
+	if withPrefix.SQLState != "42P01" || withPrefix.Message != "42P01: division by zero" {
+		t.Errorf("prefix authority: %+v", withPrefix)
+	}
+	conflict := parse("%e ", "42P01 ERROR:  22012: division by zero")
+	if conflict.SQLState != "42P01" || conflict.Message != "22012: division by zero" {
+		t.Errorf("conflict: %+v", conflict)
 	}
 }
