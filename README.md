@@ -64,3 +64,22 @@ request value. Code that calls pgmo can be tested without a server through
 ## License
 
 pgmo is MIT licensed (see [`LICENSE`](LICENSE)).
+
+## Server log SQLSTATE parsing
+
+`NewLogParser` takes SQLSTATE only from fields that identify it: `%e` in a
+stderr `log_line_prefix`, or the explicit SQLSTATE column in CSV and JSON
+logs. It keeps message text intact when stderr contains a prefix that merely
+looks like a five-character SQLSTATE. PostgreSQL `log_error_verbosity` may
+vary by session or during one file, so the parser does not infer codes from
+stderr message text. As a result, a genuine SQLSTATE printed by VERBOSE in
+stderr is left at the start of `Message` unless `%e` is also configured.
+
+Use a `LogParser` with `LogFile.Read` as usual; no verbosity setting is
+required. CSV and JSON continue to provide `LogEntry.SQLState` directly.
+
+For example, with `LinePrefix: "%m [%p] "`, stderr text
+`ERROR:  42P01: relation missing` produces an empty `SQLState` and keeps
+`42P01: relation missing` as `Message`. With `LinePrefix: "%e %m [%p] "`,
+the SQLSTATE comes from `%e`, and the message remains untouched even if it
+starts with the same code.

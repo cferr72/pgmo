@@ -11,8 +11,97 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/radix29/pgmo/pgsql"
 )
+
+// TestLiveStderrMixedVerbosityIsLossless uses per-session log_error_verbosity
+// and changes it while a parser is already active. No %e is in the prefix, so
+// the parser must preserve every message and leave SQLSTATE unknown.
+func TestLiveStderrMixedVerbosityIsLossless(t *testing.T) {
+	_, ctx, done := liveDBTimeout(t, time.Minute)
+	t.Cleanup(done)
+	s, err := Connect(ctx, ConnectionOptions{ConnString: *liveConnString})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	info, err := s.ServerLog(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := info.Available(); err != nil {
+		t.Skipf("no log files to read: %v", err)
+	}
+	if strings.Contains(info.LinePrefix, "%e") {
+		t.Skip("stderr prefix provides authoritative SQLSTATE; this test covers prefixes without SQLSTATE")
+	}
+	path := info.Current[LogStderr]
+	if path == "" {
+		t.Skip("no current stderr log")
+	}
+	parser, err := info.Parser(LogStderr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verbose, err := pgx.Connect(ctx, *liveConnString)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = verbose.Close(context.Background()) })
+	terse, err := pgx.Connect(ctx, *liveConnString)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = terse.Close(context.Background()) })
+	if _, err := verbose.Exec(ctx, "SET log_error_verbosity = verbose"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := terse.Exec(ctx, "SET log_error_verbosity = terse"); err != nil {
+		t.Fatal(err)
+	}
+	markers := []string{"pgmo-mixed-verbose-ABCDE", "pgmo-mixed-terse-42P01"}
+	if _, err := verbose.Exec(ctx, "DO $$BEGIN RAISE WARNING 'ABCDE: "+markers[0]+"'; END$$"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := terse.Exec(ctx, "DO $$BEGIN RAISE WARNING '42P01: "+markers[1]+"'; END$$"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := verbose.Exec(ctx, "SET log_error_verbosity = default"); err != nil {
+		t.Fatal(err)
+	}
+	markers = append(markers, "pgmo-mixed-runtime-ABCDE")
+	if _, err := verbose.Exec(ctx, "DO $$BEGIN RAISE WARNING 'ABCDE: "+markers[2]+"'; RAISE WARNING 'pgmo-mixed-sentinel'; END$$"); err != nil {
+		t.Fatal(err)
+	}
+	var offset int64
+	var entries []*LogEntry
+	waitFor := func(marker string) {
+		t.Helper()
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+			f, err := s.LogFileRef(path).Read(ctx, offset, 64<<10)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if len(f.Data) > 0 {
+				entries = append(entries, parser.Feed(f.Data)...)
+				offset = f.End()
+			}
+			for _, e := range entries {
+				if strings.Contains(e.Message, marker) {
+					if e.SQLState != "" {
+						t.Errorf("stderr inferred SQLSTATE for %q: %+v", marker, e)
+					}
+					return
+				}
+			}
+		}
+		t.Errorf("marker %q not found in parsed stderr", marker)
+	}
+	waitFor(markers[0])
+	waitFor(markers[1])
+	waitFor(markers[2])
+}
 
 // TestLiveServerLog logs a warning of its own and finds it, parsed, in the
 // current file of every format the server writes; reads a tail; checks
