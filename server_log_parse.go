@@ -460,9 +460,17 @@ func compileLinePrefix(prefix string) *linePrefix {
 	b.WriteString(`^`)
 	optional := false
 	for i := 0; i < len(prefix); i++ {
-		c := prefix[i]
-		if c != '%' || i+1 >= len(prefix) {
-			b.WriteString(regexp.QuoteMeta(string(c)))
+		if prefix[i] != '%' {
+			start := i
+			for i < len(prefix) && prefix[i] != '%' {
+				i++
+			}
+			b.WriteString(regexp.QuoteMeta(prefix[start:i]))
+			i--
+			continue
+		}
+		if i+1 >= len(prefix) {
+			b.WriteString(regexp.QuoteMeta(prefix[i:]))
 			continue
 		}
 		i++

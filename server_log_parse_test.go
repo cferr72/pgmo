@@ -240,6 +240,42 @@ func TestParseLinePrefixes(t *testing.T) {
 	}
 }
 
+func TestParseLinePrefixUTF8Literals(t *testing.T) {
+	stamp := "2026-11-29 10:00:00.000 UTC"
+	for _, c := range []struct {
+		name, prefix, line string
+		want               pgmo.LogEntry
+	}{
+		{"zuerich timestamp and pid", "Zürich %m [%p] ", "Zürich " + stamp + " [41] ERROR:  Zürich message",
+			pgmo.LogEntry{Time: time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC), PID: 41, Severity: "ERROR", Message: "Zürich message"}},
+		{"citta timestamp and pid", "Città %m [%p] ", "Città " + stamp + " [42] LOG:  città message",
+			pgmo.LogEntry{Time: time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC), PID: 42, Severity: "LOG", Message: "città message"}},
+		{"tokyo timestamp and pid", "東京 %m [%p] ", "東京 " + stamp + " [43] WARNING:  東京 message",
+			pgmo.LogEntry{Time: time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC), PID: 43, Severity: "WARNING", Message: "東京 message"}},
+		{"munich user and database", "München %u@%d ", "München alice@app ERROR:  user and database",
+			pgmo.LogEntry{User: "alice", Database: "app", Severity: "ERROR", Message: "user and database"}},
+		{"unicode adjacent to placeholders", "東京%u@%d ", "東京alice@app LOG:  adjacent",
+			pgmo.LogEntry{User: "alice", Database: "app", Severity: "LOG", Message: "adjacent"}},
+		{"unicode metacharacters percent and placeholders", "Città.[%u]+(%d) %% %m [%p] ", "Città.[alice]+(app) % " + stamp + " [47] ERROR:  literal metacharacters",
+			pgmo.LogEntry{User: "alice", Database: "app", Time: time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC), PID: 47, Severity: "ERROR", Message: "literal metacharacters"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			p, err := pgmo.NewLogParser(pgmo.LogParserOptions{LinePrefix: c.prefix})
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := append(p.Feed([]byte(c.line+"\n")), p.Flush()...)
+			if len(got) != 1 {
+				t.Fatalf("%q: got %d entries, want one", c.prefix, len(got))
+			}
+			c.want.Raw = c.line
+			if !reflect.DeepEqual(*got[0], c.want) {
+				t.Errorf("%q:\n got %+v\nwant %+v", c.prefix, *got[0], c.want)
+			}
+		})
+	}
+}
+
 // A time's zone abbreviation is resolved through log_timezone's zone — the
 // repeated hour when DST ends included — or numerically, and without a zone
 // is taken as UTC.

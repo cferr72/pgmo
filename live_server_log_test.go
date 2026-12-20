@@ -103,6 +103,74 @@ func TestLiveStderrMixedVerbosityIsLossless(t *testing.T) {
 	waitFor(markers[2])
 }
 
+// TestLiveServerLogUTF8LinePrefix checks the stderr bytes written by a server
+// whose log_line_prefix contains UTF-8 literal text. Run against a disposable
+// PostgreSQL instance configured with logging_collector and a prefix such as
+// "Zürich %m [%p] %u@%d ".
+func TestLiveServerLogUTF8LinePrefix(t *testing.T) {
+	admin, ctx, done := liveDBTimeout(t, time.Minute)
+	t.Cleanup(done)
+	s, err := Connect(ctx, ConnectionOptions{ConnString: *liveConnString})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	info, err := s.ServerLog(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := info.Available(); err != nil {
+		t.Skipf("no log files to read: %v", err)
+	}
+	if !strings.ContainsAny(info.LinePrefix, "üà京") {
+		t.Skipf("log_line_prefix %q does not contain the UTF-8 text configured for this test", info.LinePrefix)
+	}
+	if !strings.Contains(info.LinePrefix, "%m") || !strings.Contains(info.LinePrefix, "%p") {
+		t.Skipf("log_line_prefix %q does not expose the timestamp and process ID needed by this test", info.LinePrefix)
+	}
+	path := info.Current[LogStderr]
+	if path == "" {
+		t.Skip("no current stderr log")
+	}
+	marker := fmt.Sprintf("pgmo-utf8-prefix-%d", time.Now().UnixNano())
+	if _, err := admin.Exec(ctx, "DO $$BEGIN RAISE WARNING '"+marker+"'; END$$"); err != nil {
+		t.Fatal(err)
+	}
+	parser, err := info.Parser(LogStderr)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var offset int64
+	var found *LogEntry
+	for deadline := time.Now().Add(10 * time.Second); found == nil && time.Now().Before(deadline); time.Sleep(100 * time.Millisecond) {
+		chunk, err := s.LogFileRef(path).Read(ctx, offset, 64<<10)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(chunk.Data) > 0 {
+			entries := parser.Feed(chunk.Data)
+			if chunk.End() == chunk.FileSize {
+				entries = append(entries, parser.Flush()...)
+			}
+			for _, entry := range entries {
+				if entry.Message == marker {
+					found = entry
+					break
+				}
+			}
+			offset = chunk.End()
+		}
+	}
+	if found == nil {
+		t.Fatal("UTF-8-prefixed warning was not parsed from stderr")
+	}
+	if found.Severity != "WARNING" || found.Time.IsZero() || found.PID <= 0 ||
+		strings.Contains(info.LinePrefix, "%u") && found.User != "postgres" ||
+		strings.Contains(info.LinePrefix, "%d") && found.Database != "postgres" {
+		t.Errorf("parsed UTF-8-prefixed warning: %+v (prefix %q)", *found, info.LinePrefix)
+	}
+}
+
 // TestLiveServerLog logs a warning of its own and finds it, parsed, in the
 // current file of every format the server writes; reads a tail; checks
 // what a plain role and a pg_monitor member may do; and rotates the log.
