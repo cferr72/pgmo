@@ -167,7 +167,8 @@ func (p *LogParser) Feed(data []byte) []*LogEntry {
 			p.skipLine = false
 			continue
 		}
-		out = p.record(out, bytes.TrimRight(rec, "\r\n"), off)
+		line := bytes.TrimRight(rec, "\r\n")
+		out = p.record(out, line, rec[len(line):], off)
 	}
 }
 
@@ -180,7 +181,8 @@ func (p *LogParser) Flush() []*LogEntry {
 		off := p.pendingOff
 		rec := p.pending
 		p.pending, p.pendingOff = nil, off+int64(len(rec))
-		out = p.record(out, bytes.TrimRight(rec, "\r\n"), off)
+		line := bytes.TrimRight(rec, "\r\n")
+		out = p.record(out, line, nil, off)
 	}
 	if p.held != nil {
 		out = append(out, p.held)
@@ -213,7 +215,7 @@ func (p *LogParser) recordEnd() int {
 
 // record parses one line or record at file offset off, appending what it
 // completes to out.
-func (p *LogParser) record(out []*LogEntry, rec []byte, off int64) []*LogEntry {
+func (p *LogParser) record(out []*LogEntry, rec, ending []byte, off int64) []*LogEntry {
 	switch p.opts.Format {
 	case LogCSV:
 		if p.resync {
@@ -225,7 +227,7 @@ func (p *LogParser) record(out []*LogEntry, rec []byte, off int64) []*LogEntry {
 			p.resync = false
 			// rec is one line; the record may span more. Put it back and
 			// split again, now outside quotes.
-			p.pending = append(append(append([]byte(nil), rec...), '\n'), p.pending...)
+			p.pending = append(append(append([]byte(nil), rec...), ending...), p.pending...)
 			p.pendingOff = off
 			return out
 		}
