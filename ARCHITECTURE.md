@@ -187,7 +187,9 @@ a `.pgpass` line for that database applies, as in libpq); else, over a
 `*pgxpool.Pool`, `pool.Config()` with the database replaced (hooks kept: a
 `BeforeConnect` IAM token works for every database); else `ErrUnsupported`
 (a single connection or a transaction cannot be cloned). A failed open is not
-cached; a missing database fails the statement with the server's `3D000`.
+cached, but the statements already waiting on it share its error — unless it
+failed because the opening statement's context ended, when one of them opens
+again; a missing database fails the statement with the server's `3D000`.
 
 Limits (settled 2026-11-21):
 

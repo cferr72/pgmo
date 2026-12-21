@@ -145,10 +145,6 @@ at the object named:
 - **An opener's single-connection `Querier`** (a `*pgx.Conn`) is never
   evicted, since pgmo cannot tell it is idle; an opener wanting eviction
   returns a pool, or a `Querier` with `Idle() bool`.
-- **Concurrent waiters on an open share its outcome**: if the first
-  statement's context is cancelled mid-dial, the others waiting on that open
-  fail with it rather than retrying. Derived pools dial nothing on open, so
-  this only touches a `DatabaseOpener` that dials.
 
 ## Cancel: accepted limits
 
