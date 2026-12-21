@@ -232,13 +232,15 @@ func (s *Server) open(ctx context.Context, name string) (Querier, func(), error)
 	case s.closed:
 		p.err = invalidf("pgmo: database %q: the Server is closed", name)
 		delete(s.pools, name)
-		releaseQuerier(q)
 	default:
 		p.q = q
 	}
 	close(p.ready)
 	if p.err != nil {
 		s.mu.Unlock()
+		if err == nil { // opened, but the Server was closed meanwhile
+			releaseQuerier(q)
+		}
 		return nil, nil, p.err
 	}
 	return q, s.take(name, p), nil
