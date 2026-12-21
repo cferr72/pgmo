@@ -24,6 +24,7 @@ import (
 	"encoding/hex"
 	"fmt"
 	"math"
+	"reflect"
 	"strconv"
 	"strings"
 	"sync"
@@ -95,8 +96,9 @@ func (e *CopyValueError) Unwrap() error { return ErrInvalidRequest }
 var copyMaps = sync.Pool{New: func() any { return pgtype.NewMap() }}
 
 // Text returns v as COPY's text format takes it for c, unescaped — the text
-// the server parses as c's type — or null for SQL NULL. A nil v, and a
-// driver.Valuer whose Value is nil, is NULL. Otherwise, in this order:
+// the server parses as c's type — or null for SQL NULL. A nil v, a nil
+// pointer, slice or map, and a driver.Valuer whose Value is nil, is NULL.
+// Otherwise, in this order:
 //
 //   - a string is sent as it is, and so is a []byte, except to a bytea
 //     column, where it is the bytes (sent as \x hex);
@@ -185,6 +187,9 @@ func (c CopyColumn) text(v any, depth int) (string, bool, string) {
 	}
 
 	// A type pgx does not know: an enum, a domain over one, an extension's.
+	if nilIsNull(v) {
+		return "", true, ""
+	}
 	if t, ok := plainText(v); ok {
 		return t, false, ""
 	}
@@ -202,6 +207,27 @@ func (c CopyColumn) text(v any, depth int) (string, bool, string) {
 		return x.String(), false, ""
 	}
 	return "", false, fmt.Sprintf("a %T has no text form for a %s column", v, c.typeName())
+}
+
+var valuerType = reflect.TypeFor[driver.Valuer]()
+
+// nilIsNull reports whether v is a nil pointer, slice or map to write as
+// NULL, as pgx does for the types it knows. Only a Value method that takes
+// the nil itself is still asked, as database/sql and pgx do: one declared on
+// what a pointer points to, like its String method, would panic, on pgconn's
+// goroutine where no caller can recover it.
+func nilIsNull(v any) bool {
+	rv := reflect.ValueOf(v)
+	switch rv.Kind() {
+	case reflect.Pointer, reflect.Slice, reflect.Map:
+		if !rv.IsNil() {
+			return false
+		}
+	default:
+		return false
+	}
+	t := rv.Type()
+	return !t.Implements(valuerType) || t.Kind() == reflect.Pointer && t.Elem().Implements(valuerType)
 }
 
 // plainText is v's text when it is a bool, an integer or a time.Time: true
