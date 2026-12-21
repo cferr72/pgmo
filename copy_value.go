@@ -245,7 +245,7 @@ func (c CopyColumn) floatText(f float64, bits int) (string, bool, string) {
 			return "", false, fmt.Sprintf("%s has a fraction or is not finite, which an integer column cannot hold",
 				strconv.FormatFloat(f, 'g', -1, bits))
 		}
-		return strconv.FormatFloat(f, 'f', -1, bits), false, ""
+		return strconv.FormatFloat(f, 'f', 0, bits), false, ""
 	case pgtype.NumericOID:
 		if t, ok := specialFloat(f); ok {
 			return t, false, ""
