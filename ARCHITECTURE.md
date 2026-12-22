@@ -827,7 +827,8 @@ tells a caller so. Reads are unaffected and go to the server.
   data, and the Scripter's own `SET`s, are not reported. A pgMS dialog uses
   it to tell which pages reached the server before one failed.
 - `setIfApplied`/`setPtrIfApplied` (a write mirroring its change onto its
-  receiver) and `createdObject` (a create returning its Ref under
+  receiver; `TestEverySetterMirrorsItsField` lists the setters that
+  deliberately do not) and `createdObject` (a create returning its Ref under
   `Scripting`, or on a read-back hidden from the role) as gosmo.
 
 **Script Changes coverage** (P5.6, `script_changes_test.go`,
