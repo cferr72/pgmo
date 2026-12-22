@@ -153,12 +153,22 @@ func TestInTransactionRollsBackWhenCtxEnds(t *testing.T) {
 // context is cancelled too.
 func TestInTransactionEndsWithTheServer(t *testing.T) {
 	f := pgmotest.New(t)
-	f.OnExec("SELECT pg_sleep", pgmotest.Hold(make(chan struct{}), pgmotest.Tag("SELECT 1")))
+	hold := pgmotest.Hold(make(chan struct{}), pgmotest.Tag("SELECT 1"))
+	held := make(chan struct{})
+	f.OnExec("SELECT pg_sleep", func(q pgmotest.Query) pgmotest.Result {
+		close(held)
+		return hold(q)
+	})
 	s := f.Server()
 	var inner context.Context
 	err := s.InTransaction(t.Context(), func(ctx context.Context) error {
 		inner = ctx
-		go s.Close()
+		// Not before the statement is in flight: Close winning would refuse it
+		// unsent, with no 57014 to see.
+		go func() {
+			<-held
+			s.Close()
+		}()
 		_, err := s.On(ctx).Exec(ctx, "SELECT pg_sleep(60)")
 		return err
 	})
