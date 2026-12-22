@@ -40,6 +40,9 @@ type Server struct {
 	opts        serverOptions
 	connectOpts *ConnectionOptions
 
+	// endpoint is the server connected to, which connectOpts are pinned to.
+	endpoint Endpoint
+
 	// mu guards the other databases' Queriers, by name, and closed.
 	mu     sync.Mutex
 	pools  map[string]*databasePool
@@ -67,6 +70,9 @@ type Server struct {
 // ctx bounds the first connection and the version read only; the pool's later
 // connections are each bounded by the call that needs one, and by
 // ConnectionOptions.ConnectTimeout per host.
+//
+// When opts names several hosts, Connect first makes a connection to learn
+// which one accepts it, then opens the pool on that one alone (see Endpoint).
 func Connect(ctx context.Context, opts ConnectionOptions, sopts ...ServerOption) (*Server, error) {
 	so, err := applyServerOptions(sopts)
 	if err != nil {
@@ -75,6 +81,20 @@ func Connect(ctx context.Context, opts ConnectionOptions, sopts ...ServerOption)
 	cfg, err := opts.poolConfig()
 	if err != nil {
 		return nil, err
+	}
+	ep, ok := onlyEndpoint(&cfg.ConnConfig.Config)
+	if !ok {
+		ep, err = withRetry(ctx, func() (Endpoint, error) { return answeringEndpoint(ctx, cfg.ConnConfig) })
+		if err != nil {
+			return nil, fmt.Errorf("pgmo: connect: %w", err)
+		}
+		pinned, err := opts.PinnedTo(ep)
+		if err != nil {
+			return nil, err
+		}
+		if cfg, err = pinned.poolConfig(); err != nil {
+			return nil, err
+		}
 	}
 	// NewWithConfig dials nothing (pool_min_conns aside, whose dials ignore
 	// ctx's deadline); the version read below makes the first connection.
@@ -87,7 +107,7 @@ func Connect(ctx context.Context, opts ConnectionOptions, sopts ...ServerOption)
 		pool.Close()
 		return nil, fmt.Errorf("pgmo: connect: %w", err)
 	}
-	s.connectOpts = &opts
+	s.connectOpts, s.endpoint = &opts, ep
 	return s, nil
 }
 
@@ -122,6 +142,7 @@ func NewServer(ctx context.Context, q Querier, opts ...ServerOption) (*Server, e
 	if err != nil {
 		return nil, fmt.Errorf("pgmo: new server: %w", err)
 	}
+	s.endpoint = querierEndpoint(q)
 	return s, nil
 }
 

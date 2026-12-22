@@ -41,7 +41,8 @@ type ConnectionOptions struct {
 	// Host is the server's host name, IP address, or Unix-domain socket
 	// directory (an absolute path), as libpq's host. A comma-separated list
 	// names several servers, tried in order until one accepts the connection
-	// and satisfies TargetSessionAttrs. Empty defers to ConnString, the
+	// and satisfies TargetSessionAttrs; the Server then stays on that one
+	// (Server.Endpoint). Empty defers to ConnString, the
 	// service, PGHOST, then libpq's default (the local socket directory, or
 	// localhost where there is none).
 	Host string

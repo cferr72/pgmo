@@ -20,7 +20,8 @@ Module `github.com/radix29/pgmo`, MIT.
   inventory in `version_gate_inventory_test.go`; the golden-file machinery
   in `version_gate_golden_test.go`; P2 started: `ConnectionOptions` in
   `connection.go`, its resolution and validation in `connection_dsn.go`;
-  `Server`, `Connect`, `NewServer` in `server.go`; the `Querier` seam in
+  `Server`, `Connect`, `NewServer` in `server.go`; `Server.Endpoint` and
+  `ConnectionOptions.PinnedTo` in `endpoint.go`; the `Querier` seam in
   `querier.go` and its fake in `pgmotest/`; per-database pools in
 `database_pools.go`; the `search_path` guard in `search_path_test.go`;
   `withRetry` in `retry.go` and the read/write helpers `query`, `queryRow`,

@@ -110,6 +110,16 @@ backend (simple protocol), so the refusal of an old server and the pool being
 closed (its session `Terminate`d) are tested without a pre-15 cluster;
 `TestLiveServerConnect`/`TestLiveNewServer` pass on pg15 and pg18.
 
+`Server.Endpoint()` (`endpoint.go`) is the server connected to. pgx keeps the
+whole host list in its configuration and does not say which host answered, so
+over several hosts `Connect` first makes one connection to learn it, then
+opens its pool on that host alone; `serverConfig` pins every later pool and
+`OpenSession` to it (`ConnectionOptions.PinnedTo`, exported for a caller's own
+second connection or a client tool). A `Server` therefore never reads two
+servers, and does not follow a failover: that takes a new `Connect`.
+`NewServer` pins nothing: its `Endpoint` is its configuration's only one, or
+zero.
+
 `ConnectionOptions` (`connection.go`, landed P2.1.1) is one field per libpq
 parameter — `Host` (comma list), `Port`, `Database`, `User`, `Password`,
 `Service`, `SSLMode`, `SSLRootCert`, `SSLCert`/`SSLKey`, `ApplicationName`,
