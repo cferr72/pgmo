@@ -399,6 +399,9 @@ func (sc *Scripter) ScriptOperator(ctx context.Context, schema, name string, lef
 		if s, ok := o.member("operator "+sig, p.Origin); ok {
 			return s, nil
 		}
+		if p.Function.Name == "" {
+			return "", wrapScript(op, refusalf(ErrUnsupported, "it is a shell, made by the operator naming it as COMMUTATOR or NEGATOR"))
+		}
 		return o.script(op, o.drop("OPERATOR", sig), func(s *scriptText) error {
 			opts := []string{"FUNCTION = " + p.Function.QualifiedName()}
 			if p.Left != "" {

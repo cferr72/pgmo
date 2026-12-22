@@ -476,8 +476,8 @@ func (b *dbScript) collectCatalogObjects() error {
 		return err
 	}
 	for _, op := range ops {
-		if b.skip(op.Address(), op.Origin) {
-			continue
+		if b.skip(op.Address(), op.Origin) || op.Function.Name == "" {
+			continue // a shell is made by the operator naming it
 		}
 		b.put(op.Address(), item(ScriptedOperator, rankOperator, op.Schema, op.Name, op.Signature(), "operator "+op.Signature(),
 			func() (string, error) { return sc.ScriptOperator(ctx, op.Schema, op.Name, op.LeftType, op.RightType) }))
