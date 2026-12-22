@@ -2702,9 +2702,12 @@ Landed P6.1. gosmo's `ActiveSessions`/`SessionByID`/`KillSession` and
   `AutovacuumMain` on 18), so a caller reads them rather than keeping a
   table.
 - **`BlockingTree(sessions)`** is a pure derivation: head blockers (blocking,
-  not blocked) at the root, waiters below; a process waiting on several
-  appears under each; a wait cycle (before `deadlock_timeout`) is rooted at
-  its lowest PID and a branch stops where it would revisit its path; a
+  not blocked) at the root, waiters below, each process once: breadth
+  first, under the blocker fewest steps from a root, the lowest PID of
+  several. `pg_blocking_pids` names the holder and every waiter queued
+  ahead, so repeating a process under each blocker made 2^(n-1) nodes of n
+  sessions queued on one lock. A wait cycle (before `deadlock_timeout`)
+  nothing outside blocks is rooted at its lowest PID (`blockingRoots`); a
   blocker missing from the sessions given is a node with `Session` nil.
 - **`CancelBackend(ctx, pid)`** and **`TerminateBackend(ctx, pid, wait)`**
   are `SELECT pg_catalog.pg_cancel_backend($1)` /
@@ -2719,7 +2722,7 @@ Landed P6.1. gosmo's `ActiveSessions`/`SessionByID`/`KillSession` and
 Tests: `activity_test.go` (pgmotest: every `Session`/`Lock` field from its
 column, NULLs, the scope's `$1`, `Database.Locks` on its own database,
 `ErrNotFound`, `BlockingTree` chains, two heads, multi-blocker, missing
-blocker, cycles); `script_activity_write_test.go` (the exact statements,
+blocker, cycles, a queue of 500); `script_activity_write_test.go` (the exact statements,
 refusals sending nothing); `TestLiveActivity` (a holder and two waiters on
 one row: both seen blocked, the tree rooted at the holder, the named
 `RowExclusiveLock`, an ungranted lock with `WaitStart`, hidden details and a
