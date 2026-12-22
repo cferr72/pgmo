@@ -225,7 +225,17 @@ func (s *Server) open(ctx context.Context, name string) (Querier, func(), error)
 	s.mu.Unlock()
 	closeQueriers(victims)
 
+	returned := false
+	defer func() {
+		if !returned { // the DatabaseOpener panicked: leave no entry opening forever
+			s.mu.Lock()
+			delete(s.pools, name)
+			s.mu.Unlock()
+			close(p.ready)
+		}
+	}()
 	q, err := s.openQuerier(ctx, name)
+	returned = true
 
 	s.mu.Lock()
 	switch {
