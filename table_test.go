@@ -28,7 +28,7 @@ var (
 	columnTypes = append([]uint32{pgtype.Int4OID, pgtype.TextOID, pgtype.OIDOID, pgtype.TextOID, pgtype.BoolOID, pgtype.TextOID,
 		pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID,
 		pgtype.TextOID, pgtype.Int4OID, pgtype.BoolOID, pgtype.Int4OID}, append(aclTypes, pgtype.TextArrayOID, pgtype.TextOID)...)
-	constraintTypes = []uint32{pgtype.OIDOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextArrayOID,
+	constraintTypes = []uint32{pgtype.OIDOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextArrayOID,
 		pgtype.BoolOID, pgtype.BoolOID, pgtype.BoolOID, pgtype.BoolOID, pgtype.BoolOID, pgtype.Int4OID, pgtype.BoolOID,
 		pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextArrayOID,
 		pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID}
@@ -227,6 +227,8 @@ func TestTableRef(t *testing.T) {
 		"Triggers":    func() error { _, err := tb.Triggers(ctx); return err },
 		"Policies":    func() error { _, err := tb.Policies(ctx); return err },
 		"Children":    func() error { _, err := tb.Children(ctx); return err },
+		"Descendants": func() error { _, err := tb.Descendants(ctx); return err },
+		"Referencing": func() error { _, err := tb.ReferencingForeignKeys(ctx); return err },
 		"Size":        func() error { _, err := tb.Size(ctx); return err },
 		"IndexSizes":  func() error { _, err := tb.IndexSizes(ctx); return err },
 	} {
@@ -261,6 +263,8 @@ var partReads = []partRead{
 		func(ctx context.Context, t *pgmo.Table) error { _, err := t.Policies(ctx); return err }},
 	{"Children", "FROM pg_catalog.pg_inherits i", "list children of table app.kid", childTypes,
 		func(ctx context.Context, t *pgmo.Table) error { _, err := t.Children(ctx); return err }},
+	{"Descendants", "WITH RECURSIVE tree(oid, detaching)", "list descendants of table app.kid", childTypes,
+		func(ctx context.Context, t *pgmo.Table) error { _, err := t.Descendants(ctx); return err }},
 	{"Size", "pg_catalog.pg_table_size(c.oid)", "read size of table app.kid", sizeTypes,
 		func(ctx context.Context, t *pgmo.Table) error { _, err := t.Size(ctx); return err }},
 	{"IndexSizes", "pg_catalog.pg_table_size(i.indexrelid)", "read index sizes of table app.kid", indexSizeTypes,
@@ -343,10 +347,10 @@ func TestTableConstraints(t *testing.T) {
 		other := f.Database("appdb")
 		other.On("FROM pg_catalog.pg_class c\nJOIN", rowsOf(tableTypes, rowTable))
 		other.On("FROM pg_catalog.pg_constraint co", rowsOf(constraintTypes,
-			[]any{uint32(40001), "kid_fk", "f", "FOREIGN KEY (pid) REFERENCES app.parent(id) MATCH FULL", []string{"pid", "q"},
+			[]any{uint32(40001), "kid_fk", "f", "app", "kid", "FOREIGN KEY (pid) REFERENCES app.parent(id) MATCH FULL", []string{"pid", "q"},
 				true, true, false, false, false, int32(1), true, "",
 				"app", "parent", []string{"id", "r"}, "c", "n", "f", "fk"},
-			[]any{uint32(40002), "kid_pk", "p", "PRIMARY KEY (id)", []string{"id"},
+			[]any{uint32(40002), "kid_pk", "p", "app", "kid", "PRIMARY KEY (id)", []string{"id"},
 				false, false, true, true, true, int32(0), false, "kid_pk",
 				"", "", []string{}, "", "", "", ""}))
 		tb, err := f.Server().DatabaseRef("appdb").TableByName(t.Context(), "app", "kid")
@@ -358,11 +362,11 @@ func TestTableConstraints(t *testing.T) {
 			t.Fatal(err)
 		}
 		want := []pgmo.Constraint{
-			{OID: 40001, Name: "kid_fk", Kind: pgmo.ConstraintForeignKey, Definition: "FOREIGN KEY (pid) REFERENCES app.parent(id) MATCH FULL",
+			{OID: 40001, Name: "kid_fk", Kind: pgmo.ConstraintForeignKey, Table: pgmo.ObjectName{Schema: "app", Name: "kid"}, Definition: "FOREIGN KEY (pid) REFERENCES app.parent(id) MATCH FULL",
 				Columns: []string{"pid", "q"}, Deferrable: true, InitiallyDeferred: true, InheritCount: 1, NoInherit: true,
 				ReferencedTable: pgmo.ObjectName{Schema: "app", Name: "parent"}, ReferencedColumns: []string{"id", "r"},
 				OnUpdate: pgmo.ForeignKeyCascade, OnDelete: pgmo.ForeignKeySetNull, Match: pgmo.ForeignKeyMatchFull, Comment: "fk"},
-			{OID: 40002, Name: "kid_pk", Kind: pgmo.ConstraintPrimaryKey, Definition: "PRIMARY KEY (id)", Columns: []string{"id"},
+			{OID: 40002, Name: "kid_pk", Kind: pgmo.ConstraintPrimaryKey, Table: pgmo.ObjectName{Schema: "app", Name: "kid"}, Definition: "PRIMARY KEY (id)", Columns: []string{"id"},
 				Validated: true, Enforced: true, IsLocal: true, Index: "kid_pk"},
 		}
 		if len(cons) != 2 || !reflect.DeepEqual(*cons[0], want[0]) || !reflect.DeepEqual(*cons[1], want[1]) {
@@ -373,8 +377,8 @@ func TestTableConstraints(t *testing.T) {
 			t.Errorf("%s: no %q, or constraint triggers read:\n%s", c.version, c.want, last.Text)
 		}
 	}
-	if n := reflect.TypeFor[pgmo.Constraint]().NumField(); n != 19 {
-		t.Errorf("Constraint has %d fields; this test checks 19 — add the new one", n)
+	if n := reflect.TypeFor[pgmo.Constraint]().NumField(); n != 20 {
+		t.Errorf("Constraint has %d fields; this test checks 20 — add the new one", n)
 	}
 }
 
@@ -510,5 +514,38 @@ func TestTableCodeStrings(t *testing.T) {
 		if c.got != c.want {
 			t.Errorf("String() = %q, want %q", c.got, c.want)
 		}
+	}
+}
+
+// ReferencingForeignKeys and ForeignKeysReferencing are one read, of the
+// table's own OID and of the OIDs given: each key names the table it is on
+// and the one it references, a partition's copy of a key is dropped by the
+// query, and no tables send nothing.
+func TestReferencingForeignKeys(t *testing.T) {
+	const match = "co.confrelid = ANY($1::pg_catalog.oid[])"
+	_, other, tb := loadedTable(t, map[string]pgmotest.Responder{match: rowsOf(constraintTypes,
+		[]any{uint32(40003), "item_fk", "f", "shop", "item", "FOREIGN KEY (kid) REFERENCES app.kid(id) ON DELETE CASCADE", []string{"kid"},
+			false, false, true, true, true, int32(0), true, "",
+			"app", "kid", []string{"id"}, "a", "c", "s", ""})})
+	want := pgmo.Constraint{OID: 40003, Name: "item_fk", Kind: pgmo.ConstraintForeignKey, Table: pgmo.ObjectName{Schema: "shop", Name: "item"},
+		Definition: "FOREIGN KEY (kid) REFERENCES app.kid(id) ON DELETE CASCADE", Columns: []string{"kid"},
+		Validated: true, Enforced: true, IsLocal: true, NoInherit: true,
+		ReferencedTable: pgmo.ObjectName{Schema: "app", Name: "kid"}, ReferencedColumns: []string{"id"},
+		OnUpdate: pgmo.ForeignKeyNoAction, OnDelete: pgmo.ForeignKeyCascade, Match: pgmo.ForeignKeyMatchSimple}
+	keys, err := tb.ReferencingForeignKeys(t.Context())
+	if err != nil || len(keys) != 1 || !reflect.DeepEqual(*keys[0], want) {
+		t.Fatalf("ReferencingForeignKeys = %+v, %v; want %+v", keys, err, want)
+	}
+	last := lastQuery(other)
+	if !reflect.DeepEqual(last.Arg(0), []uint32{30001}) || !strings.Contains(last.Text, "pco.confrelid <> co.confrelid") {
+		t.Errorf("args %v, want the table's OID, and partitions' copies left out:\n%s", last.Args, last.Text)
+	}
+	keys, err = tb.Database().ForeignKeysReferencing(t.Context(), []pgmo.OID{30001, 30002})
+	if err != nil || len(keys) != 1 || !reflect.DeepEqual(lastQuery(other).Arg(0), []uint32{30001, 30002}) {
+		t.Errorf("ForeignKeysReferencing = %+v, %v; args %v", keys, err, lastQuery(other).Args)
+	}
+	n := len(other.Queries())
+	if keys, err := tb.Database().ForeignKeysReferencing(t.Context(), nil); err != nil || keys != nil || len(other.Queries()) != n {
+		t.Errorf("no tables: %+v, %v, %d statements; want nothing sent", keys, err, len(other.Queries())-n)
 	}
 }

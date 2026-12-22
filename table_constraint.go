@@ -110,6 +110,10 @@ type Constraint struct {
 	Name string
 	Kind ConstraintKind
 
+	// Table is the table the constraint is on: the one read, or the
+	// referencing table on Table.ReferencingForeignKeys.
+	Table ObjectName
+
 	// Definition is the constraint as pg_get_constraintdef renders it, what
 	// follows ADD CONSTRAINT name: "PRIMARY KEY (id)", "FOREIGN KEY (pid)
 	// REFERENCES app.parent(id) ON DELETE CASCADE", "CHECK ((x > 0)) NOT
@@ -171,10 +175,32 @@ func constraintColumns(keys, rel string) string {
 }
 
 // constraintsQuery reads the constraints of the table $1 but its
-// constraint triggers, by name, for a server at num: conenforced is 18+,
-// and every constraint before is enforced.
+// constraint triggers, by name, for a server at num.
 func constraintsQuery(num int) string {
+	return constraintSelect(num) + `
+WHERE co.conrelid = $1 AND co.contype <> 't'
+ORDER BY co.conname`
+}
+
+// referencingForeignKeysQuery reads the foreign keys referencing any table of
+// $1, by the table they are on, then name. A key on a partitioned table has a
+// copy on each partition of that table (conparentid), which says nothing its
+// parent does not and is left out; a key's copy for each partition of the
+// table it references is what acts for that partition, and is kept.
+func referencingForeignKeysQuery(num int) string {
+	return constraintSelect(num) + `
+LEFT JOIN pg_catalog.pg_constraint pco ON pco.oid = co.conparentid
+WHERE co.contype = 'f' AND co.confrelid = ANY($1::pg_catalog.oid[])
+	AND (pco.oid IS NULL OR pco.confrelid <> co.confrelid)
+ORDER BY tn.nspname, tc.relname, co.conname`
+}
+
+// constraintSelect is the constraint reads' select list and joins, which
+// scanConstraint scans, for a server at num: conenforced is 18+, and every
+// constraint before is enforced.
+func constraintSelect(num int) string {
 	return `SELECT co.oid, co.conname::pg_catalog.text, co.contype::pg_catalog.text,
+	tn.nspname::pg_catalog.text, tc.relname::pg_catalog.text,
 	pg_catalog.pg_get_constraintdef(co.oid),
 	` + constraintColumns("co.conkey", "co.conrelid") + `,
 	co.condeferrable, co.condeferred, co.convalidated,
@@ -188,18 +214,18 @@ func constraintsQuery(num int) string {
 	CASE WHEN co.contype = 'f' THEN co.confmatchtype::pg_catalog.text ELSE '' END,
 	COALESCE(pg_catalog.obj_description(co.oid, 'pg_constraint'), '')
 FROM pg_catalog.pg_constraint co
+JOIN pg_catalog.pg_class tc ON tc.oid = co.conrelid
+JOIN pg_catalog.pg_namespace tn ON tn.oid = tc.relnamespace
 LEFT JOIN pg_catalog.pg_class ic ON ic.oid = co.conindid AND co.contype IN ('p', 'u', 'x')
 LEFT JOIN pg_catalog.pg_class fc ON fc.oid = co.confrelid
-LEFT JOIN pg_catalog.pg_namespace fn ON fn.oid = fc.relnamespace
-WHERE co.conrelid = $1 AND co.contype <> 't'
-ORDER BY co.conname`
+LEFT JOIN pg_catalog.pg_namespace fn ON fn.oid = fc.relnamespace`
 }
 
-// scanConstraint builds a *Constraint from one constraintsQuery row.
+// scanConstraint builds a *Constraint from one constraintSelect row.
 func scanConstraint(scan func(...any) error) (*Constraint, error) {
 	c := &Constraint{}
 	var kind, onUpdate, onDelete, match string
-	if err := scan(&c.OID, &c.Name, &kind, &c.Definition, &c.Columns,
+	if err := scan(&c.OID, &c.Name, &kind, &c.Table.Schema, &c.Table.Name, &c.Definition, &c.Columns,
 		&c.Deferrable, &c.InitiallyDeferred, &c.Validated, &c.Enforced,
 		&c.IsLocal, &c.InheritCount, &c.NoInherit, &c.Index,
 		&c.ReferencedTable.Schema, &c.ReferencedTable.Name, &c.ReferencedColumns,
@@ -230,4 +256,45 @@ func (t *Table) Constraints(ctx context.Context) ([]*Constraint, error) {
 	}
 	return scanRows(ctx, q, "list constraints of table "+t.QualifiedName(), scanConstraint,
 		constraintsQuery(int(t.db.server.version)), t.OID)
+}
+
+// ReferencingForeignKeys reads the foreign keys that reference the table —
+// the keys on other tables, and a self-reference — by the table they are on
+// (Constraint.Table), then name. A key on a partitioned table is listed once,
+// not again for each of its partitions. A partition's keys include the copy
+// of each key on its parent, as a write to the partition fires its action.
+//
+// OnDelete and OnUpdate say what a DELETE or an UPDATE of this table does to
+// Table's rows: CASCADE, SET NULL and SET DEFAULT change them, and the
+// statement's command tag counts none of it. A key not Enforced does nothing.
+// A TableRef is refused (ErrHandleNotLoaded).
+func (t *Table) ReferencingForeignKeys(ctx context.Context) ([]*Constraint, error) {
+	if err := t.requireLoaded("list foreign keys referencing table"); err != nil {
+		return nil, err
+	}
+	return referencingForeignKeys(ctx, t.db, []OID{t.OID}, "list foreign keys referencing table "+t.QualifiedName())
+}
+
+// ForeignKeysReferencing is Table.ReferencingForeignKeys for several tables
+// of the database in one read — a partitioned table and its
+// Table.Descendants: the keys referencing any of tables, each naming the one
+// it references (ReferencedTable). No tables read nothing.
+func (d *Database) ForeignKeysReferencing(ctx context.Context, tables []OID) ([]*Constraint, error) {
+	if len(tables) == 0 {
+		return nil, nil
+	}
+	return referencingForeignKeys(ctx, d, tables, fmt.Sprintf("list foreign keys referencing tables of database %q", d.Name))
+}
+
+// referencingForeignKeys is the read behind both, wrapped as what.
+func referencingForeignKeys(ctx context.Context, d *Database, tables []OID, what string) ([]*Constraint, error) {
+	q, err := d.server.onDatabase(ctx, d.Name)
+	if err != nil {
+		return nil, err
+	}
+	arg := make([]uint32, len(tables))
+	for i, o := range tables {
+		arg[i] = uint32(o)
+	}
+	return scanRows(ctx, q, what, scanConstraint, referencingForeignKeysQuery(int(d.server.version)), arg)
 }
