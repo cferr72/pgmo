@@ -306,13 +306,20 @@ func TestLiveTables(t *testing.T) {
 	}
 	gotFK := *fk
 	gotFK.OID = 0
-	wantFK := Constraint{Name: "child_fk", Kind: ConstraintForeignKey,
+	wantFK := Constraint{Name: "child_fk", Kind: ConstraintForeignKey, Table: ObjectName{"app", "child"},
 		Definition: "FOREIGN KEY (pid) REFERENCES app.parent(id) MATCH FULL ON UPDATE CASCADE ON DELETE SET NULL DEFERRABLE INITIALLY DEFERRED",
 		Columns:    []string{"pid"}, Deferrable: true, InitiallyDeferred: true, Validated: true, Enforced: true, IsLocal: true, NoInherit: true,
 		ReferencedTable: ObjectName{"app", "parent"}, ReferencedColumns: []string{"id"},
 		OnUpdate: ForeignKeyCascade, OnDelete: ForeignKeySetNull, Match: ForeignKeyMatchFull}
 	if !reflect.DeepEqual(gotFK, wantFK) {
 		t.Errorf("child_fk =\n%+v\nwant\n%+v", gotFK, wantFK)
+	}
+	// The same key from the other end; child itself is referenced by none.
+	if refs, err := parent.ReferencingForeignKeys(ctx); err != nil || len(refs) != 1 || !reflect.DeepEqual(refs[0], fk) {
+		t.Errorf("ReferencingForeignKeys(parent) = %+v, %v; want child_fk as Constraints(child) reads it", refs, err)
+	}
+	if refs, err := child.ReferencingForeignKeys(ctx); err != nil || len(refs) != 0 {
+		t.Errorf("ReferencingForeignKeys(child) = %+v, %v; want none", refs, err)
 	}
 
 	idx, err := child.Indexes(ctx)
@@ -479,6 +486,8 @@ func TestLiveTables(t *testing.T) {
 		func() error { _, err := ref.Triggers(ctx); return err },
 		func() error { _, err := ref.Policies(ctx); return err },
 		func() error { _, err := ref.Children(ctx); return err },
+		func() error { _, err := ref.Descendants(ctx); return err },
+		func() error { _, err := ref.ReferencingForeignKeys(ctx); return err },
 		func() error { _, err := ref.Size(ctx); return err },
 	} {
 		if err := read(); !errors.Is(err, ErrHandleNotLoaded) {
@@ -557,4 +566,91 @@ func derefAll(v any) string {
 		parts[i] = fmt.Sprintf("%+v", rv.Index(i).Elem().Interface())
 	}
 	return "[" + strings.Join(parts, " ") + "]"
+}
+
+// TestLiveReferencingForeignKeys reads keys across partitioning, where the
+// catalog holds copies: a key on a partitioned table (one per partition of
+// it) and a key to one (one per partition of what it references), a key to a
+// partition alone, and a self-reference; and Descendants over two levels and
+// a child of two parents sharing one.
+func TestLiveReferencingForeignKeys(t *testing.T) {
+	admin, ctx, done := liveDB(t)
+	t.Cleanup(done)
+	db := fmt.Sprintf("pgmo_live_refs_%d", time.Now().UnixNano())
+	t.Cleanup(func() {
+		if _, err := admin.Exec(context.Background(), "DROP DATABASE IF EXISTS "+pgsql.QuoteIdent(db)+" WITH (FORCE)"); err != nil {
+			t.Errorf("drop database: %v", err)
+		}
+	})
+	if _, err := admin.Exec(ctx, "CREATE DATABASE "+pgsql.QuoteIdent(db)); err != nil {
+		t.Fatal(err)
+	}
+	conn := liveScratchConn(t, ctx, db)
+	for _, stmt := range []string{
+		"CREATE SCHEMA app",
+		"CREATE TABLE app.pt (id integer PRIMARY KEY, up integer REFERENCES app.pt ON DELETE SET NULL) PARTITION BY RANGE (id)",
+		"CREATE TABLE app.pt1 PARTITION OF app.pt FOR VALUES FROM (0) TO (10) PARTITION BY RANGE (id)",
+		"CREATE TABLE app.pt1a PARTITION OF app.pt1 FOR VALUES FROM (0) TO (5)",
+		"CREATE TABLE app.pt2 PARTITION OF app.pt FOR VALUES FROM (10) TO (20)",
+		"CREATE TABLE app.k (id integer, pid integer REFERENCES app.pt ON DELETE CASCADE) PARTITION BY LIST (id)",
+		"CREATE TABLE app.k1 PARTITION OF app.k FOR VALUES IN (1)",
+		"CREATE TABLE app.leaf (pid integer CONSTRAINT leaf_fk REFERENCES app.pt2 ON UPDATE SET DEFAULT)",
+		"CREATE TABLE app.a (x integer)",
+		"CREATE TABLE app.b () INHERITS (app.a)",
+		"CREATE TABLE app.c () INHERITS (app.a, app.b)",
+	} {
+		if _, err := conn.Exec(ctx, stmt); err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+	s, err := NewServer(ctx, conn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	d := s.DatabaseRef(db)
+	table := func(name string) *Table {
+		t.Helper()
+		tb, err := d.TableByName(ctx, "app", name)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tb
+	}
+	dump := func(cs []*Constraint, err error) string {
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out []string
+		for _, c := range cs {
+			out = append(out, fmt.Sprintf("%s→%s del %s upd %s", c.Table.Name, c.ReferencedTable.Name, c.OnDelete, c.OnUpdate))
+		}
+		return strings.Join(out, "; ")
+	}
+	for name, want := range map[string]string{
+		"pt":  "k→pt del CASCADE upd NO ACTION; pt→pt del SET NULL upd NO ACTION",
+		"pt2": "k→pt2 del CASCADE upd NO ACTION; leaf→pt2 del NO ACTION upd SET DEFAULT; pt→pt2 del SET NULL upd NO ACTION",
+		"k":   "",
+	} {
+		if got := dump(table(name).ReferencingForeignKeys(ctx)); got != want {
+			t.Errorf("ReferencingForeignKeys(%s) = %q, want %q", name, got, want)
+		}
+	}
+	if got, want := dump(d.ForeignKeysReferencing(ctx, []OID{table("pt").OID, table("pt2").OID})),
+		"k→pt del CASCADE upd NO ACTION; k→pt2 del CASCADE upd NO ACTION; leaf→pt2 del NO ACTION upd SET DEFAULT; "+
+			"pt→pt del SET NULL upd NO ACTION; pt→pt2 del SET NULL upd NO ACTION"; got != want {
+		t.Errorf("ForeignKeysReferencing(pt, pt2) = %q, want %q", got, want)
+	}
+	for name, want := range map[string]string{"pt": "pt1 p, pt1a r, pt2 r", "a": "b r, c r", "k1": ""} {
+		kids, err := table(name).Descendants(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got []string
+		for _, k := range kids {
+			got = append(got, k.Name+" "+string(k.Kind))
+		}
+		if strings.Join(got, ", ") != want {
+			t.Errorf("Descendants(%s) = %q, want %q", name, got, want)
+		}
+	}
 }

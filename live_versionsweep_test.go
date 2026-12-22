@@ -725,6 +725,39 @@ func sweepTables(sw *sweep, db *Database) {
 		}
 		return nil
 	})
+	sw.call("Table.ReferencingForeignKeys(app.parent)", func(ctx context.Context) error {
+		t, err := byName(ctx, "parent")
+		if err != nil {
+			return err
+		}
+		cs, err := t.ReferencingForeignKeys(ctx)
+		if err == nil && (len(cs) != 1 || cs[0].Table != (ObjectName{"app", "child"}) || cs[0].ReferencedTable != (ObjectName{"app", "parent"})) {
+			err = fmt.Errorf("%+v: want app.child's key alone", cs)
+		}
+		return err
+	})
+	sw.call("Database.ForeignKeysReferencing(app.parent)", func(ctx context.Context) error {
+		t, err := byName(ctx, "parent")
+		if err != nil {
+			return err
+		}
+		cs, err := db.ForeignKeysReferencing(ctx, []OID{t.OID})
+		if err == nil && len(cs) != 1 {
+			err = fmt.Errorf("%d keys, want app.child's", len(cs))
+		}
+		return err
+	})
+	sw.call("Table.Descendants(app.part)", func(ctx context.Context) error {
+		t, err := byName(ctx, "part")
+		if err != nil {
+			return err
+		}
+		cs, err := t.Descendants(ctx)
+		if err == nil && (len(cs) != 1 || cs[0].Name != "part_2026" || cs[0].PartitionBound == "") {
+			err = fmt.Errorf("%+v: want part_2026 with its bound", cs)
+		}
+		return err
+	})
 	sw.call("Table.Indexes(app.child)", func(ctx context.Context) error {
 		t, err := byName(ctx, "child")
 		if err != nil {
