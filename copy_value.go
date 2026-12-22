@@ -100,8 +100,37 @@ var copyMaps = sync.Pool{New: func() any {
 			m.RegisterType(&pgtype.Type{Name: t.Name, OID: oid, Codec: wholeCodec{t.Codec}})
 		}
 	}
+	for _, oid := range []uint32{pgtype.TextOID, pgtype.VarcharOID, pgtype.BPCharOID, pgtype.NameOID} {
+		if t, ok := m.TypeForOID(oid); ok {
+			m.RegisterType(&pgtype.Type{Name: t.Name, OID: oid, Codec: timeTextCodec{t.Codec}})
+		}
+	}
 	return m
 }}
+
+// timeTextCodec is a string type's codec writing a time.Time as plainText
+// does, where pgx takes its String: a form for debugging, which ends in the
+// monotonic clock ("m=+0.002") for a time from time.Now. pgx reaches it for
+// a time behind a pointer or a driver.Valuer and for an array's elements.
+type timeTextCodec struct{ pgtype.Codec }
+
+func (c timeTextCodec) PlanEncode(m *pgtype.Map, oid uint32, format int16, value any) pgtype.EncodePlan {
+	switch value.(type) {
+	case time.Time, *time.Time:
+		return timeTextPlan{}
+	}
+	return c.Codec.PlanEncode(m, oid, format, value)
+}
+
+type timeTextPlan struct{}
+
+func (timeTextPlan) Encode(value any, buf []byte) ([]byte, error) {
+	t, ok := plainText(value)
+	if !ok { // a nil *time.Time
+		return nil, nil
+	}
+	return append(buf, t...), nil
+}
 
 // wholeCodec is an integer type's codec refusing a float that is not a whole
 // number in int64's range, which pgx's own converts with int64(f): 3.7 to 3,
@@ -179,7 +208,8 @@ func validFloat(f float64, valid bool) float64 {
 //     driver.Valuer and in an array or a range; for numeric, its shortest decimal form, NaN
 //     and ±Infinity included; for any other column its shortest form ('g');
 //   - to a string column (text, varchar, char, name), a bool, an integer or
-//     a time.Time as below;
+//     a time.Time as below, the time also behind a pointer or a
+//     driver.Valuer and in an array;
 //   - for a column whose type pgx knows, pgx's own text encoding: arrays from slices, json and jsonb from any value
 //     (marshalled), uuid from [16]byte, date, time, timestamp and
 //     timestamptz from time.Time (BC years and the zone as the type wants
@@ -187,8 +217,8 @@ func validFloat(f float64, valid bool) float64 {
 //     and int4, and the rest pgx encodes;
 //   - otherwise — an enum, a domain over a type pgx does not know, an
 //     extension's type — an integer or a bool as its decimal
-//     or true/false text, a time.Time as RFC 3339, a driver.Valuer's Value,
-//     a fmt.Stringer's String.
+//     or true/false text, a time.Time or a pointer to one as RFC 3339, a
+//     driver.Valuer's Value, a fmt.Stringer's String.
 //
 // A value none of these takes, or one pgx refuses, is a *CopyValueError, and
 // so is text holding a NUL byte or invalid UTF-8, which PostgreSQL text
@@ -303,8 +333,8 @@ func nilIsNull(v any) bool {
 	return !t.Implements(valuerType) || t.Kind() == reflect.Pointer && t.Elem().Implements(valuerType)
 }
 
-// plainText is v's text when it is a bool, an integer or a time.Time: true
-// or false, its decimal digits, RFC 3339.
+// plainText is v's text when it is a bool, an integer, or a time.Time or a
+// non-nil pointer to one: true or false, its decimal digits, RFC 3339.
 func plainText(v any) (string, bool) {
 	switch x := v.(type) {
 	case bool:
@@ -331,6 +361,10 @@ func plainText(v any) (string, bool) {
 		return strconv.FormatUint(x, 10), true
 	case time.Time:
 		return x.Format(time.RFC3339Nano), true
+	case *time.Time:
+		if x != nil {
+			return x.Format(time.RFC3339Nano), true
+		}
 	}
 	return "", false
 }
