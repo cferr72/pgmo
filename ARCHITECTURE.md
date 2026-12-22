@@ -3111,7 +3111,8 @@ is pgx's binary one. pgmotest's fake has no pgx session: the COPY itself is
   citext or any extension type lacks. Each value goes through
   **`CopyColumn.Text`** (the value converter): string as is, `[]byte` as
   bytea hex for bytea, floats checked whole for integer columns (pgx would
-  truncate 3.5 to 3) and NaN/±Infinity spelled for float and numeric,
+  truncate 3.5 to 3), also behind a pointer or a Valuer and in arrays and
+  ranges (`wholeCodec`), and NaN/±Infinity spelled for float and numeric,
   pgx's text encoders for the types it knows (arrays, json, uuid, dates
   and times with BC and zones, intervals, range-checked int2/int4), plain
   text (ints, bools, RFC 3339, `driver.Valuer`, `fmt.Stringer`) for the rest;
