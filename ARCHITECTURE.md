@@ -326,7 +326,7 @@ but the session goes, with its `SET`s, temporary tables and transaction,
 and a pool dials again. Checked on pg15 and pg18 (2026-11-21).
 
 pgmo answers it as psql does instead: **`UseCancelRequests(*pgconn.Config)`**
-installs pgx's `CancelRequestContextWatcherHandler` — a cancel request on a
+installs `cancelHandler` — a cancel request on a
 separate connection (TLS when the session is encrypted, as libpq 17), then
 the session waits for the server's answer: the statement fails with **57014**
 (`IsQueryCanceled`) and the session is left idle, or in a failed transaction
@@ -348,8 +348,21 @@ session is closed after all, so a dead network still ends the call.
   `pg_cancel_backend`) is left alone. A raw session from `OpenSession` gives
   the 57014 alone: test `IsQueryCanceled`.
 - 57014 is not retryable (§ Retry of reads). A cancel request is racy by
-  nature (it may land after the statement ended); pgx waits 100 ms after
-  sending one so it cannot hit the session's next statement.
+  nature: it may land after the statement ended. So the session is not used
+  again until the server has acknowledged the request (closed its
+  connection, the backend signalled) and `cancelSettle` (100 ms) has passed,
+  bounded by `cancelFallback`. pgx's own
+  `CancelRequestContextWatcherHandler` drops the wait when the statement
+  ends and only pauses 100 ms: a server slower than that to act on the
+  request cancelled the session's **next** statement
+  (`TestLateCancelSparesTheNextStatement`, 2026-12-22). The cost: a
+  statement that finished as it was cancelled, with cancel requests
+  unanswered (a firewall), returns up to `cancelFallback` later
+  (`TestUnansweredCancelRequestIsBounded`).
+- `ConnectTimeout` bounds the dial, TLS and login of every connection pgmo
+  opens and leaves no deadline on the socket (`connect_timeout_test.go`), so
+  gosmo's `a95f5e3` connector has no counterpart here. It does not bound the
+  version read, which is `ctx`'s.
 - A context already done sends nothing: pgx returns its error before
   writing, and pgmotest's `Fake` does the same.
 

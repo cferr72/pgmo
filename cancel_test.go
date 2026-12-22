@@ -11,6 +11,7 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgproto3"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -197,6 +198,112 @@ func TestCancelFallsBackToClosingTheSession(t *testing.T) {
 	}
 	if len(f.cancelled()) == 0 {
 		t.Error("no cancel request was sent")
+	}
+}
+
+// TestLateCancelSparesTheNextStatement: a cancel request the server is slow
+// to act on, for a statement that finished on its own meanwhile, is waited
+// out before the session is used again, so it cannot cancel the session's
+// next statement.
+func TestLateCancelSparesTheNextStatement(t *testing.T) {
+	const slow = 400 * time.Millisecond // well past pgx's own 100 ms pause
+	f := startFakeServer(t, 170002)
+	arrived := make(chan struct{})
+	f.onCancel = func() {
+		close(arrived)
+		time.Sleep(slow)
+	}
+	done := func(be *pgproto3.Backend) bool {
+		be.Send(&pgproto3.CommandComplete{CommandTag: []byte("DO")})
+		return true
+	}
+	f.respond = func(be *pgproto3.Backend, query string) bool {
+		switch query {
+		case "finishes": // on its own, once the cancel request is in
+			select {
+			case <-arrived:
+			case <-f.done:
+			}
+			return done(be)
+		case "next": // outlasts the request, unless that cancels it
+			c := make(chan struct{})
+			f.mu.Lock()
+			f.sleeping[1] = c
+			f.mu.Unlock()
+			select {
+			case <-c:
+				be.Send(&pgproto3.ErrorResponse{Severity: "ERROR", SeverityUnlocalized: "ERROR", Code: "57014", Message: "canceling statement due to user request"})
+				return true
+			case <-time.After(2 * slow):
+				f.mu.Lock()
+				delete(f.sleeping, 1)
+				f.mu.Unlock()
+				return done(be)
+			}
+		}
+		return false
+	}
+	s, err := Connect(testContext(t), f.options(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+
+	if _, err := s.Querier().Exec(cancelAfter(t, 50*time.Millisecond), "finishes"); err != nil {
+		t.Fatalf("the statement that finished: %v", err)
+	}
+	if _, err := s.Querier().Exec(testContext(t), "next"); err != nil {
+		t.Errorf("the next statement was hit by the late cancel: %v", err)
+	}
+	if got := f.cancelled(); !slices.Equal(got, []uint32{1}) {
+		t.Errorf("cancel requests named sessions %v, want [1]", got)
+	}
+	if got := f.sessions(); got != 1 {
+		t.Errorf("%d sessions dialled, want the pool's one kept", got)
+	}
+}
+
+// TestUnansweredCancelRequestIsBounded: a cancel request the server never
+// acknowledges holds a statement that finished no longer than
+// cancelFallback, and the session is kept.
+func TestUnansweredCancelRequestIsBounded(t *testing.T) {
+	saved := cancelFallback
+	cancelFallback = 300 * time.Millisecond
+	t.Cleanup(func() { cancelFallback = saved })
+	f := startFakeServer(t, 170002)
+	arrived := make(chan struct{})
+	f.onCancel = func() {
+		close(arrived)
+		<-f.done
+	}
+	f.respond = func(be *pgproto3.Backend, query string) bool {
+		if query != "finishes" {
+			return false
+		}
+		select {
+		case <-arrived:
+		case <-f.done:
+		}
+		be.Send(&pgproto3.CommandComplete{CommandTag: []byte("DO")})
+		return true
+	}
+	s, err := Connect(testContext(t), f.options(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	start := time.Now()
+	if _, err := s.Querier().Exec(cancelAfter(t, 50*time.Millisecond), "finishes"); err != nil {
+		t.Fatalf("the statement that finished: %v", err)
+	}
+	if took := time.Since(start); took < cancelFallback || took > cancelFallback+2*time.Second {
+		t.Errorf("the call returned after %v, want about cancelFallback (%v) past the cancel", took, cancelFallback)
+	}
+	if _, err := s.Querier().Exec(testContext(t), "after"); err != nil {
+		t.Errorf("statement after the cancel: %v", err)
+	}
+	if got := f.sessions(); got != 1 {
+		t.Errorf("%d sessions dialled, want the pool's one kept", got)
 	}
 }
 

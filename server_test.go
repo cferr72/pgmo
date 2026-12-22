@@ -42,6 +42,7 @@ type fakeServer struct {
 	sleeping       map[uint32]chan struct{} // the session's sleep in flight
 	cancelRequests []uint32                 // the sessions cancel requests named
 	ignoreCancel   bool
+	onCancel       func() // when set, runs before a cancel request takes effect
 
 	done chan struct{} // closed when the test ends
 }
@@ -186,6 +187,9 @@ func cancelKey(pid uint32) []byte {
 func (f *fakeServer) cancel(cr *pgproto3.CancelRequest) {
 	if string(cr.SecretKey) != string(cancelKey(cr.ProcessID)) {
 		return
+	}
+	if f.onCancel != nil {
+		f.onCancel()
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
