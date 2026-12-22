@@ -210,8 +210,16 @@ func (s *clusterSnapshot) read(ctx context.Context, conn *pgx.Conn, db string, s
 			row = "(" + row + " - ARRAY['" + strings.Join(cols, "','") + "'])"
 		}
 		q := pgsql.QuoteIdent(c.Name)
+		name := describe("'pg_catalog."+q+"'::pg_catalog.regclass", "c.oid", "0")
+		switch c.Name { // pg_describe_object fails on a row of these two
+		case "pg_enum":
+			name = "'value ' || pg_catalog.quote_literal(c.enumlabel) || ' of ' || " +
+				describe("'pg_catalog.pg_type'::pg_catalog.regclass", "c.enumtypid", "0")
+		case "pg_largeobject_metadata": // a large object's class is pg_largeobject
+			name = describe("'pg_catalog.pg_largeobject'::pg_catalog.regclass", "c.oid", "0")
+		}
 		queries = append(queries, fmt.Sprintf(`SELECT '%s', c.oid::text, %s, pg_catalog.md5(%s::text) FROM pg_catalog.%s c`,
-			c.Name, describe("'pg_catalog."+q+"'::pg_catalog.regclass", "c.oid", "0"), row, q))
+			c.Name, name, row, q))
 	}
 	queries = append(queries,
 		`SELECT 'pg_attribute', a.attrelid::text, 'columns of ' || `+describe("'pg_catalog.pg_class'::pg_catalog.regclass", "a.attrelid", "0")+`,

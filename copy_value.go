@@ -93,7 +93,108 @@ func (e *CopyValueError) Unwrap() error { return ErrInvalidRequest }
 // copyMaps hands out pgx type maps for the text encoders: a Map memoises
 // its encode plans and is not safe for concurrent use, and building one
 // registers every built-in type, too slow to do per value.
-var copyMaps = sync.Pool{New: func() any { return pgtype.NewMap() }}
+var copyMaps = sync.Pool{New: func() any {
+	m := pgtype.NewMap()
+	for _, oid := range []uint32{pgtype.Int2OID, pgtype.Int4OID, pgtype.Int8OID, pgtype.OIDOID} {
+		if t, ok := m.TypeForOID(oid); ok {
+			m.RegisterType(&pgtype.Type{Name: t.Name, OID: oid, Codec: wholeCodec{t.Codec}})
+		}
+	}
+	for _, oid := range []uint32{pgtype.TextOID, pgtype.VarcharOID, pgtype.BPCharOID, pgtype.NameOID} {
+		if t, ok := m.TypeForOID(oid); ok {
+			m.RegisterType(&pgtype.Type{Name: t.Name, OID: oid, Codec: timeTextCodec{t.Codec}})
+		}
+	}
+	return m
+}}
+
+// timeTextCodec is a string type's codec writing a time.Time as plainText
+// does, where pgx takes its String: a form for debugging, which ends in the
+// monotonic clock ("m=+0.002") for a time from time.Now. pgx reaches it for
+// a time behind a pointer or a driver.Valuer and for an array's elements.
+type timeTextCodec struct{ pgtype.Codec }
+
+func (c timeTextCodec) PlanEncode(m *pgtype.Map, oid uint32, format int16, value any) pgtype.EncodePlan {
+	switch value.(type) {
+	case time.Time, *time.Time:
+		return timeTextPlan{}
+	}
+	return c.Codec.PlanEncode(m, oid, format, value)
+}
+
+type timeTextPlan struct{}
+
+func (timeTextPlan) Encode(value any, buf []byte) ([]byte, error) {
+	t, ok := plainText(value)
+	if !ok { // a nil *time.Time
+		return nil, nil
+	}
+	return append(buf, t...), nil
+}
+
+// wholeCodec is an integer type's codec refusing a float that is not a whole
+// number in int64's range, which pgx's own converts with int64(f): 3.7 to 3,
+// NaN to whatever the CPU makes of it. pgx reaches it for a float behind a
+// pointer, a named type or a driver.Valuer, and for the elements of an array
+// and the bounds of a range, which floatText never sees.
+type wholeCodec struct{ pgtype.Codec }
+
+func (c wholeCodec) PlanEncode(m *pgtype.Map, oid uint32, format int16, value any) pgtype.EncodePlan {
+	plan := c.Codec.PlanEncode(m, oid, format, value)
+	if _, _, isFloat := floatValue(value); plan == nil || !isFloat {
+		return plan
+	}
+	return wholePlan{plan}
+}
+
+type wholePlan struct{ pgtype.EncodePlan }
+
+func (p wholePlan) Encode(value any, buf []byte) ([]byte, error) {
+	if f, bits, ok := floatValue(value); ok {
+		switch {
+		case math.IsNaN(f) || math.IsInf(f, 0) || f != math.Trunc(f):
+			return nil, invalidf("%s has a fraction or is not finite, which an integer column cannot hold",
+				strconv.FormatFloat(f, 'g', -1, bits))
+		case f < -1<<63 || f >= 1<<63:
+			return nil, invalidf("%s is out of range for an integer column", strconv.FormatFloat(f, 'g', -1, bits))
+		}
+	}
+	return p.EncodePlan.Encode(value, buf)
+}
+
+// floatValue is the float in v as pgx hands it to an integer codec — its own
+// wrapper of a Go float, a pgtype.Float8 or Float4, or a pointer to one — and
+// its size in bits. ok is false for any other type. An invalid Float8 or a
+// nil pointer, which pgx writes as NULL, is 0.
+func floatValue(v any) (f float64, bits int, ok bool) {
+	switch x := v.(type) {
+	case pgtype.Float8:
+		return validFloat(x.Float64, x.Valid), 64, true
+	case *pgtype.Float8:
+		if x == nil {
+			return 0, 64, true
+		}
+		return validFloat(x.Float64, x.Valid), 64, true
+	case pgtype.Float4:
+		return validFloat(float64(x.Float32), x.Valid), 32, true
+	case *pgtype.Float4:
+		if x == nil {
+			return 0, 32, true
+		}
+		return validFloat(float64(x.Float32), x.Valid), 32, true
+	}
+	if rv := reflect.ValueOf(v); rv.CanFloat() {
+		return rv.Float(), rv.Type().Bits(), true
+	}
+	return 0, 0, false
+}
+
+func validFloat(f float64, valid bool) float64 {
+	if !valid {
+		return 0
+	}
+	return f
+}
 
 // Text returns v as COPY's text format takes it for c, unescaped — the text
 // the server parses as c's type — or null for SQL NULL. A nil v, a nil
@@ -103,10 +204,12 @@ var copyMaps = sync.Pool{New: func() any { return pgtype.NewMap() }}
 //   - a string is sent as it is, and so is a []byte, except to a bytea
 //     column, where it is the bytes (sent as \x hex);
 //   - a float bound for an integer column must be whole and finite (pgx
-//     would truncate 3.5 to 3); for numeric, its shortest decimal form, NaN
+//     would truncate 3.5 to 3), also behind a pointer, a named type or a
+//     driver.Valuer and in an array or a range; for numeric, its shortest decimal form, NaN
 //     and ±Infinity included; for any other column its shortest form ('g');
 //   - to a string column (text, varchar, char, name), a bool, an integer or
-//     a time.Time as below;
+//     a time.Time as below, the time also behind a pointer or a
+//     driver.Valuer and in an array;
 //   - for a column whose type pgx knows, pgx's own text encoding: arrays from slices, json and jsonb from any value
 //     (marshalled), uuid from [16]byte, date, time, timestamp and
 //     timestamptz from time.Time (BC years and the zone as the type wants
@@ -114,8 +217,8 @@ var copyMaps = sync.Pool{New: func() any { return pgtype.NewMap() }}
 //     and int4, and the rest pgx encodes;
 //   - otherwise — an enum, a domain over a type pgx does not know, an
 //     extension's type — an integer or a bool as its decimal
-//     or true/false text, a time.Time as RFC 3339, a driver.Valuer's Value,
-//     a fmt.Stringer's String.
+//     or true/false text, a time.Time or a pointer to one as RFC 3339, a
+//     driver.Valuer's Value, a fmt.Stringer's String.
 //
 // A value none of these takes, or one pgx refuses, is a *CopyValueError, and
 // so is text holding a NUL byte or invalid UTF-8, which PostgreSQL text
@@ -230,8 +333,8 @@ func nilIsNull(v any) bool {
 	return !t.Implements(valuerType) || t.Kind() == reflect.Pointer && t.Elem().Implements(valuerType)
 }
 
-// plainText is v's text when it is a bool, an integer or a time.Time: true
-// or false, its decimal digits, RFC 3339.
+// plainText is v's text when it is a bool, an integer, or a time.Time or a
+// non-nil pointer to one: true or false, its decimal digits, RFC 3339.
 func plainText(v any) (string, bool) {
 	switch x := v.(type) {
 	case bool:
@@ -258,6 +361,10 @@ func plainText(v any) (string, bool) {
 		return strconv.FormatUint(x, 10), true
 	case time.Time:
 		return x.Format(time.RFC3339Nano), true
+	case *time.Time:
+		if x != nil {
+			return x.Format(time.RFC3339Nano), true
+		}
 	}
 	return "", false
 }

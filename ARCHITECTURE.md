@@ -187,7 +187,9 @@ a `.pgpass` line for that database applies, as in libpq); else, over a
 `*pgxpool.Pool`, `pool.Config()` with the database replaced (hooks kept: a
 `BeforeConnect` IAM token works for every database); else `ErrUnsupported`
 (a single connection or a transaction cannot be cloned). A failed open is not
-cached; a missing database fails the statement with the server's `3D000`.
+cached, but the statements already waiting on it share its error — unless it
+failed because the opening statement's context ended, when one of them opens
+again; a missing database fails the statement with the server's `3D000`.
 
 Limits (settled 2026-11-21):
 
@@ -3111,10 +3113,13 @@ is pgx's binary one. pgmotest's fake has no pgx session: the COPY itself is
   citext or any extension type lacks. Each value goes through
   **`CopyColumn.Text`** (the value converter): string as is, `[]byte` as
   bytea hex for bytea, floats checked whole for integer columns (pgx would
-  truncate 3.5 to 3) and NaN/±Infinity spelled for float and numeric,
+  truncate 3.5 to 3), also behind a pointer or a Valuer and in arrays and
+  ranges (`wholeCodec`), and NaN/±Infinity spelled for float and numeric,
   pgx's text encoders for the types it knows (arrays, json, uuid, dates
   and times with BC and zones, intervals, range-checked int2/int4), plain
   text (ints, bools, RFC 3339, `driver.Valuer`, `fmt.Stringer`) for the rest;
+  a time in a string column or array is RFC 3339 however it is wrapped
+  (`timeTextCodec`; pgx would write its `String`, monotonic clock included);
   NUL bytes and invalid UTF-8 refused. A refusal is **`*CopyValueError{Row,
   Column, Reason}`** (wraps `ErrInvalidRequest`); the server's own refusal
   is its `*pgconn.PgError`, whose `Where` names the line and column. The

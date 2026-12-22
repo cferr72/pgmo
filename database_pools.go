@@ -120,6 +120,10 @@ type databasePool struct {
 	err   error         // the open's failure, for those waiting on ready
 	ready chan struct{} // closed once q or err is set
 
+	// canceled reports that err came with the end of the opening
+	// statement's own context: those waiting open again instead of sharing it.
+	canceled bool
+
 	leases   int    // statements between lookup and their pool call returning
 	lastUsed uint64 // Server.clock at the last lease, for LRU
 }
@@ -182,14 +186,13 @@ func (s *Server) lease(ctx context.Context, name string) (Querier, func(), error
 			s.mu.Unlock()
 			select {
 			case <-p.ready:
+				if p.err != nil && !p.canceled {
+					return nil, nil, p.err
+				}
 			case <-ctx.Done():
 				return nil, nil, fmt.Errorf("pgmo: database %q: open: %w", name, ctx.Err())
 			}
-			continue // look again: it may have failed, or been evicted since
-		}
-		if p.err != nil {
-			s.mu.Unlock()
-			return nil, nil, p.err
+			continue // look again: its opener gave up, or it may have been evicted since
 		}
 		return p.q, s.take(name, p), nil // unlocks
 	}
@@ -222,12 +225,22 @@ func (s *Server) open(ctx context.Context, name string) (Querier, func(), error)
 	s.mu.Unlock()
 	closeQueriers(victims)
 
+	returned := false
+	defer func() {
+		if !returned { // the DatabaseOpener panicked: leave no entry opening forever
+			s.mu.Lock()
+			delete(s.pools, name)
+			s.mu.Unlock()
+			close(p.ready)
+		}
+	}()
 	q, err := s.openQuerier(ctx, name)
+	returned = true
 
 	s.mu.Lock()
 	switch {
 	case err != nil:
-		p.err = err
+		p.err, p.canceled = err, ctx.Err() != nil
 		delete(s.pools, name) // the next statement tries again
 	case s.closed:
 		p.err = invalidf("pgmo: database %q: the Server is closed", name)
