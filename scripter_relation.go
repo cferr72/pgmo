@@ -252,7 +252,7 @@ func (sc *Scripter) tableTail(p *tableParts, name string) []string {
 		}
 	}
 	for _, i := range p.indexes {
-		if i.Constraint == "" && i.Parent.Name == "" {
+		if i.Parent.Name == "" {
 			stmts = append(stmts, o.comment("INDEX "+o.name(t.Schema, i.Name), i.Comment))
 		}
 	}
@@ -280,7 +280,8 @@ func (sc *Scripter) tableTail(p *tableParts, name string) []string {
 // ------------------------------------------------------------
 
 // indexStatements are the CREATE INDEX statements of a relation's indexes
-// that no constraint creates, then CLUSTER ON for the clustered one. rel is
+// that no constraint creates, and CLUSTER ON for the clustered one, a
+// constraint's (a primary key's) included. rel is
 // the relation's name as the script writes it; partitioned says it is a
 // partitioned table, whose indexes the server renders ON ONLY — created on
 // the parent alone and invalid until each partition's is attached. The
@@ -290,10 +291,12 @@ func (sc *Scripter) tableTail(p *tableParts, name string) []string {
 func (sc *Scripter) indexStatements(indexes []*Index, rel string, partitioned bool) []string {
 	var stmts []string
 	for _, i := range indexes {
-		if i.Constraint != "" || i.Parent.Name != "" {
-			continue // the constraint's, or the parent's index's: created with it
+		if i.Parent.Name != "" {
+			continue // the parent's index's: created with it
 		}
-		stmts = append(stmts, sc.indexCreate(i, partitioned))
+		if i.Constraint == "" { // the constraint's is created with it
+			stmts = append(stmts, sc.indexCreate(i, partitioned))
+		}
 		if i.Clustered {
 			stmts = append(stmts, "ALTER TABLE "+rel+" CLUSTER ON "+pgsql.QuoteIdent(i.Name))
 		}

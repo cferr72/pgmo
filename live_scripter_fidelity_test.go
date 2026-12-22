@@ -96,6 +96,8 @@ func (l *liveScripter) fidelityFixture() {
 		`ALTER TABLE "S s".opts ALTER COLUMN a SET STORAGE EXTERNAL`,
 		`ALTER TABLE "S s".opts ALTER COLUMN c SET (n_distinct = 100)`,
 		`ALTER TABLE "S s".opts REPLICA IDENTITY USING INDEX opts_pk`,
+		`ALTER TABLE "S s".opts CLUSTER ON opts_pk`,
+		`COMMENT ON INDEX "S s".opts_pk IS 'a constraint''s index'`,
 		`CREATE TABLE "S s".typed OF "S s".pair`,
 		`CREATE TABLE "S s".meas_2027 PARTITION OF "S s".meas (v DEFAULT 7) FOR VALUES FROM ('2027-01-01') TO ('2028-01-01')`,
 		`CREATE DOMAIN "S s".nn AS integer CONSTRAINT nn_nn NOT NULL`,

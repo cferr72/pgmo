@@ -717,11 +717,16 @@ func (b *dbScript) addTable(p *tableParts) {
 			statements(addConstraint(t, rel, c), o.comment("CONSTRAINT "+cname+" ON "+rel, c.Comment)))
 	}
 	for _, x := range p.indexes {
-		if x.Constraint != "" || x.Parent.Name != "" {
+		if x.Parent.Name != "" {
 			continue
 		}
 		stmts := sc.indexStatements([]*Index{x}, rel, t.Kind == RelationPartitionedTable)
-		stmts = append(stmts, o.comment("INDEX "+o.name(t.Schema, x.Name), x.Comment))
+		if c := o.comment("INDEX "+o.name(t.Schema, x.Name), x.Comment); c != "" {
+			stmts = append(stmts, c)
+		}
+		if len(stmts) == 0 { // a constraint's, with nothing to add to it
+			continue
+		}
 		b.part(i, x.Address(), ScriptedIndex, rankIndex, t.Schema, t.Name, x.Name,
 			"index "+pgsql.QualifiedName(t.Schema, x.Name), statements(stmts...))
 	}
