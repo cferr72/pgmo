@@ -3116,6 +3116,8 @@ is pgx's binary one. pgmotest's fake has no pgx session: the COPY itself is
   pgx's text encoders for the types it knows (arrays, json, uuid, dates
   and times with BC and zones, intervals, range-checked int2/int4), plain
   text (ints, bools, RFC 3339, `driver.Valuer`, `fmt.Stringer`) for the rest;
+  a time in a string column or array is RFC 3339 however it is wrapped
+  (`timeTextCodec`; pgx would write its `String`, monotonic clock included);
   NUL bytes and invalid UTF-8 refused. A refusal is **`*CopyValueError{Row,
   Column, Reason}`** (wraps `ErrInvalidRequest`); the server's own refusal
   is its `*pgconn.PgError`, whose `Where` names the line and column. The
