@@ -179,6 +179,18 @@ func TestDefaultPrivilegeStatements(t *testing.T) {
 	}
 }
 
+func TestIndexStatistics(t *testing.T) {
+	x := &Index{Name: "i", ColumnStatistics: []IndexColumnStatistics{{1, 0}, {3, 500}}}
+	want := []string{"ALTER INDEX s.i ALTER COLUMN 1 SET STATISTICS 0", "ALTER INDEX s.i ALTER COLUMN 3 SET STATISTICS 500"}
+	if got := indexStatistics(x, "s.i"); !slices.Equal(got, want) {
+		t.Errorf("got %q\nwant %q", got, want)
+	}
+	x.Parent = ObjectName{Schema: "s", Name: "p"}
+	if got := indexStatistics(x, "s.i"); got != nil {
+		t.Errorf("a partition's index: %q", got)
+	}
+}
+
 // topLevelKeyword finds a keyword in code at depth zero only: never inside
 // parentheses, a literal, a quoted name or a comment, never inside a word.
 func TestTopLevelKeyword(t *testing.T) {

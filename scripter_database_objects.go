@@ -721,6 +721,7 @@ func (b *dbScript) addTable(p *tableParts) {
 			continue
 		}
 		stmts := sc.indexStatements([]*Index{x}, rel, t.Kind == RelationPartitionedTable)
+		stmts = append(stmts, indexStatistics(x, o.name(t.Schema, x.Name))...)
 		if c := o.comment("INDEX "+o.name(t.Schema, x.Name), x.Comment); c != "" {
 			stmts = append(stmts, c)
 		}

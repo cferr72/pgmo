@@ -223,6 +223,9 @@ func (sc *Scripter) tableTail(p *tableParts, name string) []string {
 		}
 	}
 	stmts = append(stmts, sc.indexStatements(p.indexes, name, t.Kind == RelationPartitionedTable)...)
+	for _, i := range p.indexes {
+		stmts = append(stmts, indexStatistics(i, o.name(t.Schema, i.Name))...)
+	}
 	stmts = append(stmts, o.relationStatistics(p.statistics, t.Schema)...)
 	if t.RowSecurity {
 		stmts = append(stmts, "ALTER TABLE "+name+" ENABLE ROW LEVEL SECURITY")
@@ -300,6 +303,20 @@ func (sc *Scripter) indexStatements(indexes []*Index, rel string, partitioned bo
 		if i.Clustered {
 			stmts = append(stmts, "ALTER TABLE "+rel+" CLUSTER ON "+pgsql.QuoteIdent(i.Name))
 		}
+	}
+	return stmts
+}
+
+// indexStatistics are the statistics targets of the index's expressions.
+// iname is its name as the script writes it. A partition's index created with
+// its parent's gets a name of the server's choosing: none for it.
+func indexStatistics(i *Index, iname string) []string {
+	if i.Parent.Name != "" {
+		return nil
+	}
+	var stmts []string
+	for _, c := range i.ColumnStatistics {
+		stmts = append(stmts, "ALTER INDEX "+iname+" ALTER COLUMN "+strconv.Itoa(c.Column)+" SET STATISTICS "+strconv.Itoa(c.Target))
 	}
 	return stmts
 }
@@ -415,6 +432,7 @@ func (sc *Scripter) ScriptIndex(ctx context.Context, schema, table, name string)
 		iname := o.name(schema, i.Name)
 		return o.script(op, o.drop("INDEX", iname), func(s *scriptText) error {
 			s.add(sc.indexStatements([]*Index{i}, o.name(schema, table), f.partitioned)...)
+			s.add(indexStatistics(i, iname)...)
 			s.add(o.comment("INDEX "+iname, i.Comment))
 			return nil
 		})
@@ -765,6 +783,9 @@ func (sc *Scripter) materializedViewScript(p *materializedViewParts) (string, er
 		}
 		s.add(stmt)
 		s.add(sc.indexStatements(p.indexes, mname, false)...)
+		for _, i := range p.indexes {
+			s.add(indexStatistics(i, o.name(m.Schema, i.Name))...)
+		}
 		s.add(o.relationStatistics(p.statistics, m.Schema)...)
 		s.add(o.owner("MATERIALIZED VIEW", mname, m.Owner))
 		s.add(o.comment("MATERIALIZED VIEW "+mname, m.Comment))
