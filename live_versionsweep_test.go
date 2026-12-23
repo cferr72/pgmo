@@ -2564,6 +2564,11 @@ func sweepStatistics(sw *sweep, db *Database) {
 			return r.Schema == "pg_catalog" && r.Name == "pg_stat_get_activity" && len(r.Columns) > 0
 		}):
 			err = fmt.Errorf("no pg_catalog.pg_stat_get_activity with its OUT columns among %d routines", len(cat.Routines))
+		case !slices.ContainsFunc(cat.Routines, func(r CatalogRoutine) bool {
+			return r.Schema == "pg_catalog" && r.Name == "make_interval" && len(r.Arguments) == 7 &&
+				r.Arguments[0] == CatalogArgument{Name: "years", Type: "integer", Mode: ArgumentIn, HasDefault: true}
+		}):
+			err = fmt.Errorf("no pg_catalog.make_interval with its 7 arguments, years first and defaulted")
 		case !slices.Contains(cat.Types, CatalogType{Schema: "pg_catalog", Name: "int4"}) ||
 			slices.Contains(cat.Types, CatalogType{Schema: "pg_catalog", Name: "_int4"}):
 			err = fmt.Errorf("%d types: want int4 and not its array type _int4", len(cat.Types))

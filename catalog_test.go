@@ -24,8 +24,10 @@ func TestCatalog(t *testing.T) {
 		[]any{"app", "orders_1", "table", "app", "orders", []string{}, []string{}, []bool{}},
 		[]any{"app", "v", "view", "", "", []string{}, []string{}, []bool{}}))
 	other.On("FROM pg_catalog.pg_proc p", rowsOf(
-		[]uint32{pgtype.OIDOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.BoolOID, pgtype.TextArrayOID, pgtype.TextArrayOID},
-		[]any{uint32(42), "app", "f", "function", "SETOF record", true, []string{"a"}, []string{"integer"}}))
+		[]uint32{pgtype.OIDOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.BoolOID, pgtype.TextArrayOID, pgtype.TextArrayOID,
+			pgtype.TextArrayOID, pgtype.TextArrayOID, pgtype.TextArrayOID, pgtype.Int4OID},
+		[]any{uint32(42), "app", "f", "function", "SETOF record", true, []string{"a"}, []string{"integer"},
+			[]string{"x", "", "a", "z"}, []string{"text", "date", "integer", "text[]"}, []string{"i", "b", "o", "v"}, int32(2)}))
 	other.On("FROM pg_catalog.pg_type t", rowsOf([]uint32{pgtype.TextOID, pgtype.TextOID, pgtype.BoolOID},
 		[]any{"app", "mood", false}, []any{"app", "pos", true}))
 	other.On("FROM pg_catalog.pg_constraint co", rowsOf(
@@ -45,6 +47,10 @@ func TestCatalog(t *testing.T) {
 			{Schema: "app", Name: "v", Kind: "view"},
 		},
 		Routines: []pgmo.CatalogRoutine{{OID: 42, Schema: "app", Name: "f", Kind: "function", Returns: "SETOF record", ReturnsSet: true,
+			Arguments: []pgmo.CatalogArgument{{Name: "x", Type: "text", Mode: pgmo.ArgumentIn},
+				{Type: "date", Mode: pgmo.ArgumentInOut, HasDefault: true},
+				{Name: "a", Type: "integer", Mode: pgmo.ArgumentOut},
+				{Name: "z", Type: "text[]", Mode: pgmo.ArgumentVariadic, HasDefault: true}},
 			Columns: []pgmo.CatalogColumn{{Name: "a", Type: "integer"}}}},
 		Types: []pgmo.CatalogType{{Schema: "app", Name: "mood"}, {Schema: "app", Name: "pos", Domain: true}},
 		ForeignKeys: []pgmo.CatalogForeignKey{{Name: "items_fk", Table: pgmo.ObjectName{Schema: "app", Name: "items"},

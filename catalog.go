@@ -7,8 +7,8 @@ import (
 
 // catalog.go is gosmo's Database.Catalog: one database's names in bulk, for
 // a SQL editor's completion — every schema, every relation a query can
-// read with its columns, every routine with the columns a call in FROM
-// returns, every type a cast or column can name, every foreign key a join can
+// read with its columns, every routine with its arguments and the columns a
+// call in FROM returns, every type a cast or column can name, every foreign key a join can
 // follow, and the search_path a bare name resolves through. One cheap snapshot, read in a few statements,
 // rather than every family's full listing: nothing in it is a handle, and
 // nothing in it is meant to be written through.
@@ -119,11 +119,29 @@ type CatalogRoutine struct {
 	// TABLE).
 	ReturnsSet bool
 
+	// Arguments are the routine's arguments in declaration order, the outputs
+	// (OUT, TABLE) included; nil when it has none.
+	Arguments []CatalogArgument
+
 	// Columns are what a call in FROM yields as columns: the OUT, INOUT and
 	// TABLE parameters in order, or, for a function returning a composite
 	// type, that type's attributes. Nil when the result is one unnamed
 	// column (a scalar) or a bare record.
 	Columns []CatalogColumn
+}
+
+// CatalogArgument is one argument of a CatalogRoutine.
+type CatalogArgument struct {
+	// Name is empty for an unnamed argument.
+	Name string
+
+	// Type is format_type's text, as CatalogColumn.Type.
+	Type string
+
+	Mode ArgumentMode
+
+	// HasDefault reports an input a call may leave out.
+	HasDefault bool
 }
 
 // CatalogType is one type in a Catalog.
@@ -173,12 +191,14 @@ ORDER BY 1, 2`
 // INOUT and TABLE parameters (proargmodes o, b, t) or, with none, from the
 // composite type it returns. unnest with several arguments is grammar, not
 // a function, and cannot be schema-qualified: ROWS FROM over three
-// qualified unnest calls is the same zip.
+// qualified unnest calls is the same zip. Its arguments are proallargtypes,
+// NULL (as proargmodes is) when every one is IN: proargtypes has them then.
 var catalogRoutinesSelect = `SELECT p.oid, n.nspname::pg_catalog.text, p.proname::pg_catalog.text,
 	CASE p.prokind WHEN 'p' THEN 'procedure' WHEN 'a' THEN 'aggregate' WHEN 'w' THEN 'window function' ELSE 'function' END,
 	CASE WHEN p.prokind = 'p' THEN '' ELSE pg_catalog.format_type(p.prorettype, NULL) END,
 	p.proretset,
-	COALESCE(o.names, r.names, '{}'), COALESCE(o.types, r.types, '{}')
+	COALESCE(o.names, r.names, '{}'), COALESCE(o.types, r.types, '{}'),
+	COALESCE(g.names, '{}'), COALESCE(g.types, '{}'), COALESCE(g.modes, '{}'), p.pronargdefaults::integer
 FROM pg_catalog.pg_proc p
 JOIN pg_catalog.pg_namespace n ON n.oid = p.pronamespace
 LEFT JOIN LATERAL (
@@ -195,6 +215,13 @@ LEFT JOIN LATERAL (
 	JOIN pg_catalog.pg_attribute a ON a.attrelid = t.typrelid
 	WHERE t.oid = p.prorettype AND t.typrelid <> 0 AND a.attnum > 0 AND NOT a.attisdropped
 ) AS r(names, types) ON true
+LEFT JOIN LATERAL (
+	SELECT pg_catalog.array_agg(COALESCE(a.name, '') ORDER BY a.n),
+		pg_catalog.array_agg(pg_catalog.format_type(a.type, NULL) ORDER BY a.n),
+		pg_catalog.array_agg(COALESCE(a.mode, 'i')::pg_catalog.text ORDER BY a.n)
+	FROM ROWS FROM (pg_catalog.unnest(COALESCE(p.proallargtypes, p.proargtypes::pg_catalog.oid[])),
+		pg_catalog.unnest(p.proargnames), pg_catalog.unnest(p.proargmodes)) WITH ORDINALITY AS a(type, name, mode, n)
+) AS g(names, types, modes) ON true
 WHERE ` + catalogNotSchema("n.nspname") + `
 ORDER BY 2, 3, 1`
 
@@ -262,11 +289,14 @@ func (d *Database) Catalog(ctx context.Context) (*Catalog, error) {
 	}
 	if cat.Routines, err = scanRows(ctx, q, what, func(scan func(...any) error) (CatalogRoutine, error) {
 		var r CatalogRoutine
-		var names, types []string
-		if err := scan(&r.OID, &r.Schema, &r.Name, &r.Kind, &r.Returns, &r.ReturnsSet, &names, &types); err != nil {
+		var names, types, argNames, argTypes, argModes []string
+		var defaults int
+		if err := scan(&r.OID, &r.Schema, &r.Name, &r.Kind, &r.Returns, &r.ReturnsSet, &names, &types,
+			&argNames, &argTypes, &argModes, &defaults); err != nil {
 			return r, err
 		}
 		r.Columns = catalogColumns(names, types, nil)
+		r.Arguments = catalogArguments(argNames, argTypes, argModes, defaults)
 		return r, nil
 	}, catalogRoutinesSelect); err != nil {
 		return nil, err
@@ -305,4 +335,22 @@ func catalogColumns(names, types []string, notNull []bool) []CatalogColumn {
 		}
 	}
 	return cols
+}
+
+// catalogArguments zips a routine's argument arrays. The defaults are those of
+// its last inputs.
+func catalogArguments(names, types, modes []string, defaults int) []CatalogArgument {
+	n := min(len(names), len(types), len(modes))
+	if n == 0 {
+		return nil
+	}
+	args := make([]CatalogArgument, n)
+	for i := n - 1; i >= 0; i-- {
+		args[i] = CatalogArgument{Name: names[i], Type: types[i], Mode: ArgumentMode(modes[i])}
+		if defaults > 0 && args[i].Mode.IsInput() {
+			args[i].HasDefault = true
+			defaults--
+		}
+	}
+	return args
 }
