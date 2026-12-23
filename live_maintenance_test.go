@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"testing"
 	"time"
 
@@ -247,6 +248,29 @@ func TestLiveMaintenance(t *testing.T) {
 	heap, err = d.CheckHeap(ctx, "M s", "mv", HeapCheckOptions{OnErrorStop: true, Skip: HeapCheckSkipAllFrozen})
 	if err != nil || len(heap) != 0 {
 		t.Errorf("check matview heap: %+v, %v", heap, err)
+	}
+
+	// The work list: heaps and valid B-trees, no hash index.
+	rels, err := d.StorageRelations(ctx, ObjectFilter{Schema: []TextCriterion{{Op: TextEquals, Value: `"M s"`}}})
+	ok("storage relations", err)
+	var names []string
+	for _, r := range rels {
+		names = append(names, r.Kind.String()+" "+r.Name+" "+r.Table)
+	}
+	slices.Sort(names)
+	if want := []string{"index T_pkey T", "index bad_a bad", "index mv_a mv", "materialized view mv ", "table T ", "table bad "}; !slices.Equal(names, want) {
+		t.Errorf("storage relations: %q, want %q", names, want)
+	}
+
+	// A corrupt heap, by SQL alone: a freeze horizon past its rows' xmin.
+	if _, err := conn.Exec(ctx, `UPDATE pg_catalog.pg_class
+	   SET relfrozenxid = (pg_catalog.pg_current_xact_id()::pg_catalog.text::pg_catalog.int8 % 4294967296)::pg_catalog.text::pg_catalog.xid
+	   WHERE oid = '"M s".bad'::pg_catalog.regclass`); err != nil {
+		t.Fatal(err)
+	}
+	heap, err = d.CheckHeap(ctx, "M s", "bad", HeapCheckOptions{})
+	if err != nil || len(heap) != 1000 || heap[0].Block != 0 || heap[0].Offset != 1 || heap[0].Attribute != -1 || heap[0].Message == "" {
+		t.Errorf("check of a corrupt heap: %d rows, %v", len(heap), err)
 	}
 
 	// The corrupt index: found, as a row.

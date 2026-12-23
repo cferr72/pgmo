@@ -473,6 +473,36 @@ func (t *Table) Drop(ctx context.Context, opts DropOptions) error {
 	return dropObject(ctx, t.ddl, opts)
 }
 
+// TruncateOptions are TRUNCATE TABLE's options.
+type TruncateOptions struct {
+	// Cascade is CASCADE: every table with a foreign key referencing this one
+	// is emptied too, and those referencing them. Without it the server
+	// refuses while one exists (0A000). Never a default.
+	Cascade bool
+
+	// RestartIdentity restarts the sequences the table's columns own.
+	RestartIdentity bool
+}
+
+// Truncate removes every row of the table (TRUNCATE TABLE) — a partitioned
+// table's and an inheritance parent's children's included. It is
+// transactional: inside InTransaction a rollback keeps the rows.
+func (t *Table) Truncate(ctx context.Context, opts TruncateOptions) error {
+	const verb = "truncate"
+	o, err := t.ddl(verb)
+	if err != nil {
+		return err
+	}
+	stmt := "TRUNCATE TABLE " + o.name
+	if opts.RestartIdentity {
+		stmt += " RESTART IDENTITY"
+	}
+	if opts.Cascade {
+		stmt += " CASCADE"
+	}
+	return o.do(ctx, verb, stmt)
+}
+
 // Rename renames the table (ALTER TABLE … RENAME TO), mirrored onto Name
 // (not under WithScript). It stays in its schema.
 func (t *Table) Rename(ctx context.Context, newName string) error {

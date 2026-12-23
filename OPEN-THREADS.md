@@ -630,10 +630,6 @@ Seen again 2026-11-21 during P4.1 (2 of 8 runs under `-race`).
   privilege (or `aclexplode` joined to the role's transitive memberships).
   pgMS's permission pages (P8) will want one read per object kind for a
   role; add it to P5 with the scripter's ACL rendering.
-- **ACLs not read yet:** a database's (`datacl`), a parameter's
-  (`pg_parameter_acl`, which has no other read), a large object's
-  (`pg_largeobject_metadata`; large objects have no family). Each is written
-  by `ApplyPrivileges`; `TestLivePrivilegeWrites` reads them by hand.
 - **One securable per statement.** GRANT takes a list (`ON TABLE a, b`);
   `ApplyPrivileges` writes one, or ALL … IN SCHEMA. A pgMS multi-select
   grant is one call per object — inside `InTransaction` to be atomic.
@@ -697,13 +693,10 @@ Seen again 2026-11-21 during P4.1 (2 of 8 runs under `-race`).
 - **amcheck beyond B-trees and heaps**: `gin_index_check` (amcheck 1.5,
   PostgreSQL 18) is not called; `CheckIndex` is B-tree only (the server
   refuses another method, 0A000). Nor `verify_heapam`'s
-  `startblock`/`endblock`, nor a whole-database check (`pg_amcheck` is a
-  client program).
+  `startblock`/`endblock`. A whole-database check is the caller's loop over
+  `StorageRelations`.
 - **pgstattuple's `pgstatginindex`, `pgstathashindex`, `pg_relpages`** are
   not read.
-- **Heap corruption is fake-tested only**: the live test corrupts an index
-  safely (an operator class reversed after the build), but no SQL-only way
-  corrupts a heap page, so `CheckHeap` returning rows is pinned by the fake.
 
 ## Settings: what P6.8 left
 

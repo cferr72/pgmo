@@ -325,6 +325,7 @@ var sweepNotReads = map[string]string{
 	"Table.Reindex":                 "REINDEX TABLE",
 	"Table.ReindexIndex":            "REINDEX INDEX",
 	"Table.Cluster":                 "CLUSTER",
+	"Table.Truncate":                "TRUNCATE",
 	"MaterializedView.Vacuum":       "VACUUM",
 	"MaterializedView.Analyze":      "ANALYZE",
 	"MaterializedView.Reindex":      "REINDEX TABLE",
@@ -411,17 +412,19 @@ var sweepReaders = map[string]string{
 	"Database.AvailableExtensions":      "Database.AvailableExtensions",
 	"Database.AvailableExtensionByName": "Database.AvailableExtensionByName",
 
-	"Server.Tablespaces":       "Server.Tablespaces",
-	"Server.TablespaceByName":  "Server.TablespaceByName",
-	"Tablespace.Size":          "Tablespace.Size",
-	"Database.Collations":      "Database.Collations",
-	"Database.CollationByName": "Database.CollationByName",
-	"Database.Languages":       "Database.Languages",
-	"Database.LanguageByName":  "Database.LanguageByName",
-	"Database.Casts":           "Database.Casts",
-	"Database.CastByTypes":     "Database.CastByTypes",
-	"Database.Operators":       "Database.Operators",
-	"Database.OperatorByName":  "Database.OperatorByName",
+	"Server.Tablespaces":         "Server.Tablespaces",
+	"Server.TablespaceByName":    "Server.TablespaceByName",
+	"Tablespace.Size":            "Tablespace.Size",
+	"Database.Collations":        "Database.Collations",
+	"Database.CollationByName":   "Database.CollationByName",
+	"Database.Languages":         "Database.Languages",
+	"Database.LanguageByName":    "Database.LanguageByName",
+	"Database.LargeObjectByOID":  "Database.LargeObjectByOID",
+	"Server.ParameterPrivileges": "Server.ParameterPrivileges",
+	"Database.Casts":             "Database.Casts",
+	"Database.CastByTypes":       "Database.CastByTypes",
+	"Database.Operators":         "Database.Operators",
+	"Database.OperatorByName":    "Database.OperatorByName",
 
 	"Database.ForeignDataWrappers":      "Database.ForeignDataWrappers",
 	"Database.ForeignDataWrapperByName": "Database.ForeignDataWrapperByName",
@@ -534,6 +537,7 @@ var sweepReaders = map[string]string{
 	"Database.BTreeIndexStats":  "Database.BTreeIndexStats",
 	"Database.CheckIndex":       "Database.CheckIndex",
 	"Database.CheckHeap":        "Database.CheckHeap",
+	"Database.StorageRelations": "Database.StorageRelations",
 
 	// COPY (P6.7): the columns a load writes, read by CopyColumns and
 	// CopyFrom alike, and the export both CopyTo and CopyQueryTo send.
@@ -715,6 +719,8 @@ var sweepMustCall = []string{
 	"Database.TextSearchConfigurationByName",
 	"Database.Languages",
 	"Database.LanguageByName",
+	"Database.LargeObjectByOID", // by hand, on an OID no object has
+	"Server.ParameterPrivileges",
 	"Database.Casts",
 	"Database.CastByTypes",
 	"Database.Operators",
@@ -858,6 +864,7 @@ var sweepMustCall = []string{
 	"Database.BTreeIndexStats",
 	"Database.CheckIndex",
 	"Database.CheckHeap",
+	"Database.StorageRelations",
 
 	// COPY (P6.7), by hand on the fixture's app.child: its columns, and its
 	// export and a query's in each format.

@@ -344,6 +344,11 @@ func (l *liveObjectWrites) sharedObjects() {
 	if got, want := paramACL(), l.own2+" ALTER SYSTEM,"+l.own2+" SET"; got != want {
 		t.Errorf("parameter ACL %q, want %q", got, want)
 	}
+	pp, err := s.ParameterPrivileges(ctx, strings.ToUpper(param))
+	l.ok("read the parameter's privileges", err)
+	if g := grantSet(pp, l.own2); !reflect.DeepEqual(g, []string{"ALTER SYSTEM", "SET"}) {
+		t.Errorf("parameter: %s holds %v", l.own2, g)
+	}
 	l.ok("revoke on the parameter", s.ApplyPrivileges(ctx, Securable{Kind: SecurableParameter, Name: param},
 		PrivilegeChange{Action: ActionRevoke, All: true, Grantees: []string{l.own2}}))
 	// Back to the default ACL, the server drops the catalog row.
@@ -358,6 +363,15 @@ func (l *liveObjectWrites) sharedObjects() {
 	if got, want := acl(`pg_catalog.pg_largeobject_metadata m, pg_catalog.aclexplode(m.lomacl) a WHERE m.oid = $1::pg_catalog.oid AND a.grantee <> m.lomowner`, oid),
 		l.own2+" SELECT,"+l.own2+" UPDATE"; got != want {
 		t.Errorf("large object ACL %q, want %q", got, want)
+	}
+	n, err := strconv.ParseUint(oid, 10, 32)
+	l.ok("large object OID", err)
+	l.exec("COMMENT ON LARGE OBJECT " + oid + " IS 'lo'")
+	lo, err := l.d.LargeObjectByOID(ctx, OID(n))
+	l.ok("read the large object", err)
+	if g := grantSet(lo.Privileges, l.own2); !reflect.DeepEqual(g, []string{"SELECT", "UPDATE"}) || lo.Owner == "" || lo.Comment != "lo" ||
+		!reflect.DeepEqual(lo.Securable(), Securable{Kind: SecurableLargeObject, Name: oid}) {
+		t.Errorf("large object: %+v", lo)
 	}
 }
 

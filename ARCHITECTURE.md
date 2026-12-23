@@ -2131,6 +2131,12 @@ below `jit_above_cost`.
   `LanguageRef`. Schema-less; `IsSystem` is `oid < 16384` — internal, c,
   sql and plpgsql (the last also an extension member). ACL USAGE, default
   `acldefault('l', owner)`.
+- **Large objects** (`large_object.go`): `Database.LargeObjectByOID` alone —
+  owner, ACL (SELECT, UPDATE; default `acldefault('L', owner)`), comment
+  (classoid `pg_largeobject`). No listing (a database may hold millions), no
+  data. A parameter's ACL is `Server.ParameterPrivileges` (`setting.go`):
+  `pg_parameter_acl` has a row only while something is granted, names in
+  lower case.
 - **Casts** (`cast.go`): `Database.Casts`, `CastByTypes(ctx, source,
   target OID)`, `CastRef(source, target string)`, `Cast.Signature()` →
   `(source AS target)`; `FunctionArguments` (P5.1, `typeName` over the
@@ -3098,7 +3104,15 @@ pg_catalog.regclass`, so a missing one is the server's 42P01.
   is a result, not an error**, as gosmo's `CheckDB`. An index's comes as
   the server's XX001/XX002 error, turned into one row; inside
   `InTransaction` that error still aborts the transaction. Another access
-  method is 0A000, an error. Superuser or an EXECUTE grant.
+  method is 0A000, an error. Superuser or an EXECUTE grant. A page
+  `verify_heapam` cannot read at all (XX001) is one row too.
+- **`Database.StorageRelations(ctx, f)`** → `[]*StorageRelation`: what those
+  reads can take, in one round trip — heaps (TOAST tables
+  included) and valid B-trees; not partitioned, temporary, of another access
+  method, or unlogged on a standby. A whole-database check loops over it
+  (pgMS's `maint checkdb`, `maint index-fragmentation`); pgmo has no loop of
+  its own. No extension or privilege needed. Its size is `relpages`, not
+  `pg_relation_size`, which waits on one ACCESS EXCLUSIVE lock for them all.
 - **Gated on amcheck's installed version** (`extensionAtLeast`): 1.2 for
   any index check (the three-argument parent form), 1.3 for
   `verify_heapam`, 1.4 for `checkunique` — `ErrUnsupportedVersion` below.

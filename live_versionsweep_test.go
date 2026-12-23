@@ -2150,6 +2150,16 @@ func sweepDependencies(sw *sweep, db *Database, plain *Role) {
 		}
 		return err
 	})
+	sw.call("Server.ParameterPrivileges(work_mem)", func(ctx context.Context) error {
+		_, err := sw.srv.ParameterPrivileges(ctx, "Work_Mem")
+		return err
+	})
+	sw.call("Database.LargeObjectByOID(none)", func(ctx context.Context) error {
+		if _, err := db.LargeObjectByOID(ctx, 1); !errors.Is(err, ErrNotFound) {
+			return fmt.Errorf("%v: want ErrNotFound, the fixture has no large object", err)
+		}
+		return nil
+	})
 	sw.call("Database.EffectivePrivileges(pg_monitor)", func(ctx context.Context) error {
 		ps, err := db.EffectivePrivileges(ctx, "pg_monitor")
 		if err == nil && !slices.Contains(ps, EffectivePrivilege{Type: "schema", Name: "app", Privilege: PrivilegeUsage}) {
@@ -2865,6 +2875,21 @@ func sweepMaintenanceChecks(sw *sweep, db *Database) {
 			err = fmt.Errorf("found %+v in a sound heap", found)
 		}
 		return err
+	})
+	sw.call("Database.StorageRelations(app)", func(ctx context.Context) error {
+		rels, err := db.StorageRelations(ctx, ObjectFilter{Schema: []TextCriterion{{Op: TextEquals, Value: "app"}}})
+		if err != nil {
+			return err
+		}
+		var table, index bool
+		for _, r := range rels {
+			table = table || r.Name == "child" && r.Kind == RelationTable && r.Table == ""
+			index = index || r.Name == "child_parent" && r.Kind == RelationIndex && r.Table == "child"
+		}
+		if !table || !index {
+			return fmt.Errorf("%d relations: want app.child and its index child_parent", len(rels))
+		}
+		return nil
 	})
 }
 
