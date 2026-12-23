@@ -351,7 +351,9 @@ func (d *Database) Alter(ctx context.Context, c DatabaseChanges) error {
 // 'value'[, …]. Each value is written as a string literal, which the server
 // parses as the parameter's type ('64MB', 'on'); several values set a list
 // parameter one element each (search_path: "$user", public), as
-// ParameterSetting.Values splits a stored one. A setting the server stored is
+// ParameterSetting.Values splits a stored one. An empty name in a preload
+// library list or unix_socket_directories is refused with ErrInvalidRequest:
+// the server would store it and fail on it. A setting the server stored is
 // written back with SetParameter(ctx, p.Name, p.Values()...).
 //
 // Settings is not mirrored: the server stores the parameter's canonical name
@@ -363,6 +365,9 @@ func (d *Database) SetParameter(ctx context.Context, name string, values ...stri
 	}
 	if len(values) == 0 {
 		return invalidf("pgmo: set database %q parameter %q: no value; ResetParameter removes one", d.Name, name)
+	}
+	if err := checkFileList(name, values); err != nil {
+		return fmt.Errorf("pgmo: set database %q parameter %q: %w", d.Name, name, err)
 	}
 	stmt := "ALTER DATABASE " + pgsql.QuoteIdent(d.Name) + " SET " + parameterAssignment(name, values)
 	if _, err := d.server.exec(ctx, stmt); err != nil {
@@ -379,6 +384,40 @@ func parameterAssignment(name string, values []string) string {
 		lits[i] = pgsql.QuoteLiteral(v)
 	}
 	return pgsql.QuoteIdent(name) + " = " + strings.Join(lits, ", ")
+}
+
+// fileListParameters are the list-quoted parameters whose elements the server
+// opens as files or directories, so that one it cannot open stops it.
+var fileListParameters = map[string]bool{
+	"local_preload_libraries":   true,
+	"session_preload_libraries": true,
+	"shared_preload_libraries":  true,
+	"unix_socket_directories":   true,
+}
+
+// checkFileList refuses values for a parameter of fileListParameters that the
+// server stores without complaint and then fails on. SET to an empty string
+// stores not an empty list but a list of one empty name (""): the server does
+// not start with it in shared_preload_libraries, and refuses every new
+// session, a superuser's too, with it in session_preload_libraries. A list
+// with an empty element ("a,") does not split, so it reaches here as its one
+// value (ParameterSetting.Values) and would be stored as the name of one file.
+// Any other list that does not split is let through: it cannot be told from a
+// path holding a comma. Any other parameter takes what it is given: an empty
+// search_path is a search_path of nothing. No prefix: the caller names the
+// operation.
+func checkFileList(name string, values []string) error {
+	if !fileListParameters[pgsql.FoldIdent(name)] {
+		return nil
+	}
+	for _, v := range values {
+		for elem := range strings.SplitSeq(v, ",") {
+			if strings.TrimSpace(elem) == "" {
+				return invalidf("an empty name, which the server cannot open; reset the parameter to remove it")
+			}
+		}
+	}
+	return nil
 }
 
 // ResetParameter removes the database's stored default for parameter name:

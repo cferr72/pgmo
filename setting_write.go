@@ -31,6 +31,10 @@ import (
 // (search_path: "$user", public), as Values splits a read one, so a Setting
 // is written back with AlterSystemSet(ctx, st.Values()...).
 //
+// An empty name in a preload library list or unix_socket_directories is
+// refused with ErrInvalidRequest: the server would store it, and then not
+// start, or refuse every new session. AlterSystemReset removes the setting.
+//
 // The value takes effect at the next ReloadConfiguration, or restart for
 // ContextPostmaster; nothing is mirrored onto the handle.
 func (st *Setting) AlterSystemSet(ctx context.Context, values ...string) error {
@@ -40,6 +44,9 @@ func (st *Setting) AlterSystemSet(ctx context.Context, values ...string) error {
 	op := "alter system set " + pgsql.QuoteIdent(st.Name)
 	if len(values) == 0 {
 		return invalidf("pgmo: %s: no value; AlterSystemReset removes one", op)
+	}
+	if err := checkFileList(st.Name, values); err != nil {
+		return fmt.Errorf("pgmo: %s: %w", op, err)
 	}
 	if err := refuseInTx(ctx, st.server, op); err != nil {
 		return err
