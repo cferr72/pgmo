@@ -328,10 +328,24 @@ func mustJSON(t *testing.T, p pgmo.PlanProperties) []byte {
 	return []byte(b.String())
 }
 
+// A utility statement's entry is its name, with no plan: one a rule adds
+// (pg15 and pg18 write it first for an UPDATE), or all there is.
+func TestParseExplainUtility(t *testing.T) {
+	plans, err := pgmo.ParseExplainJSON([]byte(`["Notify", {"Plan": {"Node Type": "Result"}}]`))
+	if err != nil || len(plans) != 2 || plans[0].Utility != "Notify" || plans[0].Plan != nil ||
+		plans[1].Utility != "" || plans[1].Plan == nil {
+		t.Errorf("a rule's NOTIFY: %v %v", plans, err)
+	}
+	plans, err = pgmo.ParseExplainJSON([]byte(`["CREATE TABLE AS"]`))
+	if err != nil || len(plans) != 1 || plans[0].Utility != "CREATE TABLE AS" || plans[0].Plan != nil {
+		t.Errorf("a utility alone: %v %v", plans, err)
+	}
+}
+
 // What is not EXPLAIN's JSON is refused, never half-parsed.
 func TestParseExplainMalformed(t *testing.T) {
 	for _, doc := range []string{
-		``, `{}`, `[1]`, `[{}]`, `[{"Plan": []}]`, `[{"Plan": {}}]`,
+		``, `{}`, `[1]`, `[""]`, `"Notify"`, `[{}]`, `[{"Plan": []}]`, `[{"Plan": {}}]`,
 		`[{"Plan": {"Node Type": "Result", "Plans": {}}}]`,
 		`[{"Plan": {"Node Type": "Result", "Plans": [1]}}]`,
 		`[{"Plan": {"Node Type": "Result", "Plans": [{}]}}]`,

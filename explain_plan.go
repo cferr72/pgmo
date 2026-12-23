@@ -42,8 +42,13 @@ type ExplainResult struct {
 // QueryPlan is one statement's plan: the node tree and what EXPLAIN reports
 // about the statement as a whole.
 type QueryPlan struct {
-	// Plan is the root node.
+	// Plan is the root node; nil for a utility statement (Utility).
 	Plan *PlanNode
+
+	// Utility names a utility statement, which has no plan: the server
+	// writes its entry as a bare string, "Notify" for a NOTIFY a rule adds.
+	// "" for a statement with a plan.
+	Utility string
 
 	// QueryText is "Query Text": the statement, as auto_explain logs it;
 	// "" from EXPLAIN, which does not repeat it.
@@ -170,9 +175,10 @@ func (p PlanProperties) Get(key string) (any, bool) {
 }
 
 // ParseExplainJSON parses the output of EXPLAIN (FORMAT JSON): an array of
-// one entry per statement, each with its "Plan" — or one such entry alone,
-// as auto_explain logs a plan (log_format = json), with its "Query Text".
-// Text that is neither is refused with ErrInvalidRequest.
+// one entry per statement, each an object with its "Plan" or a utility
+// statement's name — or one such object alone, as auto_explain logs a plan
+// (log_format = json), with its "Query Text". Text that is neither is
+// refused with ErrInvalidRequest.
 func ParseExplainJSON(data []byte) ([]*QueryPlan, error) {
 	plans, err := parseExplain(data)
 	if err != nil {
@@ -201,6 +207,10 @@ func parseExplain(data []byte) ([]*QueryPlan, error) {
 	}
 	plans := make([]*QueryPlan, 0, len(entries))
 	for i, e := range entries {
+		if name, ok := e.(string); ok && name != "" {
+			plans = append(plans, &QueryPlan{Utility: name})
+			continue
+		}
 		props, ok := e.(PlanProperties)
 		if !ok {
 			return nil, newMalformedPlan("entry %d is not an object", i)
