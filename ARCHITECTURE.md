@@ -3274,6 +3274,9 @@ same columns on 15–18, and `has_parameter_privilege` is 15+.
   false with no error at the timeout or when no signal was sent, an error
   if ctx ends while waiting; under `WithScript` only the reload is captured,
   nothing read.
+- **`ALTER SYSTEM` granted on a parameter does not carry the reload**:
+  `Server.CanReloadConfiguration(ctx)` asks `has_function_privilege` for
+  EXECUTE on `pg_reload_conf()`, which any role may read.
 - **A cleared restart is not a reset**: the server re-evaluates
   `pending_restart` only for lines present in the files, so `ALTER SYSTEM
   RESET` of a postmaster parameter whose reload set the flag leaves it set
@@ -3294,7 +3297,7 @@ at once after the wait (pg15 and pg18 2026-12-05); a postmaster one set,
 pending after the reload, cleared — each
 restored, and skipped if the parameter is in `postgresql.auto.conf`
 already. `sweepSettings`; `Setting` is a swept type; `FileSettings` and
-`ConfigLoadTime` reflective (`sweepPrivileged` for the plain role).
+`ConfigLoadTime` and `CanReloadConfiguration` reflective (`sweepPrivileged` for the plain role).
 
 ### Physical replication (`replication.go`)
 

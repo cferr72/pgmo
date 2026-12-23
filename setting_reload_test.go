@@ -49,6 +49,24 @@ func TestConfigLoadTime(t *testing.T) {
 	}
 }
 
+// CanReloadConfiguration is the server's answer, and its error.
+func TestCanReloadConfiguration(t *testing.T) {
+	const query = `SELECT pg_catalog.has_function_privilege('pg_catalog.pg_reload_conf()', 'EXECUTE')`
+	for _, want := range []bool{true, false} {
+		f := pgmotest.New(t)
+		f.On(query, pgmotest.Rows([]any{want}))
+		if got, err := f.Server().CanReloadConfiguration(t.Context()); err != nil || got != want {
+			t.Errorf("CanReloadConfiguration = %v, %v; want %v", got, err, want)
+		}
+	}
+	f := pgmotest.New(t)
+	refused := errors.New("refused")
+	f.On(query, pgmotest.Fail(refused))
+	if _, err := f.Server().CanReloadConfiguration(t.Context()); !errors.Is(err, refused) {
+		t.Errorf("failing read: %v, want its error", err)
+	}
+}
+
 // ReloadConfigurationAndWait reads the load time, signals, and polls until
 // a later one: true once seen, false at the timeout, false and no polling
 // when the signal was not sent.

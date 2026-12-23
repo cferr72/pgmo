@@ -106,10 +106,26 @@ const reloadConfigurationStmt = `SELECT pg_catalog.pg_reload_conf()`
 // when it next goes idle; a bad line is logged, and FileSettings shows it.
 //
 // Only a superuser may, unless EXECUTE on the function was granted
-// (IsPermissionDenied otherwise). Under WithScript the statement is captured
+// (IsPermissionDenied otherwise; CanReloadConfiguration asks first). Under WithScript the statement is captured
 // and it reports false.
 func (s *Server) ReloadConfiguration(ctx context.Context) (bool, error) {
 	return s.signalBackend(ctx, "reload the configuration", reloadConfigurationStmt)
+}
+
+// canReloadConfigurationQuery asks for the privilege; any role may read it.
+const canReloadConfigurationQuery = `SELECT pg_catalog.has_function_privilege('pg_catalog.pg_reload_conf()', 'EXECUTE')`
+
+// CanReloadConfiguration reports whether the connected role may call
+// ReloadConfiguration: a superuser, or a role granted EXECUTE on
+// pg_reload_conf. ALTER SYSTEM granted on a parameter
+// (Setting.CanAlterSystem) does not carry it: such a role writes
+// postgresql.auto.conf, and the value waits for another's reload.
+func (s *Server) CanReloadConfiguration(ctx context.Context) (bool, error) {
+	var can bool
+	if err := queryRowScan(ctx, s.on(ctx), canReloadConfigurationQuery, nil, &can); err != nil {
+		return false, fmt.Errorf("pgmo: read the privilege to reload the configuration: %w", err)
+	}
+	return can, nil
 }
 
 // configLoadTimeQuery reads when this session last read the configuration
