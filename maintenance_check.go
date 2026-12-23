@@ -67,6 +67,22 @@ func (d *Database) checkTarget(verb, kind, schema, name string) (string, error) 
 // pgstattuple
 // ============================================================
 
+// measureTarget is the first half of every pgstattuple read of the relation
+// schema.name: the connection to read on, the schema pgstattuple is
+// installed in, and the operation verb on kind, as an error names it.
+func (d *Database) measureTarget(ctx context.Context, verb, kind, schema, name string) (q Querier, ext, op string, err error) {
+	if op, err = d.checkTarget(verb, kind, schema, name); err != nil {
+		return nil, "", "", err
+	}
+	if q, err = d.server.onDatabase(ctx, d.Name); err != nil {
+		return nil, "", "", err
+	}
+	if ext, _, err = installedExtension(ctx, q, "pgstattuple", op); err != nil {
+		return nil, "", "", err
+	}
+	return q, ext, op, nil
+}
+
 // TupleStats is pgstattuple's exact measure of a relation's space, from
 // reading every page: a table's, a materialized view's, a TOAST table's
 // or an index's (an index's figures are its entries').
@@ -93,15 +109,7 @@ type TupleStats struct {
 // reading every page of it under an ACCESS SHARE lock. Needs pgstattuple
 // in this database.
 func (d *Database) TupleStats(ctx context.Context, schema, name string) (*TupleStats, error) {
-	op, err := d.checkTarget("measure", "relation", schema, name)
-	if err != nil {
-		return nil, err
-	}
-	q, err := d.server.onDatabase(ctx, d.Name)
-	if err != nil {
-		return nil, err
-	}
-	ext, _, err := installedExtension(ctx, q, "pgstattuple", op)
+	q, ext, op, err := d.measureTarget(ctx, "measure", "relation", schema, name)
 	if err != nil {
 		return nil, err
 	}
@@ -144,15 +152,7 @@ type ApproxTupleStats struct {
 // schema.name (pgstattuple_approx), much faster than TupleStats on a
 // table mostly all-visible. Needs pgstattuple in this database.
 func (d *Database) ApproxTupleStats(ctx context.Context, schema, name string) (*ApproxTupleStats, error) {
-	op, err := d.checkTarget("estimate", "relation", schema, name)
-	if err != nil {
-		return nil, err
-	}
-	q, err := d.server.onDatabase(ctx, d.Name)
-	if err != nil {
-		return nil, err
-	}
-	ext, _, err := installedExtension(ctx, q, "pgstattuple", op)
+	q, ext, op, err := d.measureTarget(ctx, "estimate", "relation", schema, name)
 	if err != nil {
 		return nil, err
 	}
@@ -193,15 +193,7 @@ type BTreeIndexStats struct {
 // reading every page; the server refuses an index of another access
 // method (42809). Needs pgstattuple in this database.
 func (d *Database) BTreeIndexStats(ctx context.Context, schema, name string) (*BTreeIndexStats, error) {
-	op, err := d.checkTarget("measure", "index", schema, name)
-	if err != nil {
-		return nil, err
-	}
-	q, err := d.server.onDatabase(ctx, d.Name)
-	if err != nil {
-		return nil, err
-	}
-	ext, _, err := installedExtension(ctx, q, "pgstattuple", op)
+	q, ext, op, err := d.measureTarget(ctx, "measure", "index", schema, name)
 	if err != nil {
 		return nil, err
 	}
