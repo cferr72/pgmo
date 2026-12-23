@@ -11,15 +11,18 @@ import (
 // Scripting columns: a table's, a foreign table's and a materialized view's
 // ============================================================
 //
-// A column a parent has too is created with the parent's default, NOT NULL,
-// storage and compression (CREATE TABLE … INHERITS and PARTITION OF copy
-// them), so those are written where they differ from Column.Inherited's, not
+// A column a parent has too is created with the parent's default, generation
+// expression, NOT NULL, storage and compression (CREATE TABLE … INHERITS and
+// PARTITION OF copy them), so those are written where they differ from Column.Inherited's, not
 // from the type's.
 
 // columnElements are the columns as the CREATE of the relation named table
 // writes them: each of its own in full; of a partition, which has its
-// parent's, those with a default or a NOT NULL of their own.
-func columnElements(columns []*Column, constraints []*Constraint, table string, partition bool, num int) ([]string, error) {
+// parent's, those with a default, a generation expression (16+) or a NOT
+// NULL of their own. seqName is an identity sequence's name as the script
+// writes it (identitySequenceName).
+func columnElements(columns []*Column, constraints []*Constraint, table string, partition bool, num int,
+	seqName func(*IdentitySequence) ObjectName) ([]string, error) {
 	var elems []string
 	for _, c := range columns {
 		nn := columnNotNull(c, constraints, table)
@@ -32,11 +35,14 @@ func columnElements(columns []*Column, constraints []*Constraint, table string, 
 			if ownDefault(c) {
 				def += " DEFAULT " + c.Default
 			}
+			if ownGeneration(c) {
+				def += generationClause(c.Generated, c.GenerationExpression)
+			}
 			if def != "" {
 				elems = append(elems, pgsql.QuoteIdent(c.Name)+def)
 			}
 		case c.IsLocal:
-			def, err := columnDefinition(c, nn, num)
+			def, err := columnDefinition(c, nn, table, num, seqName)
 			if err != nil {
 				return nil, err
 			}
@@ -46,14 +52,17 @@ func columnElements(columns []*Column, constraints []*Constraint, table string, 
 	return elems, nil
 }
 
-// columnDefinition is a column as CREATE TABLE writes it, through the
-// write path's ColumnSpec.
-func columnDefinition(c *Column, nn notNull, num int) (string, error) {
+// columnDefinition is a column as the CREATE TABLE of table writes it,
+// through the write path's ColumnSpec.
+func columnDefinition(c *Column, nn notNull, table string, num int, seqName func(*IdentitySequence) ObjectName) (string, error) {
 	spec := ColumnSpec{Name: c.Name, Type: c.Type, Collation: c.Collation,
 		NotNull: nn.write, NotNullName: nn.name, NotNullNoInherit: nn.noInherit,
 		Default: c.Default, Identity: c.Identity, Generated: c.Generated, GenerationExpression: c.GenerationExpression}
-	if c.IdentitySequence != nil {
-		spec.IdentityOptions = identityOptions(c.IdentitySequence)
+	if q := c.IdentitySequence; q != nil {
+		spec.IdentityOptions = identityOptions(q)
+		if q.Name != defaultIdentityName(table, c.Name) {
+			spec.IdentitySequenceName = seqName(q)
+		}
 	}
 	if len(c.FDWOptions) > 0 {
 		spec.Type += " OPTIONS " + genericOptions(c.FDWOptions)
@@ -92,6 +101,63 @@ func identityOptions(q *IdentitySequence) SequenceOptions {
 	return o
 }
 
+// defaultIdentityName is the name the server gives the sequence of table's
+// identity column when none is asked for and the name is free:
+// table_column_seq, the longer of the two names cut until it fits 63 bytes
+// (makeObjectName). It is "" where that is not certain — names to cut that
+// are not ASCII, which the server cuts by the database's encoding.
+func defaultIdentityName(table, column string) string {
+	const room = 63 - len("_") - len("_seq")
+	if len(table)+len(column) > room {
+		for _, s := range []string{table, column} {
+			for i := range len(s) {
+				if s[i] >= 0x80 {
+					return ""
+				}
+			}
+		}
+	}
+	t, c := len(table), len(column)
+	for t+c > room {
+		if t > c {
+			t--
+		} else {
+			c--
+		}
+	}
+	return table[:t] + "_" + column[:c] + "_seq"
+}
+
+// identitySequenceName gives an identity sequence's name as the script
+// writes it: bare for a temporary table's, created in the session's own
+// schema.
+func (o ScriptOptions) identitySequenceName(temporary bool) func(*IdentitySequence) ObjectName {
+	return func(q *IdentitySequence) ObjectName {
+		if temporary || !o.SchemaQualify {
+			return ObjectName{Name: q.Name}
+		}
+		return q.ObjectName
+	}
+}
+
+// identityStatements restate the comments and the privileges of the identity
+// sequences columnElements creates: not a partition's, nor an inheritance
+// child's on a column it does not define itself. The owner is the table's
+// (ALTER TABLE … OWNER TO takes the sequence along), so it is not written.
+func (sc *Scripter) identityStatements(columns []*Column, partition bool, owner string,
+	seqName func(*IdentitySequence) ObjectName) (comments, privileges []string) {
+	for _, c := range columns {
+		q := c.IdentitySequence
+		if q == nil || partition || !c.IsLocal {
+			continue
+		}
+		on := "SEQUENCE " + seqName(q).QualifiedName()
+		comments = append(comments, sc.opts.comment(on, q.Comment))
+		privileges = append(privileges, sc.opts.privileges(on, SecurableSequence, owner, q.Privileges, q.PrivilegesDefault, sc.db.server.version)...)
+	}
+	return comments, privileges
+}
+
 // notNull is how a script writes a column's NOT NULL: name is "" for the
 // server's own choice.
 type notNull struct {
@@ -127,6 +193,12 @@ func columnNotNull(c *Column, constraints []*Constraint, table string) notNull {
 // ownDefault reports a default that is not the parent's column's.
 func ownDefault(c *Column) bool {
 	return c.Default != "" && (c.Inherited == nil || c.Default != c.Inherited.Default)
+}
+
+// ownGeneration reports a generation expression that is not the parent's
+// column's.
+func ownGeneration(c *Column) bool {
+	return c.Generated != GeneratedNone && (c.Inherited == nil || c.GenerationExpression != c.Inherited.GenerationExpression)
 }
 
 // inheritedColumnStatements restate, after the CREATE, what a column has or

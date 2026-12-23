@@ -62,17 +62,26 @@ func TestInheritedColumns(t *testing.T) {
 		{Name: "same", Type: "integer", Default: "1", NotNull: true, Inherited: par("1", true)},
 		{Name: "O n", Type: "integer", Default: "7", NotNull: true, Inherited: par("1", false)},
 		{Name: "gone", Type: "integer", Inherited: par("1", false)},
-		{Name: "gen", Type: "integer", Generated: GeneratedStored, GenerationExpression: "1", Inherited: par("", false)},
+		{Name: "gen", Type: "integer", Generated: GeneratedStored, GenerationExpression: "1", Inherited: &InheritedColumn{GenerationExpression: "1"}},
 	}
-	elems, err := columnElements(columns, nil, "t", true, 150000)
+	elems, err := columnElements(columns, nil, "t", true, 150000, ScriptOptions{}.identitySequenceName(false))
 	if want := []string{`"O n" NOT NULL DEFAULT 7`}; err != nil || !slices.Equal(elems, want) {
 		t.Errorf("partition: %q, %v; want %q", elems, err, want)
 	}
 	if got, want := inheritedColumnStatements("A", columns, nil, "t", true), []string{"A ALTER COLUMN gone DROP DEFAULT"}; !slices.Equal(got, want) {
 		t.Errorf("partition: %q, want %q", got, want)
 	}
+	generated := []*Column{
+		{Name: "same", Generated: GeneratedStored, GenerationExpression: "(a * 2)", Inherited: &InheritedColumn{GenerationExpression: "(a * 2)"}},
+		{Name: "G s", Generated: GeneratedStored, GenerationExpression: "(a * 3)", NotNull: true, Inherited: &InheritedColumn{GenerationExpression: "(a * 2)"}},
+		{Name: "v", Generated: GeneratedVirtual, GenerationExpression: "(a * 3)", Inherited: &InheritedColumn{GenerationExpression: "(a * 2)"}},
+	}
+	elems, err = columnElements(generated, nil, "t", true, 180000, ScriptOptions{}.identitySequenceName(false))
+	if want := []string{`"G s" NOT NULL GENERATED ALWAYS AS ((a * 3)) STORED`, "v GENERATED ALWAYS AS ((a * 3)) VIRTUAL"}; err != nil || !slices.Equal(elems, want) {
+		t.Errorf("partition, generated: %q, %v; want %q", elems, err, want)
+	}
 	columns = append(columns, &Column{Name: "own", Type: "text", IsLocal: true})
-	elems, err = columnElements(columns, nil, "t", false, 150000)
+	elems, err = columnElements(columns, nil, "t", false, 150000, ScriptOptions{}.identitySequenceName(false))
 	if want := []string{"own text"}; err != nil || !slices.Equal(elems, want) {
 		t.Errorf("child: %q, %v; want %q", elems, err, want)
 	}
@@ -134,5 +143,78 @@ func TestTableTailReplicaIdentityAndNotValid(t *testing.T) {
 		if !slices.Equal(got, tc.want) {
 			t.Errorf("%s %s: %q, want %q", tc.schema, tc.identity, got, tc.want)
 		}
+	}
+}
+
+// The server's own name, cut to 63 bytes as the server cuts it (the long
+// ones read back from pg15 and pg18); none where the cut is not certain.
+func TestDefaultIdentityName(t *testing.T) {
+	const long = "aaaaaaaaaabbbbbbbbbbccccccccccddddddddddeeeeeeeeee"
+	for _, tc := range []struct{ table, column, want string }{
+		{"t", "a", "t_a_seq"},
+		{"T t", "\u00e9", "T t_\u00e9_seq"},
+		{long, "short", long + "_short_seq"},
+		{long, "xxxxxxxxxxyyyyyyyyyyzzzzzzzzzzwwwwwwwwwwvvvv", "aaaaaaaaaabbbbbbbbbbccccccccc_xxxxxxxxxxyyyyyyyyyyzzzzzzzzz_seq"},
+		{long, "xxxxxxxxxyyy\u00e9", ""},
+	} {
+		if got := defaultIdentityName(tc.table, tc.column); got != tc.want {
+			t.Errorf("%s.%s: %q, want %q", tc.table, tc.column, got, tc.want)
+		}
+	}
+}
+
+// An identity sequence's name is written when not the server's, its comment
+// and privileges after the table's; nothing for one the CREATE does not
+// make (a partition's, an inherited column's).
+func TestIdentitySequenceStatements(t *testing.T) {
+	seq := func(name string) *IdentitySequence {
+		return &IdentitySequence{ObjectName: ObjectName{"S s", name}, DataType: "integer", Start: 7, Increment: 1, MinValue: 1, MaxValue: math.MaxInt32, Cache: 1,
+			Privileges: []PrivilegeGrant{{Grantee: "own", Privilege: PrivilegeSelect}, {Grantee: "own", Privilege: PrivilegeUpdate},
+				{Grantee: "own", Privilege: PrivilegeUsage}, {Grantee: "r", Privilege: PrivilegeSelect}}, Comment: "c"}
+	}
+	plain := seq("t_b_seq")
+	plain.Privileges, plain.PrivilegesDefault, plain.Comment = nil, true, ""
+	columns := []*Column{
+		{Name: "a", Type: "integer", Identity: IdentityAlways, IdentitySequence: seq("my_seq"), IsLocal: true},
+		{Name: "b", Type: "integer", Identity: IdentityByDefault, IdentitySequence: plain, IsLocal: true},
+		{Name: "inh", Type: "integer", Identity: IdentityAlways, IdentitySequence: seq("x")},
+	}
+	all := DefaultScriptOptions()
+	bare := all
+	bare.SchemaQualify = false
+	for what, tc := range map[string]struct {
+		o         ScriptOptions
+		temporary bool
+		name      string
+	}{
+		"qualified": {all, false, `"S s".my_seq`},
+		"bare":      {bare, false, "my_seq"},
+		"temporary": {all, true, "my_seq"},
+	} {
+		sc := NewScripter((&Server{}).DatabaseRef("d"), tc.o)
+		name := tc.o.identitySequenceName(tc.temporary)
+		elems, err := columnElements(columns, nil, "t", false, 150000, name)
+		if want := []string{"a integer GENERATED ALWAYS AS IDENTITY (SEQUENCE NAME " + tc.name + " START WITH 7)",
+			"b integer GENERATED BY DEFAULT AS IDENTITY (START WITH 7)"}; err != nil || !slices.Equal(elems, want) {
+			t.Errorf("%s: %q, %v; want %q", what, elems, err, want)
+		}
+		comments, privileges := sc.identityStatements(columns, false, "own", name)
+		comments = slices.DeleteFunc(comments, func(s string) bool { return s == "" })
+		if want := []string{"COMMENT ON SEQUENCE " + tc.name + " IS 'c'"}; !slices.Equal(comments, want) {
+			t.Errorf("%s: comments %q, want %q", what, comments, want)
+		}
+		if want := []string{"GRANT SELECT ON SEQUENCE " + tc.name + " TO r"}; !slices.Equal(privileges, want) {
+			t.Errorf("%s: privileges %q, want %q", what, privileges, want)
+		}
+		if comments, privileges := sc.identityStatements(columns, true, "own", name); len(comments)+len(privileges) != 0 {
+			t.Errorf("%s, partition: %q %q, want none", what, comments, privileges)
+		}
+	}
+	off := all
+	off.IncludeComments, off.IncludePrivileges = false, false
+	sc := NewScripter((&Server{}).DatabaseRef("d"), off)
+	comments, privileges := sc.identityStatements(columns, false, "own", off.identitySequenceName(false))
+	if s := slices.Concat(comments, privileges); slices.ContainsFunc(s, func(s string) bool { return s != "" }) {
+		t.Errorf("without comments and privileges: %q", s)
 	}
 }

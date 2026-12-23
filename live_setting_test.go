@@ -106,6 +106,9 @@ func TestLiveSettings(t *testing.T) {
 			t.Fatalf("as %s: %v", weak, err)
 		}
 	}
+	if can, err := s.CanReloadConfiguration(ctx); err != nil || !can {
+		t.Errorf("CanReloadConfiguration as a superuser = %v, %v, want true", can, err)
+	}
 	as(func(ctx context.Context) {
 		st, err := s.SettingByName(ctx, "work_mem")
 		if err != nil || st.CanAlterSystem || st.SourceFile != "" {
@@ -113,6 +116,9 @@ func TestLiveSettings(t *testing.T) {
 		}
 		if _, err := s.SettingByName(ctx, "data_directory"); !errors.Is(err, ErrNotFound) {
 			t.Errorf("data_directory as %s: %v, want ErrNotFound", weak, err)
+		}
+		if can, err := s.CanReloadConfiguration(ctx); err != nil || can {
+			t.Errorf("CanReloadConfiguration as %s = %v, %v, want false", weak, can, err)
 		}
 		if _, err := s.FileSettings(ctx); !IsPermissionDenied(err) {
 			t.Errorf("FileSettings as %s: %v, want a permission error", weak, err)
@@ -129,6 +135,10 @@ func TestLiveSettings(t *testing.T) {
 	as(func(ctx context.Context) {
 		if st, err := s.SettingByName(ctx, "work_mem"); err != nil || !st.CanAlterSystem {
 			t.Errorf("work_mem as %s, granted: %+v, %v", weak, st, err)
+		}
+		// The parameter's grant does not carry the reload.
+		if can, err := s.CanReloadConfiguration(ctx); err != nil || can {
+			t.Errorf("CanReloadConfiguration as %s, granted ALTER SYSTEM = %v, %v, want false", weak, can, err)
 		}
 	})
 

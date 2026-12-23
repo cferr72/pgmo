@@ -182,6 +182,8 @@ func TestObjectWriteRefusals(t *testing.T) {
 		{"column, generated and identity", col(pgmo.ColumnSpec{Name: "a", Type: "int", Identity: pgmo.IdentityAlways,
 			Generated: pgmo.GeneratedStored, GenerationExpression: "1"}), inv},
 		{"column, identity options, no identity", col(pgmo.ColumnSpec{Name: "a", Type: "int", IdentityOptions: pgmo.SequenceOptions{Start: new(int64(2))}}), inv},
+		{"column, identity sequence's name, no identity", col(pgmo.ColumnSpec{Name: "a", Type: "int", IdentitySequenceName: pgmo.ObjectName{Name: "q"}}), inv},
+		{"column, identity sequence's schema, no name", col(pgmo.ColumnSpec{Name: "a", Type: "int", Identity: pgmo.IdentityAlways, IdentitySequenceName: pgmo.ObjectName{Schema: "s"}}), inv},
 		{"column, identity with a type", col(pgmo.ColumnSpec{Name: "a", Type: "int", Identity: pgmo.IdentityAlways, IdentityOptions: pgmo.SequenceOptions{DataType: "bigint"}}), inv},
 		{"column, identity with an owner", col(pgmo.ColumnSpec{Name: "a", Type: "int", Identity: pgmo.IdentityAlways, IdentityOptions: pgmo.SequenceOptions{OwnedBy: &pgmo.SequenceOwner{}}}), inv},
 		{"column, constraint name, nullable", col(pgmo.ColumnSpec{Name: "a", Type: "int", NotNullName: "n"}), inv},

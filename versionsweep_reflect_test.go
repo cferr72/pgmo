@@ -546,10 +546,11 @@ var sweepReaders = map[string]string{
 	"Database.export": "Database.CopyTo",
 
 	// Settings (P6.8): the listing, a by-name read and the files.
-	"Server.Settings":       "Server.Settings",
-	"Server.SettingByName":  "Server.SettingByName",
-	"Server.FileSettings":   "Server.FileSettings",
-	"Server.ConfigLoadTime": "Server.ConfigLoadTime",
+	"Server.Settings":               "Server.Settings",
+	"Server.SettingByName":          "Server.SettingByName",
+	"Server.FileSettings":           "Server.FileSettings",
+	"Server.ConfigLoadTime":         "Server.ConfigLoadTime",
+	"Server.CanReloadConfiguration": "Server.CanReloadConfiguration",
 }
 
 // sweepMustCall names every read the live sweep must reach, by hand or
@@ -874,13 +875,14 @@ var sweepMustCall = []string{
 	"Database.CopyTo",
 	"Database.CopyQueryTo",
 
-	// Settings (P6.8): the listing and a by-name read by hand, the files
-	// and the configuration load time reflectively (the files a superuser's
-	// only).
+	// Settings (P6.8): the listing and a by-name read by hand, the files,
+	// the configuration load time and the reload's privilege reflectively
+	// (the files a superuser's only).
 	"Server.Settings",
 	"Server.SettingByName",
 	"Server.FileSettings",
 	"Server.ConfigLoadTime",
+	"Server.CanReloadConfiguration",
 }
 
 // sweepPrivileged names the reads the server refuses a role without some

@@ -100,7 +100,8 @@ func wrapScript(op string, err error) error {
 func (sc *Scripter) createTable(p *tableParts, name string) (string, error) {
 	o, t := sc.opts, p.table
 	partition := t.IsPartition && len(t.Parents) == 1
-	elems, err := columnElements(p.columns, p.constraints, t.Name, partition, int(sc.db.server.version))
+	elems, err := columnElements(p.columns, p.constraints, t.Name, partition, int(sc.db.server.version),
+		o.identitySequenceName(t.Persistence == PersistenceTemporary))
 	if err != nil {
 		return "", err
 	}
@@ -238,6 +239,9 @@ func (sc *Scripter) tableTail(p *tableParts, name string) []string {
 	for _, c := range p.columns {
 		stmts = append(stmts, o.comment("COLUMN "+name+"."+pgsql.QuoteIdent(c.Name), c.Comment))
 	}
+	seqComments, seqPrivileges := sc.identityStatements(p.columns, t.IsPartition, t.Owner,
+		o.identitySequenceName(t.Persistence == PersistenceTemporary))
+	stmts = append(stmts, seqComments...)
 	for _, c := range p.constraints {
 		if c.IsLocal {
 			stmts = append(stmts, o.comment("CONSTRAINT "+pgsql.QuoteIdent(c.Name)+" ON "+name, c.Comment))
@@ -264,7 +268,7 @@ func (sc *Scripter) tableTail(p *tableParts, name string) []string {
 	if o.IncludePrivileges {
 		stmts = append(stmts, columnACLStatements(name, p.columns)...)
 	}
-	return stmts
+	return append(stmts, seqPrivileges...)
 }
 
 // ------------------------------------------------------------
@@ -625,6 +629,9 @@ type viewParts struct {
 	columns  []*Column
 	triggers []*Trigger
 	rules    []*Rule
+	// replace writes CREATE OR REPLACE whatever the verb: over the view's
+	// dummy (dummyView).
+	replace bool
 }
 
 // ScriptView scripts the view schema.name: CREATE VIEW (OR REPLACE under
@@ -668,7 +675,11 @@ func (sc *Scripter) viewScript(p *viewParts) (string, error) {
 		if err != nil {
 			return wrapScript(op, err)
 		}
-		stmt := "CREATE " + o.orReplace() + "VIEW " + vname
+		create := "CREATE " + o.orReplace()
+		if p.replace {
+			create = "CREATE OR REPLACE "
+		}
+		stmt := create + "VIEW " + vname
 		if opts != "" {
 			stmt += " WITH " + opts
 		}
@@ -701,6 +712,21 @@ func (sc *Scripter) viewScript(p *viewParts) (string, error) {
 		}
 		return nil
 	})
+}
+
+// dummyView is a CREATE VIEW of the name and columns of a view alone, each
+// NULL: what CREATE OR REPLACE VIEW can replace with the view, which takes
+// the same column names, types and collations.
+func dummyView(name string, columns []*Column) string {
+	cols := make([]string, len(columns))
+	for i, c := range columns {
+		cols[i] = "\n    NULL::" + c.Type
+		if c.Collation.Name != "" {
+			cols[i] += " COLLATE " + c.Collation.QualifiedName()
+		}
+		cols[i] += " AS " + pgsql.QuoteIdent(c.Name)
+	}
+	return "CREATE VIEW " + name + " AS\nSELECT" + strings.Join(cols, ",")
 }
 
 // ScriptViewDefinition scripts the view schema.name's CREATE VIEW alone —
@@ -877,7 +903,8 @@ func (sc *Scripter) foreignTableScript(p *foreignTableParts) (string, error) {
 	}
 	return o.script(op, o.drop("FOREIGN TABLE", fname), func(s *scriptText) error {
 		partition := f.IsPartition && len(f.Parents) == 1
-		elems, err := columnElements(p.columns, p.constraints, f.Name, partition, int(sc.db.server.version))
+		seqName := o.identitySequenceName(false)
+		elems, err := columnElements(p.columns, p.constraints, f.Name, partition, int(sc.db.server.version), seqName)
 		if err != nil {
 			return wrapScript(op, err)
 		}
@@ -931,6 +958,8 @@ func (sc *Scripter) foreignTableScript(p *foreignTableParts) (string, error) {
 		for _, c := range p.columns {
 			s.add(o.comment("COLUMN "+fname+"."+pgsql.QuoteIdent(c.Name), c.Comment))
 		}
+		seqComments, seqPrivileges := sc.identityStatements(p.columns, f.IsPartition, f.Owner, seqName)
+		s.add(seqComments...)
 		for _, c := range p.constraints {
 			if c.IsLocal {
 				s.add(o.comment("CONSTRAINT "+pgsql.QuoteIdent(c.Name)+" ON "+fname, c.Comment))
@@ -945,6 +974,7 @@ func (sc *Scripter) foreignTableScript(p *foreignTableParts) (string, error) {
 		if o.IncludePrivileges {
 			s.add(columnACLStatements(fname, p.columns)...)
 		}
+		s.add(seqPrivileges...)
 		return nil
 	})
 }

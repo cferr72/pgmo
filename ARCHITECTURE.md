@@ -1667,7 +1667,7 @@ none:
 
 | Read | Catalog | Notes |
 |---|---|---|
-| `Columns` → `[]*Column` | `pg_attribute` (`attnum > 0`, not dropped) + `pg_attrdef`, `pg_type`, `pg_collation`, `attacl` | `Type` is `format_type(atttypid, atttypmod)` for a `pg_catalog` type and schema-qualified otherwise (the element's schema for an array), whatever the path; `Default` vs `GenerationExpression` split on `attgenerated` (`v`, virtual, 18+); `Collation` only when not the type's own (psql's rule); `StatisticsTarget` `COALESCE(attstattarget, -1)` — the column is `int4` on 15–16 and a nullable `int2` from 17, the same read on both; `IsLocal`/`InheritCount`; `DefaultStorage` (`typstorage`), `Compression`, `Options` (`attoptions`); `IdentitySequence`, the sequence depending on the column (`pg_depend` `i`); `Inherited`, the first parent's column of the name; the column ACL with no default (NULL is none) |
+| `Columns` → `[]*Column` | `pg_attribute` (`attnum > 0`, not dropped) + `pg_attrdef`, `pg_type`, `pg_collation`, `attacl` | `Type` is `format_type(atttypid, atttypmod)` for a `pg_catalog` type and schema-qualified otherwise (the element's schema for an array), whatever the path; `Default` vs `GenerationExpression` split on `attgenerated` (`v`, virtual, 18+); `Collation` only when not the type's own (psql's rule); `StatisticsTarget` `COALESCE(attstattarget, -1)` — the column is `int4` on 15–16 and a nullable `int2` from 17, the same read on both; `IsLocal`/`InheritCount`; `DefaultStorage` (`typstorage`), `Compression`, `Options` (`attoptions`); `IdentitySequence`, the sequence depending on the column (`pg_depend` `i`), its ACL and comment included; `Inherited`, the first parent's column of the name; the column ACL with no default (NULL is none) |
 | `Constraints` → `[]*Constraint` | `pg_constraint` (`contype <> 't'`) | `pg_get_constraintdef`; `conkey`/`confkey` named in key order; `Enforced` is `conenforced` from 18 and `true` before (`colSince`, golden `constraint.sql`); 18's NOT NULL rows (`contype 'n'`) are listed; `Index` for `p`/`u`/`x`; FK actions and match type as `ForeignKeyAction`/`ForeignKeyMatch`, empty for other kinds |
 | `ReferencingForeignKeys` → `[]*Constraint` (`Database.ForeignKeysReferencing(ctx, oids)` for several tables) | `pg_constraint` (`contype = 'f'`, `confrelid = ANY($1)`) | the keys on other tables, and a self-reference; `Constraint.Table` is the one each is on; a referencing partition's copy of its parent's key is left out, a referenced partition's kept; golden `referencing_foreign_keys.sql` |
 | `Indexes` → `[]*Index` | `pg_index` + `pg_class`, `pg_am`, `pg_constraint`, `pg_tablespace`, `pg_inherits` | `pg_get_indexdef` (table always qualified); `KeyColumns`/`IncludedColumns` per column from `pg_get_indexdef(oid, k, true)` over `indnkeyatts`/`indnatts`; `Predicate`; `Valid`; `NullsNotDistinct` (15); `Constraint` it enforces; `Parent`, the partitioned index a partition's is attached to (P5.1); `ColumnStatistics`, the `attstattarget` set on its expressions |
@@ -2511,11 +2511,15 @@ operator's operand types, a table's part by table and name.
   domain's shell, a sequence, a policy, a role, a grant, the catalog
   families of P4.11–P4.12.
 - **Columns** (`scripter_column.go`): a column a parent has too is created
-  with the parent's default, NOT NULL, storage and compression, so each is
-  written where it differs from `Column.Inherited`'s, not from the type's: a
-  partition's default and NOT NULL inside `PARTITION OF p (col DEFAULT x)`,
+  with the parent's default, generation expression, NOT NULL, storage and
+  compression, so each is written where it differs from `Column.Inherited`'s,
+  not from the type's: a partition's default, generation expression (16+; 15
+  refuses one) and NOT NULL inside `PARTITION OF p (col DEFAULT x)`,
   an inheritance child's as `ALTER COLUMN`, a default only the parent has as
-  `DROP DEFAULT`. Identity options are written when not the type's defaults;
+  `DROP DEFAULT`. Identity options are written when not the type's defaults,
+  `SEQUENCE NAME` when not the server's `t_c_seq` (`defaultIdentityName`; when
+  unsure, written), the sequence's comment and privileges after the table's
+  (`identityStatements`; its owner is always the table's);
   a NOT NULL constraint's name (tables 18+, domains 17+) when not the
   server's `t_c_not_null`; one `NOT VALID` as `ADD CONSTRAINT`, an item of
   its own in a database script.
@@ -2619,18 +2623,27 @@ only (`ErrInvalidRequest` for another verb, nothing sent).
   → constraint, FK triggers → key, constraint → its constraint trigger,
   partition index/trigger → parent's, member → extension); such objects are
   never items. `node` maps an end to its item, else through its parts row
-  to its relation's — a table's default (`d`) or local CHECK (`c`) carried
-  as a detachable `orderPart`. Edges the other way: a sequence's `a` edge
+  to its relation's or domain's — a table's default (`d`), a table's or
+  domain's CHECK (`c`) and a view's query and column defaults
+  (`viewQueryPart`) carried as a detachable `orderPart`. Edges the other way: a sequence's `a` edge
   goes to its `OWNED BY` item; a base type's I/O function (a function the
   type also needs) needs the shell. An edge to an object no item creates
   (OID ≥ 16384: an operator class, an access method …) is the item's
   `unscripted`, described by `describeObjects` (`pg_describe_object`).
 - **Sort** (`orderGraph.sort`): Kahn's, ties by rank (pg_dump's type
   order), schema, name with arguments, label. Stuck: `repair` walks from the
-  lowest waiting item along lowest needs to a loop; a table in it needing
+  lowest waiting item along lowest needs to a loop; an item in it needing
   the next only through detachable parts has them `detach`ed (`ALTER TABLE
-  ONLY … SET DEFAULT`, `ALTER TABLE … ADD CONSTRAINT`, rank after tables),
-  else the loop's lowest item stops waiting for the next, with a Warning.
+  ONLY … SET DEFAULT`, `ALTER TABLE …` or `ALTER DOMAIN … ADD CONSTRAINT`,
+  rank after tables), else the loop's lowest item stops waiting for the
+  next, with a Warning. A view's own item becomes a `ScriptedDummyView`
+  (`dummyView`: its columns, each `NULL::type`), and the detached one, a
+  `ScriptedView`, is `CREATE OR REPLACE VIEW` with the options, defaults,
+  owner, comments and privileges. What else needs a view or domain
+  (`dbItem.awaited`) then waits for the detached item too, unless that needs
+  it (`awaitDetached`): `ADD CONSTRAINT` is refused once a table has a column
+  of the domain's array, and a materialized view would be filled from the
+  dummy.
 - **Write** (`script`): in order, `Kinds` filtered (excluded items still
   ordered and still propagate a failure); an item with `unscripted`, needing
   a noted item, or failing `ErrUnsupported` is `-- not scripted: …` with
@@ -2658,7 +2671,7 @@ progress, bare paths, cancellation, `publicUnchanged`, `String`);
 statements, savepoint inside `InTransaction`, a failed read rolled back,
 other verbs refused sending nothing). `TestLiveScriptDatabaseObjects`:
 `TestLiveScripter`'s fixture plus `loopFixture` (default and CHECK loops
-through SQL-body functions, two tables' foreign keys naming each other, a
+through SQL-body functions, a view's and a domain's loops, two tables' foreign keys naming each other, a
 base type with internal I/O functions, a serial, a string-bodied function
 naming a later table, a function reading a view a view reads, a changed
 `public`, an index on an operator class) scripted whole, no Warning, one
@@ -2690,7 +2703,9 @@ fidelity. The test shells out to `pg_dump` (pgmo never does, D12) and skips
 without one on PATH; `-livedb` must be a keyword/value string (`dbname` is
 appended). The fixture's `plx` language is dropped first: `pg_dump` writes a
 language with system handler functions as a bare `CREATE LANGUAGE`, which
-only a template or extension can restore — `pg_dump`'s gap, not pgmo's.
+only a template or extension can restore — `pg_dump`'s gap, not pgmo's. So is
+its `ald`, a table of a looped domain's array: `pg_dump` adds the domain's
+constraint after it.
 
 A materialized view stays `WITH DATA` when populated (the P5.3 question):
 in the whole-database script its tables are still empty, so the query is
@@ -3270,6 +3285,9 @@ same columns on 15–18, and `has_parameter_privilege` is 15+.
   false with no error at the timeout or when no signal was sent, an error
   if ctx ends while waiting; under `WithScript` only the reload is captured,
   nothing read.
+- **`ALTER SYSTEM` granted on a parameter does not carry the reload**:
+  `Server.CanReloadConfiguration(ctx)` asks `has_function_privilege` for
+  EXECUTE on `pg_reload_conf()`, which any role may read.
 - **A cleared restart is not a reset**: the server re-evaluates
   `pending_restart` only for lines present in the files, so `ALTER SYSTEM
   RESET` of a postmaster parameter whose reload set the flag leaves it set
@@ -3290,7 +3308,7 @@ at once after the wait (pg15 and pg18 2026-12-05); a postmaster one set,
 pending after the reload, cleared — each
 restored, and skipped if the parameter is in `postgresql.auto.conf`
 already. `sweepSettings`; `Setting` is a swept type; `FileSettings` and
-`ConfigLoadTime` reflective (`sweepPrivileged` for the plain role).
+`ConfigLoadTime` and `CanReloadConfiguration` reflective (`sweepPrivileged` for the plain role).
 
 ### Physical replication (`replication.go`)
 

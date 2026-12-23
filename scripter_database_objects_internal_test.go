@@ -355,7 +355,107 @@ func TestTableItemOwnAndDetach(t *testing.T) {
 		t.Errorf("own with a NOT VALID NOT NULL: %+v %+v, constraints %v", own.columns[0], own.columns[1], own.constraints)
 	}
 	if b.detach(&dbItem{}, []orderPart{{name: "a"}}) != nil {
-		t.Error("detach of a non-table item")
+		t.Error("detach of an item with no detachable part")
+	}
+}
+
+// loopScript is a dbScript of a view reading function f, which reads the
+// view, and a domain whose CHECK calls g, which takes the domain, linked.
+func loopScript(t *testing.T) (b *dbScript, view, domain int) {
+	t.Helper()
+	b = fakeScript()
+	b.sc.db.server = &Server{}
+	v := &View{OID: 40000, Schema: "s", Name: "v", Owner: "o", Definition: " SELECT s.f() AS a;", Comment: "vc",
+		Options: []ParameterSetting{{Name: "security_barrier", Value: "true"}}}
+	b.addView(&viewParts{view: v,
+		columns: []*Column{{Name: "a", Type: "bigint", Default: "s.f()"}, {Name: "B", Type: "text", Collation: ObjectName{Schema: "pg_catalog", Name: "C"}}},
+		rules:   []*Rule{{OID: 40003, Name: "r", Definition: "CREATE RULE r AS ON DELETE TO s.v DO INSTEAD NOTHING;"}}})
+	view = b.byAddr[addr("pg_class", 40000)]
+	b.put(addr("pg_proc", 40010), item(ScriptedFunction, rankFunction, "s", "f", "f()", "function s.f()", statements("F")))
+	dom := item(ScriptedDomain, rankType+1, "s", "d", "d", "domain s.d", statements("D"))
+	dom.domain, dom.awaited = &domainItem{schema: "s", name: "d"}, true
+	domain = b.put(addr("pg_type", 40020), dom)
+	b.put(addr("pg_proc", 40021), item(ScriptedFunction, rankFunction, "s", "g", "g(s.d)", "function s.g(s.d)", statements("G")))
+	// Both rank before what they must follow: a type of the domain, a
+	// function reading the view.
+	b.put(addr("pg_type", 40030), item(ScriptedType, rankType, "s", "row", "row", "type s.row", statements("T")))
+	b.put(addr("pg_proc", 40031), item(ScriptedFunction, rankFunction, "s", "a", "a()", "function s.a()", statements("A")))
+	edges := []orderEdgeRow{
+		{addr("pg_rewrite", 40001), addr("pg_class", 40000), "i"},
+		{addr("pg_rewrite", 40001), addr("pg_class", 40000), "n"},
+		{addr("pg_rewrite", 40001), addr("pg_proc", 40010), "n"},
+		{addr("pg_attrdef", 40002), addr("pg_proc", 40010), "n"},
+		{addr("pg_proc", 40010), addr("pg_class", 40000), "n"},
+		{addr("pg_proc", 40031), addr("pg_class", 40000), "n"},
+		{addr("pg_constraint", 40022), addr("pg_type", 40020), "a"},
+		{addr("pg_constraint", 40022), addr("pg_proc", 40021), "n"},
+		{addr("pg_proc", 40021), addr("pg_type", 40020), "n"},
+		{addr("pg_type", 40030), addr("pg_type", 40020), "n"},
+	}
+	b.fold(edges, []orderPartRow{
+		{addr("pg_rewrite", 40001), addr("pg_class", 40000), "", ""},
+		{addr("pg_attrdef", 40002), addr("pg_class", 40000), "a", "d"},
+		{addr("pg_constraint", 40022), addr("pg_type", 40020), "ck", "c"},
+	})
+	if err := b.link(edges); err != nil {
+		t.Fatal(err)
+	}
+	return b, view, domain
+}
+
+// A view and a function reading each other: a dummy of the view, the
+// function, the view over the dummy. A domain and a function its CHECK
+// calls: the domain, the function, the constraint. What else needs either
+// follows the detached item, and nothing is warned.
+func TestViewAndDomainLoops(t *testing.T) {
+	b, view, domain := loopScript(t)
+	order, warnings := b.g.sort(b.detach)
+	want := []string{"domain s.d", "function s.g(s.d)", "constraint ck on domain s.d", "type s.row",
+		"dummy view s.v", "function s.f()", "view s.v", "function s.a()", "rule r on s.v"}
+	if got := labels(b.g, order); !slices.Equal(got, want) || len(warnings) != 0 {
+		t.Errorf("order\n%q\nwant\n%q\nwarnings %q", got, want, warnings)
+	}
+	if got := b.g.items[domain].domain.detached; !slices.Equal(got, []string{"ck"}) {
+		t.Errorf("detached from the domain: %q", got)
+	}
+	gen := func(label string) string {
+		for _, it := range b.g.items {
+			if it.obj.Label == label {
+				s, err := it.gen()
+				if err != nil {
+					t.Fatal(err)
+				}
+				return s
+			}
+		}
+		t.Fatalf("no item %s", label)
+		return ""
+	}
+	if got, want := gen("dummy view s.v"), "CREATE VIEW s.v AS\nSELECT\n    NULL::bigint AS a,\n    NULL::text COLLATE pg_catalog.\"C\" AS \"B\";\n"; got != want {
+		t.Errorf("dummy\n%s\nwant\n%s", got, want)
+	}
+	if k := b.g.items[view].obj.Kind; k != ScriptedDummyView {
+		t.Errorf("the dummy's kind is %s", k)
+	}
+	got := gen("view s.v")
+	if !strings.HasPrefix(got, "CREATE OR REPLACE VIEW s.v WITH (security_barrier = 'true') AS\nSELECT s.f() AS a;\n") ||
+		!strings.Contains(got, "ALTER VIEW s.v ALTER COLUMN a SET DEFAULT s.f();") || !strings.Contains(got, "COMMENT ON VIEW s.v IS 'vc';") {
+		t.Errorf("the view over its dummy:\n%s", got)
+	}
+}
+
+// Outside a loop a view is one CREATE VIEW, and a materialized view's
+// query, which nothing can stand in for, is no detachable part.
+func TestViewNotInALoop(t *testing.T) {
+	b, view, _ := loopScript(t)
+	if s, err := b.g.items[view].gen(); err != nil || !strings.HasPrefix(s, "CREATE VIEW s.v WITH (") {
+		t.Errorf("view: %v\n%s", err, s)
+	}
+	b = fakeScript()
+	mv := b.put(addr("pg_class", 41000), item(ScriptedMaterializedView, rankMaterializedView, "s", "m", "m", "materialized view s.m", nil))
+	b.fold([]orderEdgeRow{{addr("pg_rewrite", 41001), addr("pg_class", 41000), "i"}}, nil)
+	if i, part, ok := b.node(addr("pg_rewrite", 41001)); i != mv || part != nil || !ok {
+		t.Errorf("a materialized view's query: item %d, part %v, %v", i, part, ok)
 	}
 }
 

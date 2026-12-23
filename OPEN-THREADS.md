@@ -76,13 +76,14 @@ table access method other than heap). Known gaps of P5.1
   (`OF type`), a foreign table's extended statistics objects (read on
   tables and materialized views only), security labels, a database's ACL
   (`datacl`), view column options.
-- **An identity sequence's** name (when not the server's `t_c_seq`), owner,
-  comment and privileges are not restated.
 - **A column's options** other than `n_distinct` and `n_distinct_inherited`
   are read (`Column.Options`) and not scripted: PostgreSQL has no others, and
   the lab's servers stamp every column with a `pg_attver` of their own.
-- **A partition** is `CREATE TABLE … PARTITION OF … FOR VALUES`: a generation
-  expression, identity or foreign column options of its own are lost, and so
+- **An inheritance child's** generation expression set by `ALTER COLUMN … SET
+  EXPRESSION` (17+) on a column it does not define itself is lost: the child
+  gets its parent's.
+- **A partition** is `CREATE TABLE … PARTITION OF … FOR VALUES`: an identity
+  or foreign column options of its own are lost, and so
   is an index its parent's created as its replica identity or CLUSTER ON
   index (the server names the index anew). When a dependency loop detaches
   its parent's default (`ScriptedDefault`), that `ALTER TABLE`, run after the
@@ -115,16 +116,13 @@ table access method other than heap). Known gaps of P5.1
 `Scripter.ScriptDatabaseObjectList` (`ARCHITECTURE.md` § Scripter). Loops
 repaired: a base type and its I/O functions (shell first), a table's
 default or CHECK constraint and a function reading the table (detached to
-an ALTER TABLE). Left, each broken with a Warning — the replay then fails
+an ALTER TABLE), a domain's CHECK constraint and a function taking the domain
+(an ALTER DOMAIN), a view and a function reading each other (a dummy view
+first). Left, each broken with a Warning — the replay then fails
 at the object named:
 
-- **A view and a SQL-body function reading each other** (`CREATE OR
-  REPLACE FUNCTION` after the view): `pg_dump` creates a dummy view
-  (`SELECT NULL::type AS col …`) and replaces it later; not done.
 - **A range type with a `CANONICAL` function** (C only): no shell is
   written for it, as for a base type.
-- **A domain's CHECK constraint calling a function that takes the domain**:
-  not detached (`ALTER DOMAIN … ADD CONSTRAINT` would do it).
 - **Only CREATE.** No DROP (reverse order) or DROP AND CREATE form.
 - **Not scripted**: operator classes and families, access methods,
   conversions, transforms, publications, subscriptions, security labels —

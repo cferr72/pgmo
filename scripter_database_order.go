@@ -40,9 +40,12 @@ import (
 // its I/O functions through a shell type created first (always: they form
 // one by construction); a table and a function its default or CHECK
 // constraint calls, which reads the table, by detaching that default or
-// constraint into an ALTER TABLE after the function; and any other loop is
-// broken at its first item, with a Warning saying the replay may fail
-// there.
+// constraint into an ALTER TABLE after the function; a domain and a function
+// its CHECK constraint calls, which takes the domain, by detaching the
+// constraint into an ALTER DOMAIN; a view and a SQL-body function reading
+// each other by creating the view first as a dummy — its columns, all NULL —
+// and replacing it after the function; and any other loop is broken at its
+// first item, with a Warning saying the replay may fail there.
 
 // FirstNormalObjectID is the first OID PostgreSQL gives an object created
 // after initdb (FirstNormalObjectId): every object below it is in every new
@@ -163,15 +166,21 @@ func (d *Database) describeObjects(ctx context.Context, addrs []ObjectAddress) (
 // The graph
 // ------------------------------------------------------------
 
-// orderPart is a table's part whose edges the table carries: a column
-// default or a CHECK constraint written inside CREATE TABLE. A detachable
-// one can be written as an ALTER TABLE after it instead, which breaks a
+// orderPart is a part of an item whose edges the item carries: a column
+// default or a constraint written inside CREATE TABLE, a constraint inside
+// CREATE DOMAIN, a view's query (viewQueryPart). A detachable one can be
+// written as a statement of its own after the item instead, which breaks a
 // loop through it.
 type orderPart struct {
 	name       string // the column's or the constraint's
 	constraint bool
+	query      bool
 	detachable bool
 }
+
+// viewQueryPart is everything of a view but its columns' names and types:
+// its query and its column defaults, detached together (viewItem).
+var viewQueryPart = orderPart{query: true, detachable: true}
 
 // orderWait is one unmet need of an item: whole when the item itself needs
 // the other, parts when (only) these parts of it do.
@@ -238,13 +247,13 @@ func (h *itemHeap) Pop() any {
 	return n
 }
 
-// detacher makes the item writing parts of the table item t as statements
-// of their own, after it; nil when t cannot detach them.
+// detacher makes the item writing parts of the item t as statements of
+// their own, after it; nil when t cannot detach them.
 type detacher func(t *dbItem, parts []orderPart) *dbItem
 
 // sort orders the items so each follows what it needs, repairing loops
-// (see the file comment); warnings name each loop broken. detach splits a
-// table's parts out. The graph's needs are consumed.
+// (see the file comment); warnings name each loop broken. detach splits an
+// item's parts out. The graph's needs are consumed.
 func (g *orderGraph) sort(detach detacher) ([]int, []string) {
 	h := &itemHeap{g: g}
 	push := func(i int) {
@@ -291,7 +300,7 @@ func (g *orderGraph) lowestNeed(i int) int {
 
 // repair breaks one loop among the items not yet queued: it walks from the
 // lowest of them along each one's lowest need until an item repeats, which
-// closes a loop (every one of them still needs something). A table in it
+// closes a loop (every one of them still needs something). An item in it
 // needing the next only through detachable parts has those parts detached;
 // otherwise the loop's lowest item stops waiting for the next.
 func (g *orderGraph) repair(detach detacher, push func(int)) []string {
@@ -315,7 +324,7 @@ func (g *orderGraph) repair(detach detacher, push func(int)) []string {
 	}
 	next := func(k int) int { return path[(k+1)%len(path)] }
 
-	// A table whose need of the next is only detachable parts.
+	// An item whose need of the next is only detachable parts.
 	pick := -1
 	for k, i := range path {
 		w := g.needs[i][next(k)]
@@ -331,7 +340,7 @@ func (g *orderGraph) repair(detach detacher, push func(int)) []string {
 		parts := slices.Clone(g.needs[t][next(pick)].parts)
 		if it := detach(g.items[t], parts); it != nil {
 			n := g.addItem(it)
-			// Every need of the table through those parts is the new item's.
+			// Every need of t through those parts is the new item's.
 			for to, w := range g.needs[t] {
 				var kept []orderPart
 				for _, p := range w.parts {
@@ -347,6 +356,9 @@ func (g *orderGraph) repair(detach detacher, push func(int)) []string {
 				}
 			}
 			g.add(n, t, nil)
+			if g.items[t].awaited {
+				g.awaitDetached(t, n)
+			}
 			if len(g.needs[t]) == 0 {
 				push(t)
 			}
@@ -368,6 +380,35 @@ func (g *orderGraph) repair(detach detacher, push func(int)) []string {
 	}
 	return []string{warningf("dependency loop broken: %s needs %s, which the script creates after it; the replay may fail there",
 		g.items[i].obj.Label, g.items[j].obj.Label)}
+}
+
+// awaitDetached makes every item needing t need n, the item of t's detached
+// parts, as well — but those n itself needs, however indirectly, which are
+// why the parts were detached. It closes no new loop.
+func (g *orderGraph) awaitDetached(t, n int) {
+	needed := map[int]bool{n: true}
+	for stack := []int{n}; len(stack) > 0; {
+		i := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		for j := range g.needs[i] {
+			if !needed[j] {
+				needed[j] = true
+				stack = append(stack, j)
+			}
+		}
+	}
+	for _, d := range g.dependents[t] {
+		w := g.needs[d][t]
+		if w == nil || needed[d] {
+			continue
+		}
+		if w.whole {
+			g.add(d, n, nil)
+		}
+		for _, p := range w.parts {
+			g.add(d, n, &p)
+		}
+	}
 }
 
 // warningf formats one DatabaseObjectScript warning, comment-safe: the
