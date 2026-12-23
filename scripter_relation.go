@@ -99,19 +99,10 @@ func wrapScript(op string, err error) error {
 // createTable is the table's CREATE TABLE statement.
 func (sc *Scripter) createTable(p *tableParts, name string) (string, error) {
 	o, t := sc.opts, p.table
-	var elems []string
 	partition := t.IsPartition && len(t.Parents) == 1
-	if !partition {
-		for _, c := range p.columns {
-			if !c.IsLocal {
-				continue // inherited: the parent's
-			}
-			def, err := columnDefinition(c, int(sc.db.server.version))
-			if err != nil {
-				return "", err
-			}
-			elems = append(elems, def)
-		}
+	elems, err := columnElements(p.columns, p.constraints, t.Name, partition, int(sc.db.server.version))
+	if err != nil {
+		return "", err
 	}
 	for _, c := range p.constraints {
 		if inlineConstraint(c) {
@@ -164,24 +155,19 @@ func (sc *Scripter) createTable(p *tableParts, name string) (string, error) {
 	return b.String(), nil
 }
 
-// columnDefinition is a column as CREATE TABLE writes it, through the
-// write path's ColumnSpec.
-func columnDefinition(c *Column, num int) (string, error) {
-	spec := ColumnSpec{Name: c.Name, Type: c.Type, Collation: c.Collation, NotNull: c.NotNull,
-		Default: c.Default, Identity: c.Identity, Generated: c.Generated, GenerationExpression: c.GenerationExpression}
-	if len(c.FDWOptions) > 0 {
-		spec.Type += " OPTIONS " + genericOptions(c.FDWOptions)
-	}
-	return spec.definition(num)
-}
-
 // inlineConstraint reports a constraint written inside CREATE TABLE: the
 // table's own (not inherited), validated, and not a foreign key — those
 // follow the CREATE, so a script of several tables can create them all
 // first — nor a NOT NULL constraint (18), which the column's NOT NULL
-// writes.
+// writes (columnNotNull).
 func inlineConstraint(c *Constraint) bool {
 	return c.IsLocal && c.Validated && c.Kind != ConstraintForeignKey && c.Kind != ConstraintNotNull
+}
+
+// separateConstraint reports a constraint of the table's own that ALTER TABLE
+// … ADD CONSTRAINT writes: a foreign key, or any not validated.
+func separateConstraint(c *Constraint) bool {
+	return c.IsLocal && !inlineConstraint(c) && !(c.Kind == ConstraintNotNull && c.Validated)
 }
 
 // alterTable is ALTER TABLE for a statement on the table alone: ONLY for an
@@ -196,12 +182,12 @@ func alterTable(t *Table, name string) string {
 }
 
 // addConstraint is ALTER TABLE … ADD CONSTRAINT restating c on t, named rel
-// in the script. A CHECK constraint is added without ONLY: PostgreSQL
+// in the script. A CHECK or NOT NULL constraint is added without ONLY: PostgreSQL
 // refuses ONLY for one an inheritance child must take too (42P16), and the
 // child then has it inherited, as it had.
 func addConstraint(t *Table, rel string, c *Constraint) string {
 	alter := alterTable(t, rel)
-	if c.Kind == ConstraintCheck {
+	if c.Kind == ConstraintCheck || c.Kind == ConstraintNotNull {
 		alter = "ALTER TABLE " + rel
 	}
 	return alter + " ADD CONSTRAINT " + pgsql.QuoteIdent(c.Name) + " " + c.Definition
@@ -213,14 +199,15 @@ func (sc *Scripter) tableTail(p *tableParts, name string) []string {
 	alter := alterTable(t, name)
 	var stmts []string
 	for _, c := range p.constraints {
-		if c.IsLocal && c.Kind != ConstraintNotNull && !inlineConstraint(c) {
+		if separateConstraint(c) {
 			stmts = append(stmts, addConstraint(t, name, c))
 		}
 	}
-	for _, c := range p.columns {
-		if c.StatisticsTarget >= 0 {
-			stmts = append(stmts, alter+" ALTER COLUMN "+pgsql.QuoteIdent(c.Name)+" SET STATISTICS "+strconv.Itoa(c.StatisticsTarget))
-		}
+	stmts = append(stmts, inheritedColumnStatements(alter, p.columns, p.constraints, t.Name, t.IsPartition)...)
+	stmts = append(stmts, columnSettings(alter, p.columns, false)...)
+	// The catalogs' own default is NOTHING.
+	if (t.ReplicaIdentity == ReplicaIdentityFull || t.ReplicaIdentity == ReplicaIdentityNothing) && t.Schema != "pg_catalog" {
+		stmts = append(stmts, "ALTER TABLE ONLY "+name+" REPLICA IDENTITY "+t.ReplicaIdentity.String())
 	}
 	stmts = append(stmts, sc.indexStatements(p.indexes, name, t.Kind == RelationPartitionedTable)...)
 	for _, i := range p.indexes {
@@ -285,8 +272,9 @@ func (sc *Scripter) tableTail(p *tableParts, name string) []string {
 // ------------------------------------------------------------
 
 // indexStatements are the CREATE INDEX statements of a relation's indexes
-// that no constraint creates, and CLUSTER ON for the clustered one, a
-// constraint's (a primary key's) included. rel is
+// that no constraint creates, and CLUSTER ON for the clustered one and
+// REPLICA IDENTITY USING INDEX for the replica identity, a constraint's (a
+// primary key's) included. rel is
 // the relation's name as the script writes it; partitioned says it is a
 // partitioned table, whose indexes the server renders ON ONLY — created on
 // the parent alone and invalid until each partition's is attached. The
@@ -304,6 +292,9 @@ func (sc *Scripter) indexStatements(indexes []*Index, rel string, partitioned bo
 		}
 		if i.Clustered {
 			stmts = append(stmts, "ALTER TABLE "+rel+" CLUSTER ON "+pgsql.QuoteIdent(i.Name))
+		}
+		if i.ReplicaIdentity {
+			stmts = append(stmts, "ALTER TABLE ONLY "+rel+" REPLICA IDENTITY USING INDEX "+pgsql.QuoteIdent(i.Name))
 		}
 	}
 	return stmts
@@ -391,7 +382,8 @@ func isIdentByte(c byte) bool {
 
 // ScriptIndex scripts the index name of the table or materialized view
 // schema.table: its CREATE INDEX (the server's definition), CLUSTER ON
-// when the relation is clustered on it, and its comment. An index a
+// when the relation is clustered on it, REPLICA IDENTITY USING INDEX when it
+// is the table's replica identity, and its comment. An index a
 // constraint creates is scripted with the constraint (ScriptConstraint):
 // ErrInvalidRequest here.
 func (sc *Scripter) ScriptIndex(ctx context.Context, schema, table, name string) (string, error) {
@@ -802,6 +794,7 @@ func (sc *Scripter) materializedViewScript(p *materializedViewParts) (string, er
 			stmt += "\nWITH NO DATA"
 		}
 		s.add(stmt)
+		s.add(columnSettings("ALTER MATERIALIZED VIEW "+mname, p.columns, false)...)
 		s.add(sc.indexStatements(p.indexes, mname, false)...)
 		for _, i := range p.indexes {
 			s.add(indexStatistics(i, o.name(m.Schema, i.Name))...)
@@ -884,25 +877,16 @@ func (sc *Scripter) foreignTableScript(p *foreignTableParts) (string, error) {
 	}
 	return o.script(op, o.drop("FOREIGN TABLE", fname), func(s *scriptText) error {
 		partition := f.IsPartition && len(f.Parents) == 1
-		var elems []string
-		if !partition {
-			for _, c := range p.columns {
-				if !c.IsLocal {
-					continue
-				}
-				def, err := columnDefinition(c, int(sc.db.server.version))
-				if err != nil {
-					return wrapScript(op, err)
-				}
-				elems = append(elems, def)
-			}
+		elems, err := columnElements(p.columns, p.constraints, f.Name, partition, int(sc.db.server.version))
+		if err != nil {
+			return wrapScript(op, err)
 		}
 		var later []string
 		for _, c := range p.constraints {
 			switch {
 			case inlineConstraint(c):
 				elems = append(elems, "CONSTRAINT "+pgsql.QuoteIdent(c.Name)+" "+c.Definition)
-			case c.IsLocal && c.Kind != ConstraintNotNull:
+			case separateConstraint(c):
 				later = append(later, "ALTER FOREIGN TABLE "+fname+" ADD CONSTRAINT "+pgsql.QuoteIdent(c.Name)+" "+c.Definition)
 			}
 		}
@@ -934,6 +918,9 @@ func (sc *Scripter) foreignTableScript(p *foreignTableParts) (string, error) {
 		}
 		s.add(b.String())
 		s.add(later...)
+		alter := "ALTER FOREIGN TABLE ONLY " + fname
+		s.add(inheritedColumnStatements(alter, p.columns, p.constraints, f.Name, f.IsPartition)...)
+		s.add(columnSettings(alter, p.columns, true)...)
 		for _, t := range p.triggers {
 			if !t.Inherited {
 				s.add(sc.triggerStatements(t, fname, false)...)

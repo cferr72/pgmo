@@ -64,30 +64,29 @@ reached through an ssh-forwarded socket). After the restart, run
 Measured against `pg_dump --schema-only` by `TestLiveScriptFidelity`
 (`PLAN.md` P5.4, `ARCHITECTURE.md` § Scripter › Fidelity oracle): its
 `fidelityGaps` are the differences it sees — operator classes and families
-(and an index on one), a partition's own column default, `SET STORAGE`,
-`SET COMPRESSION`, per-column `attoptions`, identity sequence options, a
-typed table, replica identity, a domain's NOT NULL name (17+), a table's
-NOT NULL name (18+) — on pg15–pg18 (2026-11-29, pg_dump 18.6); nothing else
+(and an index on one), a typed table — on pg15–pg18 (2026-12-23, pg_dump
+18.7); nothing else
 in the fixture differs. Closing a gap: delete its `fidelityGaps` entry and
 its line here. The fixture cannot show what pgmo does not read and pg_dump
 writes only with options or providers the lab lacks (security labels, a
 table access method other than heap). Known gaps of P5.1
 (`ARCHITECTURE.md` § Scripter):
 
-- **Not restated, because not read:** a column's `SET STORAGE` against its
-  type's default, `attcompression`, per-column `attoptions`, replica
-  identity, the table access method, typed tables (`OF type`), an identity
-  column's sequence options (`START`, `INCREMENT` … in `GENERATED … AS
-  IDENTITY (…)`), a foreign table's extended statistics objects (read on
+- **Not restated, because not read:** the table access method, typed tables
+  (`OF type`), a foreign table's extended statistics objects (read on
   tables and materialized views only), security labels, a database's ACL
   (`datacl`), view column options.
-- **18's NOT NULL constraints** are written as the column's `NOT NULL`:
-  their names (when not the default `t_c_not_null`), `NO INHERIT` and `NOT
-  VALID` are lost. Likewise a domain's (17+).
-- **A partition** is `CREATE TABLE … PARTITION OF … FOR VALUES` with its own
-  constraints: a column default or NOT NULL of its own beyond its parent's
-  is lost (`pg_dump` creates it standalone and attaches it). An
-  inheritance child writes its local columns only.
+- **An identity sequence's** name (when not the server's `t_c_seq`), owner,
+  comment and privileges are not restated.
+- **A column's options** other than `n_distinct` and `n_distinct_inherited`
+  are read (`Column.Options`) and not scripted: PostgreSQL has no others, and
+  the lab's servers stamp every column with a `pg_attver` of their own.
+- **A partition** is `CREATE TABLE … PARTITION OF … FOR VALUES`: a generation
+  expression, identity or foreign column options of its own are lost, and so
+  is an index its parent's created as its replica identity or CLUSTER ON
+  index (the server names the index anew). When a dependency loop detaches
+  its parent's default (`ScriptedDefault`), that `ALTER TABLE`, run after the
+  partition is created, sets the partition's too.
 - **Grantors** other than the owner are not restated (`pg_dump` uses SET
   SESSION AUTHORIZATION); nor is a membership's `GRANTED BY`: several
   grantors' grants of one role to one member are written as one, with the
@@ -382,12 +381,9 @@ scripter (P5.1) writes a note for a member, never the member's DDL;
 - **No sizes with the listing.** `Table.Size` is one round trip per table,
   as `Database.Size`; a partitioned table's own size is 0 — summing its
   partitions (`pg_partition_tree`) is left to the caller or P6.
-- **Not read yet:** identity sequence options (P4.7, `pg_get_serial_sequence`
-  / the owned-by link), `attcompression`, `attoptions` (per-column
-  `n_distinct`), `confdelsetcols` (`ON DELETE SET
+- **Not read yet:** `confdelsetcols` (`ON DELETE SET
   NULL (cols)` — in `Definition`), `conperiod` (18, `WITHOUT OVERLAPS` /
-  `PERIOD` — in `Definition`), replica identity (`relreplident`, P14),
-  the table access method (`relam`), typed tables (`reloftype`),
+  `PERIOD` — in `Definition`), the table access method (`relam`), typed tables (`reloftype`),
   `relallfrozen` (18), rules (`pg_rewrite`, shown on their table, P8.2) and
   extended statistics (`pg_statistic_ext`, P8.2), security labels.
 - **Effective privileges** on a table or column (`has_table_privilege`,

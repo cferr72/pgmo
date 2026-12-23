@@ -10,6 +10,7 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/radix29/pgmo"
 	"github.com/radix29/pgmo/pgmotest"
+	"github.com/radix29/pgmo/pgsql"
 )
 
 // The column types of the domain read, in SELECT order, as the server
@@ -197,5 +198,25 @@ func TestDomainRef(t *testing.T) {
 	}
 	if len(f.Queries()) != n || f.Database("appdb").Opens() != 0 {
 		t.Errorf("a Ref sent a statement")
+	}
+}
+
+// A domain's NOT NULL is written with its constraint's name, unless it is the
+// one the server gives an unnamed one; its comment follows either way.
+func TestScriptDomainNotNullName(t *testing.T) {
+	for name, want := range map[string]string{"code_not_null": "\n    NOT NULL\n", "Req": "\n    CONSTRAINT \"Req\" NOT NULL\n"} {
+		row := append([]any(nil), rowDomain...)
+		row[5] = "" // no extension's
+		row[12], row[16] = []string{name, "pos"}, []string{"why", ""}
+		f := pgmotest.New(t)
+		f.Database("appdb").On(domainMatch, rowsOf(domainTypes, row))
+		got, err := pgmo.NewScripter(f.Server().DatabaseRef("appdb"), pgmo.DefaultScriptOptions()).ScriptDomain(t.Context(), "app", "code")
+		if err != nil {
+			t.Fatal(err)
+		}
+		comment := "COMMENT ON CONSTRAINT " + pgsql.QuoteIdent(name) + " ON DOMAIN app.code IS 'why';"
+		if !strings.Contains(strings.ReplaceAll(got, ";", "\n"), want) || !strings.Contains(got, comment) {
+			t.Errorf("%s: no %q or %q in\n%s", name, want, comment, got)
+		}
 	}
 }

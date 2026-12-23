@@ -371,13 +371,14 @@ func TestViewParts(t *testing.T) {
 	_, _, v, m := loadedViews(t, map[string]pgmotest.Responder{
 		"FROM pg_catalog.pg_attribute a": rowsOf(columnTypes,
 			[]any{int32(1), "id", uint32(23), "integer", false, "7", "", "", "", "", "",
-				"p", int32(-1), true, int32(0), []string{"B b"}, []string{"own"}, []string{"INSERT"}, []bool{false}, []string{}, "key"}),
+				"p", int32(-1), true, int32(0), []string{"B b"}, []string{"own"}, []string{"INSERT"}, []bool{false}, []string{}, "key",
+				"p", "", []string{}, false, "", "", "", int64(0), int64(0), int64(0), int64(0), int64(0), false, false, "", false, "", ""}),
 		"FROM pg_catalog.pg_index i": rowsOf(indexTypes,
 			[]any{uint32(50001), "totals_n", "CREATE UNIQUE INDEX totals_n ON app.totals USING btree (n)", "btree",
-				true, false, false, false, false, true, []string{"n"}, []string{}, "", "", "", nil, "", "", "", nil, nil}),
+				true, false, false, false, false, true, []string{"n"}, []string{}, "", "", "", nil, "", "", "", nil, nil, false}),
 		"pg_catalog.pg_table_size(c.oid)": rowsOf(sizeTypes, []any{int64(8192), int64(16384), int64(24576)}),
 	})
-	wantCol := pgmo.Column{Number: 1, Name: "id", TypeOID: 23, Type: "integer", Default: "7", Storage: pgmo.StoragePlain,
+	wantCol := pgmo.Column{Number: 1, Name: "id", TypeOID: 23, Type: "integer", Default: "7", Storage: pgmo.StoragePlain, DefaultStorage: pgmo.StoragePlain,
 		StatisticsTarget: -1, IsLocal: true,
 		Privileges: []pgmo.PrivilegeGrant{{Grantee: "B b", Grantor: "own", Privilege: pgmo.PrivilegeInsert}}, Comment: "key"}
 	for what, cols := range map[string]func() ([]*pgmo.Column, error){

@@ -708,7 +708,7 @@ func (b *dbScript) addTable(p *tableParts) {
 	it.table = ti
 	i := b.put(t.Address(), it)
 	for _, c := range p.constraints {
-		if !c.IsLocal || c.Kind == ConstraintNotNull || inlineConstraint(c) {
+		if !separateConstraint(c) {
 			continue
 		}
 		kind, rank := ScriptedConstraint, rankConstraint
@@ -790,8 +790,14 @@ func (ti *tableItem) own() *tableParts {
 	p := *ti.parts
 	p.indexes, p.statistics, p.rules, p.triggers, p.policies = nil, nil, nil, nil, nil
 	p.constraints = nil
+	nullable := map[string]bool{} // the columns whose NOT NULL is an item of its own
 	for _, c := range ti.parts.constraints {
-		if c.IsLocal && c.Kind != ConstraintNotNull && !inlineConstraint(c) {
+		if separateConstraint(c) {
+			if c.Kind == ConstraintNotNull {
+				for _, col := range c.Columns {
+					nullable[col] = true
+				}
+			}
 			continue
 		}
 		if slices.Contains(ti.detached, orderPart{name: c.Name, constraint: true, detachable: true}) {
@@ -804,6 +810,11 @@ func (ti *tableItem) own() *tableParts {
 		if c.Default != "" && slices.Contains(ti.detached, orderPart{name: c.Name, detachable: true}) {
 			cc := *c
 			cc.Default = ""
+			c = &cc
+		}
+		if nullable[c.Name] {
+			cc := *c
+			cc.NotNull = false
 			c = &cc
 		}
 		p.columns[k] = c

@@ -93,7 +93,8 @@ func TestLiveTables(t *testing.T) {
 		`CREATE TABLE app.parent (id integer GENERATED ALWAYS AS IDENTITY PRIMARY KEY, name app.citext NOT NULL UNIQUE,
 			amount numeric(18,2) DEFAULT 0, doubled numeric GENERATED ALWAYS AS (amount * 2) STORED, m app.mood[],
 			label text COLLATE "C", n integer DEFAULT nextval('app.s'), p app.pos)`,
-		"ALTER TABLE app.parent ALTER COLUMN label SET STORAGE EXTERNAL, ALTER COLUMN label SET STATISTICS 500",
+		`ALTER TABLE app.parent ALTER COLUMN label SET STORAGE EXTERNAL, ALTER COLUMN label SET STATISTICS 500,
+			ALTER COLUMN label SET COMPRESSION pglz, ALTER COLUMN label SET (n_distinct = 7)`,
 		"ALTER TABLE app.parent ADD CONSTRAINT amount_pos CHECK (amount >= 0) NOT VALID",
 		"GRANT SELECT ON app.parent TO PUBLIC",
 		"GRANT UPDATE (label) ON app.parent TO " + q(b),
@@ -120,6 +121,7 @@ func TestLiveTables(t *testing.T) {
 		"CREATE TABLE app.part (id integer, at date NOT NULL) PARTITION BY RANGE (at)",
 		"CREATE TABLE app.part_2026 PARTITION OF app.part FOR VALUES FROM ('2026-01-01') TO ('2027-01-01')",
 		"CREATE TABLE app.part_def PARTITION OF app.part DEFAULT",
+		"ALTER TABLE app.part REPLICA IDENTITY FULL",
 		"CREATE INDEX part_at ON app.part (at)",
 		"CREATE TRIGGER pt AFTER INSERT ON app.part FOR EACH ROW EXECUTE FUNCTION app.touch()",
 		"CREATE TABLE app.base (x integer CHECK (x > 0))",
@@ -192,7 +194,7 @@ func TestLiveTables(t *testing.T) {
 	}
 	got := *parent
 	got.db, got.OID = nil, 0
-	want := Table{Schema: "app", Name: "parent", Owner: connected, Kind: RelationTable, Persistence: PersistencePermanent,
+	want := Table{Schema: "app", Name: "parent", Owner: connected, Kind: RelationTable, Persistence: PersistencePermanent, ReplicaIdentity: ReplicaIdentityDefault,
 		RowEstimate: 50, Privileges: append(slices.Clone(ownerACL), grant("", connected, PrivilegeSelect)), Comment: "the parent"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("TableByName(parent) =\n%+v\nwant\n%+v", got, want)
@@ -223,6 +225,11 @@ func TestLiveTables(t *testing.T) {
 	}
 	for _, c := range cols {
 		c.TypeOID = 0
+		// The lab's servers stamp every column (attver).
+		c.Options = slices.DeleteFunc(c.Options, func(p ParameterSetting) bool { return p.Name == "pg_attver" })
+		if len(c.Options) == 0 {
+			c.Options = nil
+		}
 	}
 	col := func(num int, name, typ string) Column {
 		return Column{Number: num, Name: name, Type: typ, StatisticsTarget: -1, IsLocal: true}
@@ -246,6 +253,13 @@ func TestLiveTables(t *testing.T) {
 		v.Generated, v.GenerationExpression, v.Storage = GeneratedVirtual, "(amount * (3)::numeric)", StorageMain
 		wantCols = append(wantCols, v)
 	}
+	for i := range wantCols {
+		wantCols[i].DefaultStorage = wantCols[i].Storage
+	}
+	wantCols[0].IdentitySequence = &IdentitySequence{ObjectName: ObjectName{"app", "parent_id_seq"}, DataType: "integer",
+		Start: 1, Increment: 1, MinValue: 1, MaxValue: 2147483647, Cache: 1}
+	wantCols[5].DefaultStorage, wantCols[5].Compression = StorageExtended, CompressionPGLZ
+	wantCols[5].Options = []ParameterSetting{{"n_distinct", "7"}}
 	if len(cols) != len(wantCols) {
 		t.Fatalf("Columns(parent): %d, want %d", len(cols), len(wantCols))
 	}
@@ -253,6 +267,15 @@ func TestLiveTables(t *testing.T) {
 		if !reflect.DeepEqual(*cols[i], wantCols[i]) {
 			t.Errorf("Columns(parent)[%d] =\n%+v\nwant\n%+v", i, *cols[i], wantCols[i])
 		}
+	}
+
+	// A partition's column carries its parent's; part is FULL's.
+	if part := byName("part"); part.ReplicaIdentity != ReplicaIdentityFull {
+		t.Errorf("part's replica identity = %v", part.ReplicaIdentity)
+	}
+	if cols, err := byName("part_2026").Columns(ctx); err != nil || len(cols) != 2 || cols[1].Inherited == nil ||
+		*cols[1].Inherited != (InheritedColumn{NotNull: true, Storage: StoragePlain}) {
+		t.Errorf("Columns(part_2026) = %+v, %v; want at's parent's", cols, err)
 	}
 
 	// parent's constraints: from 18 the NOT NULL ones too.
@@ -529,6 +552,15 @@ func TestLiveTables(t *testing.T) {
 			kids, err := tb.Children(ctx)
 			if err != nil {
 				return "", err
+			}
+			for _, col := range cols { // by value: a pointer prints as an address
+				if col.IdentitySequence != nil {
+					fmt.Fprintf(&sb, "%s %+v\n", col.Name, *col.IdentitySequence)
+				}
+				if col.Inherited != nil {
+					fmt.Fprintf(&sb, "%s %+v\n", col.Name, *col.Inherited)
+				}
+				col.IdentitySequence, col.Inherited = nil, nil
 			}
 			for _, v := range []any{cols, cons, idx, trg, pols} {
 				fmt.Fprintf(&sb, "%s\n", derefAll(v))

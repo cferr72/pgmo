@@ -242,14 +242,15 @@ func TestForeignTableParts(t *testing.T) {
 	other.On(foreignTableMatch, rowsOf(foreignTableTypes, rowForeignTable1))
 	other.On("FROM pg_catalog.pg_attribute a", rowsOf(columnTypes,
 		[]any{int32(1), "id", uint32(23), "integer", true, "", "", "", "", "", "",
-			"p", int32(-1), true, int32(0), nil, nil, nil, nil, []string{"column_name=ID"}, ""}))
+			"p", int32(-1), true, int32(0), nil, nil, nil, nil, []string{"column_name=ID"}, "",
+			"p", "", []string{}, false, "", "", "", int64(0), int64(0), int64(0), int64(0), int64(0), false, false, "", false, "", ""}))
 	d := f.Server().DatabaseRef("appdb")
 	ft, err := d.ForeignTableByName(t.Context(), "app", "remote")
 	if err != nil {
 		t.Fatal(err)
 	}
 	cols, err := ft.Columns(t.Context())
-	want := pgmo.Column{Number: 1, Name: "id", TypeOID: 23, Type: "integer", NotNull: true, Storage: pgmo.StoragePlain,
+	want := pgmo.Column{Number: 1, Name: "id", TypeOID: 23, Type: "integer", NotNull: true, Storage: pgmo.StoragePlain, DefaultStorage: pgmo.StoragePlain,
 		StatisticsTarget: -1, IsLocal: true, FDWOptions: []pgmo.ParameterSetting{{Name: "column_name", Value: "ID"}}}
 	if err != nil || len(cols) != 1 || !reflect.DeepEqual(*cols[0], want) {
 		t.Errorf("Columns = %+v, %v; want %+v", cols, err, want)

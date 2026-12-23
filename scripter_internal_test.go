@@ -277,6 +277,9 @@ func TestIndexCreate(t *testing.T) {
 	if pk := sc.indexStatements([]*Index{{Name: "pk", Constraint: "pk", Clustered: true}}, "t", false); !slices.Equal(pk, []string{"ALTER TABLE t CLUSTER ON pk"}) {
 		t.Errorf("clustered on a primary key: %q", pk)
 	}
+	if pk := sc.indexStatements([]*Index{{Name: "P k", Constraint: "P k", ReplicaIdentity: true}}, "t", false); !slices.Equal(pk, []string{`ALTER TABLE ONLY t REPLICA IDENTITY USING INDEX "P k"`}) {
+		t.Errorf("a primary key as replica identity: %q", pk)
+	}
 	if want := []string{`CREATE INDEX "C c" ON t (b)`, `ALTER TABLE t CLUSTER ON "C c"`}; !slices.Equal(got, want) {
 		t.Errorf("indexStatements = %q, want %q", got, want)
 	}
@@ -474,12 +477,12 @@ func TestInlineConstraint(t *testing.T) {
 }
 
 func TestColumnDefinitionWithFDWOptions(t *testing.T) {
-	got, err := columnDefinition(&Column{Name: "a", Type: "integer", NotNull: true,
-		FDWOptions: []ParameterSetting{{Name: "column_name", Value: "it's"}}}, 160000)
+	got, err := columnDefinition(&Column{Name: "a", Type: "integer",
+		FDWOptions: []ParameterSetting{{Name: "column_name", Value: "it's"}}}, notNull{write: true}, 160000)
 	if want := "a integer OPTIONS (column_name 'it''s') NOT NULL"; err != nil || got != want {
 		t.Errorf("got %q, %v; want %q", got, err, want)
 	}
-	if _, err := columnDefinition(&Column{Name: "a", Type: "integer", Generated: GeneratedVirtual, GenerationExpression: "1"}, 170000); !errors.Is(err, ErrUnsupportedVersion) {
+	if _, err := columnDefinition(&Column{Name: "a", Type: "integer", Generated: GeneratedVirtual, GenerationExpression: "1"}, notNull{}, 170000); !errors.Is(err, ErrUnsupportedVersion) {
 		t.Errorf("virtual column on 17: %v", err)
 	}
 }

@@ -347,6 +347,13 @@ func TestTableItemOwnAndDetach(t *testing.T) {
 		it.obj.Label != `default of s.t.a, constraint c1 on s.t` {
 		t.Errorf("detached %+v:\n%s\nwant\n%s", it.obj, sql, want)
 	}
+	// A NOT NULL not validated is an item of its own: the column's is not
+	// written in the CREATE, which could not say NOT VALID.
+	ti = &tableItem{rel: "s.t", parts: &tableParts{table: tbl, columns: []*Column{{Name: "a", NotNull: true}, {Name: "b", NotNull: true}},
+		constraints: []*Constraint{{Name: "nv", Kind: ConstraintNotNull, Columns: []string{"a"}, IsLocal: true}}}}
+	if own := ti.own(); own.columns[0].NotNull || !own.columns[1].NotNull || len(own.constraints) != 0 || !ti.parts.columns[0].NotNull {
+		t.Errorf("own with a NOT VALID NOT NULL: %+v %+v, constraints %v", own.columns[0], own.columns[1], own.constraints)
+	}
 	if b.detach(&dbItem{}, []orderPart{{name: "a"}}) != nil {
 		t.Error("detach of a non-table item")
 	}
