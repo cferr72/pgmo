@@ -521,6 +521,27 @@ func TestMembershipOptions(t *testing.T) {
 	}
 }
 
+// One role granted to one member by several grantors is one GRANT with every
+// option any of them gives; other grants stay apart, in order.
+func TestMergedMemberships(t *testing.T) {
+	in := []RoleMembership{
+		{Role: "made", Member: "maker", Grantor: "postgres", Admin: true},
+		{Role: "made", Member: "maker", Grantor: "maker", Inherit: true, Set: true},
+		{Role: "made", Member: "x", Grantor: "maker", Set: true},
+		{Role: "other", Member: "maker", Grantor: "postgres", Inherit: true},
+	}
+	want := []RoleMembership{
+		{Role: "made", Member: "maker", Grantor: "postgres", Admin: true, Inherit: true, Set: true},
+		in[2], in[3],
+	}
+	if got := mergedMemberships(in); !slices.Equal(got, want) {
+		t.Errorf("got %+v\nwant %+v", got, want)
+	}
+	if in[0].Inherit || in[0].Set {
+		t.Errorf("the role's own memberships were changed: %+v", in[0])
+	}
+}
+
 // Inside a render transaction on another database, a statement on the
 // Server's own database is not the transaction's: on gives the Server's
 // own Querier; onDatabase gives the transaction for its database only.
