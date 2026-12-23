@@ -37,6 +37,9 @@ type DomainConstraint struct {
 	// Validated is false for a constraint added NOT VALID and not yet
 	// VALIDATEd: values stored before it was added are unchecked.
 	Validated bool
+
+	// Comment is COMMENT ON CONSTRAINT … ON DOMAIN's text, empty for none.
+	Comment string
 }
 
 // Domain is one domain of a database. Read it with Database.Domains or
@@ -98,17 +101,20 @@ func (dm *Domain) Database() *Database { return dm.db }
 func (dm *Domain) QualifiedName() string { return pgsql.QualifiedName(dm.Schema, dm.Name) }
 
 // domainConstraints is the LEFT JOIN reading every domain's constraints by
-// name — names, kinds, definitions, validated flags — as dc's arrays: one
+// name — names, kinds, definitions, validated flags, comments — as dc's arrays: one
 // grouped read of pg_constraint, not a subquery per domain (see
 // originJoin). A domain with none reads NULLs.
 const domainConstraints = `LEFT JOIN (SELECT c.contypid,
 		pg_catalog.array_agg(c.conname::pg_catalog.text ORDER BY c.conname),
 		pg_catalog.array_agg(c.contype::pg_catalog.text ORDER BY c.conname),
 		pg_catalog.array_agg(pg_catalog.pg_get_constraintdef(c.oid) ORDER BY c.conname),
-		pg_catalog.array_agg(c.convalidated ORDER BY c.conname)
+		pg_catalog.array_agg(c.convalidated ORDER BY c.conname),
+		pg_catalog.array_agg(COALESCE(cds.description, '') ORDER BY c.conname)
 	FROM pg_catalog.pg_constraint c
+	LEFT JOIN pg_catalog.pg_description cds ON cds.objoid = c.oid
+		AND cds.classoid = 'pg_catalog.pg_constraint'::pg_catalog.regclass AND cds.objsubid = 0
 	WHERE c.contypid <> 0
-	GROUP BY c.contypid) AS dc(type, names, kinds, defs, validated) ON dc.type = t.oid`
+	GROUP BY c.contypid) AS dc(type, names, kinds, defs, validated, comments) ON dc.type = t.oid`
 
 // domainSelect is the pg_type read a *Domain is built from, ending in its
 // WHERE on the kind without an ORDER BY; scanDomain reads its row. The
@@ -121,7 +127,7 @@ var domainSelect = `SELECT t.oid, n.nspname::pg_catalog.text, t.typname::pg_cata
 	t.typnotnull, COALESCE(pg_catalog.pg_get_expr(t.typdefaultbin, 0), t.typdefault, ''),
 	CASE WHEN t.typcollation <> bt.typcollation THEN COALESCE(con.nspname::pg_catalog.text, '') ELSE '' END,
 	CASE WHEN t.typcollation <> bt.typcollation THEN COALESCE(co.collname::pg_catalog.text, '') ELSE '' END,
-	dc.names, dc.kinds, dc.defs, dc.validated,
+	dc.names, dc.kinds, dc.defs, dc.validated, dc.comments,
 	t.typacl IS NULL,
 	` + aclColumns("p") + `,
 	COALESCE(ds.description, '')
@@ -142,26 +148,26 @@ WHERE t.typtype = 'd'`
 // scanDomain builds a *Domain of d from one domainSelect row.
 func scanDomain(d *Database, scan func(...any) error) (*Domain, error) {
 	dm := &Domain{db: d}
-	var names, kinds, defs []string
+	var names, kinds, defs, comments []string
 	var validated []bool
 	var acl privilegeArrays
 	dest := []any{&dm.OID, &dm.Schema, &dm.Name, &dm.Owner}
 	dest = append(dest, scanOrigin(&dm.Origin)...)
 	dest = append(dest, &dm.BaseTypeOID, &dm.BaseType, &dm.NotNull, &dm.Default, &dm.Collation.Schema, &dm.Collation.Name,
-		&names, &kinds, &defs, &validated, &dm.PrivilegesDefault)
+		&names, &kinds, &defs, &validated, &comments, &dm.PrivilegesDefault)
 	dest = append(dest, acl.dest()...)
 	dest = append(dest, &dm.Comment)
 	if err := scan(dest...); err != nil {
 		return nil, err
 	}
 	n := len(names)
-	if len(kinds) != n || len(defs) != n || len(validated) != n {
-		return nil, fmt.Errorf("constraint arrays of different lengths: %d names, %d kinds, %d definitions, %d validated",
-			n, len(kinds), len(defs), len(validated))
+	if len(kinds) != n || len(defs) != n || len(validated) != n || len(comments) != n {
+		return nil, fmt.Errorf("constraint arrays of different lengths: %d names, %d kinds, %d definitions, %d validated, %d comments",
+			n, len(kinds), len(defs), len(validated), len(comments))
 	}
 	for i := range n {
 		dm.Constraints = append(dm.Constraints, DomainConstraint{Name: names[i], Kind: ConstraintKind(kinds[i]),
-			Definition: defs[i], Validated: validated[i]})
+			Definition: defs[i], Validated: validated[i], Comment: comments[i]})
 	}
 	var err error
 	dm.Privileges, err = acl.all()

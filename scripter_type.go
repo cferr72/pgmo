@@ -120,6 +120,9 @@ func (sc *Scripter) typeScript(t *Type) (string, error) {
 		s.add(create)
 		s.add(o.owner("TYPE", tname, t.Owner))
 		s.add(o.comment("TYPE "+tname, t.Comment))
+		for _, a := range t.Attributes {
+			s.add(o.comment("COLUMN "+tname+"."+pgsql.QuoteIdent(a.Name), a.Comment))
+		}
 		s.add(o.privileges("TYPE "+tname, SecurableType, t.Owner, t.Privileges, t.PrivilegesDefault, sc.db.server.version)...)
 		return nil
 	})
@@ -265,6 +268,13 @@ func (sc *Scripter) ScriptDomain(ctx context.Context, schema, name string) (stri
 			s.add(later...)
 			s.add(o.owner("DOMAIN", dname, m.Owner))
 			s.add(o.comment("DOMAIN "+dname, m.Comment))
+			for _, c := range m.Constraints {
+				// From 17 a NOT NULL's constraint is created unnamed, so its own
+				// name is not there to comment on.
+				if c.Kind != ConstraintNotNull {
+					s.add(o.comment("CONSTRAINT "+pgsql.QuoteIdent(c.Name)+" ON DOMAIN "+dname, c.Comment))
+				}
+			}
 			s.add(o.privileges("DOMAIN "+dname, SecurableDomain, m.Owner, m.Privileges, m.PrivilegesDefault, sc.db.server.version)...)
 			return nil
 		})

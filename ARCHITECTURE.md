@@ -1859,7 +1859,7 @@ implicit array or a row type (`TestLiveTypes` counts them).
 | `Element` | `typelem` by `typeName` — a base type's ELEMENT (point's `double precision`); never an implicit array's, those are not listed |
 | `Default`, `HasDefault`, `Collatable` | `typdefault` (an empty literal is a default), `typcollation <> 0` |
 | `Labels` | `pg_enum` by `enumsortorder` — not creation order once `ADD VALUE BEFORE/AFTER` ran |
-| `Attributes` | the composite relation's live `pg_attribute` rows: name, type OID, `typeNameWithModifier`, a collation only when not the type's own |
+| `Attributes` | the composite relation's live `pg_attribute` rows: name, type OID, `typeNameWithModifier`, a collation only when not the type's own, comment |
 | `Subtype`, `SubtypeOperatorClass`, `Collation`, `Canonical`, `SubtypeDiff`, `Multirange` | `pg_range` on `rngtypid`; the operator class is stored even when defaulted |
 | `Range` | `pg_range` on `rngmultitypid`: a multirange's range |
 | `Privileges`, `PrivilegesDefault`, `Comment` | `typacl` over `acldefault('T')` (PUBLIC's USAGE and the owner's); `pg_description` |
@@ -1878,7 +1878,7 @@ path); `NotNull` (`typnotnull`); `Default` (`pg_get_expr(typdefaultbin,
 0)`, as pg_dump, so a renamed object is named as it is now — rendered under
 the session's `search_path`, like every expression); `Collation` only when
 it differs from the base type's (a domain over a domain inherits it);
-`Constraints []DomainConstraint{Name, Kind, Definition, Validated}` from
+`Constraints []DomainConstraint{Name, Kind, Definition, Validated, Comment}` from
 `pg_constraint` on `contypid`, one grouped read, by name; ACL and comment as
 `Type`. **Found on the lab: from 17 a domain's NOT NULL is also a named
 `pg_constraint` row** (contype `'n'`, `d_not_null` unless `CONSTRAINT name

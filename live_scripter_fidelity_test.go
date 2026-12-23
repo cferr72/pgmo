@@ -94,6 +94,9 @@ func (l *liveScripter) fidelityFixture() {
 			CONSTRAINT opts_pk PRIMARY KEY (c)
 		)`,
 		`ALTER TABLE "S s".opts ALTER COLUMN a SET STORAGE EXTERNAL`,
+		`COMMENT ON COLUMN "S s".pair."B" IS 'an attribute''s'`,
+		`CREATE DOMAIN "S s".chk AS integer CONSTRAINT "C 1" CHECK (VALUE > 0)`,
+		`COMMENT ON CONSTRAINT "C 1" ON DOMAIN "S s".chk IS 'a domain constraint''s'`,
 		`ALTER TABLE "S s".opts ALTER COLUMN c SET (n_distinct = 100)`,
 		`ALTER TABLE "S s".opts REPLICA IDENTITY USING INDEX opts_pk`,
 		`ALTER TABLE "S s".opts CLUSTER ON opts_pk`,
