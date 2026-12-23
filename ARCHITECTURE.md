@@ -2457,8 +2457,8 @@ the object" guard `parts` already ensures; removed).
 
 ### Completion snapshot and used names (`catalog.go`, `used_names.go`)
 
-`Database.Catalog` reads a database's schemas, relations, columns, routines and
-types in bulk, for a caller's completion (a routine with its arguments: name,
+`Database.Catalog` reads a database's schemas, relations, columns, sequences
+(`Sequences`, apart from `Relations`: a FROM can name one), routines and types in bulk, for a caller's completion (a routine with its arguments: name,
 type, mode and whether it has a default; a relation's column with its
 `Identity` and `Generated` kinds), and its foreign keys: their columns
 paired in key order, partitions' copies (`conparentid`) left out because the
