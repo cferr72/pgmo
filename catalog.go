@@ -36,6 +36,11 @@ type Catalog struct {
 	// and foreign table, ordered by schema and name.
 	Relations []CatalogRelation
 
+	// Sequences is every sequence, ordered by schema and name: with Relations,
+	// all a FROM can name without calling it. Apart because a sequence is
+	// seldom what a query means to read.
+	Sequences []ObjectName
+
 	// Routines is every function, procedure, aggregate and window function,
 	// ordered by schema, name and OID; overloads are one entry each.
 	Routines []CatalogRoutine
@@ -197,6 +202,12 @@ LEFT JOIN LATERAL (
 WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') AND ` + catalogNotSchema("n.nspname") + `
 ORDER BY 1, 2`
 
+var catalogSequencesSelect = `SELECT n.nspname::pg_catalog.text, c.relname::pg_catalog.text
+FROM pg_catalog.pg_class c
+JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+WHERE c.relkind = 'S' AND ` + catalogNotSchema("n.nspname") + `
+ORDER BY 1, 2`
+
 // catalogRoutinesSelect reads a routine's result columns from its OUT,
 // INOUT and TABLE parameters (proargmodes o, b, t) or, with none, from the
 // composite type it returns. unnest with several arguments is grammar, not
@@ -299,6 +310,13 @@ func (d *Database) Catalog(ctx context.Context) (*Catalog, error) {
 		}
 		return r, nil
 	}, catalogRelationsSelect); err != nil {
+		return nil, err
+	}
+	if cat.Sequences, err = scanRows(ctx, q, what, func(scan func(...any) error) (ObjectName, error) {
+		var n ObjectName
+		err := scan(&n.Schema, &n.Name)
+		return n, err
+	}, catalogSequencesSelect); err != nil {
 		return nil, err
 	}
 	if cat.Routines, err = scanRows(ctx, q, what, func(scan func(...any) error) (CatalogRoutine, error) {

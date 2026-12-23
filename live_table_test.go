@@ -766,6 +766,9 @@ func TestLiveCatalogForeignKeys(t *testing.T) {
 	if !slices.Equal(got, want) {
 		t.Errorf("ForeignKeys = %q\nwant %q", got, want)
 	}
+	if want := []ObjectName{{"app", "gen_a_seq"}, {"app", "gen_d_seq"}}; !slices.Equal(cat.Sequences, want) {
+		t.Errorf("Sequences = %v, want %v", cat.Sequences, want)
+	}
 	parents := map[string]string{}
 	var kinds []string
 	for _, r := range cat.Relations {
