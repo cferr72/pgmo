@@ -50,7 +50,7 @@ type SequenceOptions struct {
 func (o SequenceOptions) options() ([]string, error) {
 	var opts []string
 	if o.DataType != "" {
-		opts = append(opts, "AS "+o.DataType)
+		opts = append(opts, "AS "+sqlText(o.DataType))
 	}
 	num := func(clause string, v *int64) {
 		if v != nil {

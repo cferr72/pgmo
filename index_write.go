@@ -104,7 +104,7 @@ func createIndexStatement(rel string, req CreateIndexRequest) (string, error) {
 		case c.Column != "":
 			cols[i] = pgsql.QuoteIdent(c.Column)
 		case c.Expression != "":
-			cols[i] = "(" + c.Expression + ")"
+			cols[i] = "(" + sqlText(c.Expression) + ")"
 		default:
 			return "", invalidf("index column %d: neither a column nor an expression", i+1)
 		}

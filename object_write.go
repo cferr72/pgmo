@@ -23,7 +23,23 @@ import (
 // value through QuoteLiteral; and SQL the caller wrote — a type, a default or
 // check expression, a view's query, a function's body — as given, since it
 // is SQL by definition and no quoting could make it anything else. A field
-// holding SQL says so in its doc.
+// holding SQL says so in its doc, and is written through sqlText.
+
+// sqlText is SQL the caller wrote as a statement embeds it: as given, with a
+// newline after a trailing -- comment, which would otherwise swallow the rest
+// of the statement without an error — a view's WITH CHECK OPTION, a column's
+// NOT NULL after its default. A comment elsewhere in the text ends at its own
+// line.
+func sqlText(sql string) string {
+	var last pgsql.Span
+	for sp := range pgsql.Spans(sql) {
+		last = sp
+	}
+	if last.Kind == pgsql.SpanLineComment {
+		return sql + "\n"
+	}
+	return sql
+}
 
 // DropOptions are the choices of DROP for a database-scoped object.
 type DropOptions struct {

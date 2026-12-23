@@ -1394,7 +1394,9 @@ handle, so it works on a `…Ref` as on a read object.
   parameter, extension version, tablespace location) is `QuoteLiteral`. SQL
   the caller writes — a type, a default, a check, a generation or partition
   clause, a view's query, a WHEN, an index expression or predicate — is
-  written as given; its field says so. A routine body is dollar-quoted by
+  written as given; its field says so. `sqlText` adds a newline after a
+  trailing `--` comment, which would swallow the rest of the statement
+  without an error (a view's CHECK OPTION, a column's NOT NULL). A routine body is dollar-quoted by
   `pgsql.QuoteDollar` (pg_dump's `appendStringLiteralDQ`: `$$`, then `$_$`,
   `$__$`… — the first whose opening part is not in the body; fuzzed against
   the scanner in `FuzzNames`). Storage parameters are written

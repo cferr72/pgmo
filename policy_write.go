@@ -98,10 +98,10 @@ func createPolicyStatement(req CreatePolicyRequest) (string, error) {
 		b.WriteString(" TO " + roleSpecs(req.Roles))
 	}
 	if req.Using != "" {
-		b.WriteString(" USING (" + req.Using + ")")
+		b.WriteString(" USING (" + sqlText(req.Using) + ")")
 	}
 	if req.WithCheck != "" {
-		b.WriteString(" WITH CHECK (" + req.WithCheck + ")")
+		b.WriteString(" WITH CHECK (" + sqlText(req.WithCheck) + ")")
 	}
 	return b.String(), nil
 }
@@ -207,13 +207,13 @@ func (p *Policy) Alter(ctx context.Context, c PolicyChanges) error {
 		if *c.Using == "" {
 			return invalidf("pgmo: %s: an empty USING expression (ALTER POLICY cannot remove one)", o.op("alter"))
 		}
-		stmt += " USING (" + *c.Using + ")"
+		stmt += " USING (" + sqlText(*c.Using) + ")"
 	}
 	if c.WithCheck != nil {
 		if *c.WithCheck == "" {
 			return invalidf("pgmo: %s: an empty WITH CHECK expression (ALTER POLICY cannot remove one)", o.op("alter"))
 		}
-		stmt += " WITH CHECK (" + *c.WithCheck + ")"
+		stmt += " WITH CHECK (" + sqlText(*c.WithCheck) + ")"
 	}
 	return o.do(ctx, "alter", stmt)
 }
