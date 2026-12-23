@@ -117,6 +117,7 @@ func (l *liveScripter) fixture() {
 		`GRANT USAGE ON SCHEMA "S s" TO `+own2,
 		`ALTER DEFAULT PRIVILEGES FOR ROLE `+own+` IN SCHEMA "S s" GRANT SELECT ON TABLES TO `+own2,
 		`CREATE EXTENSION citext WITH SCHEMA "S s"`,
+		`CREATE OPERATOR "S s".=~= (FUNCTION = int4eq, LEFTARG = integer, RIGHTARG = integer, NEGATOR = OPERATOR("S s".!~=))`,
 		`CREATE EXTENSION btree_gist`,
 		`CREATE COLLATION "S s".ci (provider = icu, locale = 'und-u-ks-level2', deterministic = false)`,
 		`CREATE COLLATION "S s".cc (lc_collate = 'C', lc_ctype = 'POSIX')`,
@@ -809,6 +810,10 @@ func TestLiveScriptDatabaseObjects(t *testing.T) {
 	// Only CREATE.
 	drop := DefaultScriptOptions()
 	drop.Verb = ScriptDrop
+	// The shell its fixture's NEGATOR made is refused alone.
+	if _, err := NewScripter(l.s.DatabaseRef(l.db), DefaultScriptOptions()).ScriptOperator(l.ctx, "S s", "!~=", 23, 23); !errors.Is(err, ErrUnsupported) {
+		t.Errorf("ScriptOperator of a shell: %v, want ErrUnsupported", err)
+	}
 	if _, err := NewScripter(l.s.DatabaseRef(l.db), drop).ScriptDatabaseObjects(l.ctx, ObjectScriptOptions{}); !errors.Is(err, ErrInvalidRequest) {
 		t.Errorf("ScriptDrop: %v, want ErrInvalidRequest", err)
 	}
