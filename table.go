@@ -427,18 +427,27 @@ type ChildTable struct {
 	// second transaction has not finished (pg_inherits.inhdetachpending):
 	// ALTER TABLE … DETACH PARTITION … FINALIZE completes it.
 	DetachPending bool
+
+	// Privileges are its own ACL, as Table.Privileges: a grant on the parent
+	// is not one on it.
+	Privileges []PrivilegeGrant
+
+	// PrivilegesDefault reports that the ACL was never set (relacl NULL).
+	PrivilegesDefault bool
 }
 
 // IsDefaultPartition reports the parent's DEFAULT partition.
 func (c ChildTable) IsDefaultPartition() bool { return c.PartitionBound == "DEFAULT" }
 
 // childTablesQuery reads the relations inheriting directly from $1.
-const childTablesQuery = `SELECT c.oid, n.nspname::pg_catalog.text, c.relname::pg_catalog.text,
+var childTablesQuery = `SELECT c.oid, n.nspname::pg_catalog.text, c.relname::pg_catalog.text,
 	c.relkind::pg_catalog.text, pg_catalog.pg_get_userbyid(c.relowner)::pg_catalog.text,
-	COALESCE(pg_catalog.pg_get_expr(c.relpartbound, c.oid), ''), i.inhdetachpending
+	COALESCE(pg_catalog.pg_get_expr(c.relpartbound, c.oid), ''), i.inhdetachpending,
+	c.relacl IS NULL, ` + aclColumns("p") + `
 FROM pg_catalog.pg_inherits i
 JOIN pg_catalog.pg_class c ON c.oid = i.inhrelid
 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+` + relationACL + `
 WHERE i.inhparent = $1
 ORDER BY n.nspname, c.relname`
 
@@ -462,23 +471,33 @@ func (t *Table) Children(ctx context.Context) ([]ChildTable, error) {
 func scanChildTable(scan func(...any) error) (ChildTable, error) {
 	var c ChildTable
 	var kind string
-	err := scan(&c.OID, &c.Schema, &c.Name, &kind, &c.Owner, &c.PartitionBound, &c.DetachPending)
+	var acl privilegeArrays
+	dest := []any{&c.OID, &c.Schema, &c.Name, &kind, &c.Owner, &c.PartitionBound, &c.DetachPending, &c.PrivilegesDefault}
+	if err := scan(append(dest, acl.dest()...)...); err != nil {
+		return ChildTable{}, err
+	}
 	c.Kind = RelationKind(kind)
+	var err error
+	c.Privileges, err = acl.all()
 	return c, err
 }
 
 // descendantTablesQuery reads the relations inheriting from $1 at any depth.
-// UNION drops the second path to a child of two parents that share one.
-const descendantTablesQuery = `WITH RECURSIVE tree(oid, detaching) AS (
+// UNION drops the second path to a child of two parents that share one. The
+// WITH is in the FROM, so one literal both defines and reads tree
+// (TestCatalogReadsAreSchemaQualified reads each on its own).
+var descendantTablesQuery = `SELECT c.oid, n.nspname::pg_catalog.text, c.relname::pg_catalog.text,
+	c.relkind::pg_catalog.text, pg_catalog.pg_get_userbyid(c.relowner)::pg_catalog.text,
+	COALESCE(pg_catalog.pg_get_expr(c.relpartbound, c.oid), ''), tree.detaching,
+	c.relacl IS NULL, ` + aclColumns("p") + `
+FROM (WITH RECURSIVE tree(oid, detaching) AS (
 	SELECT i.inhrelid, i.inhdetachpending FROM pg_catalog.pg_inherits i WHERE i.inhparent = $1
 	UNION
 	SELECT i.inhrelid, i.inhdetachpending FROM pg_catalog.pg_inherits i JOIN tree ON i.inhparent = tree.oid)
-SELECT c.oid, n.nspname::pg_catalog.text, c.relname::pg_catalog.text,
-	c.relkind::pg_catalog.text, pg_catalog.pg_get_userbyid(c.relowner)::pg_catalog.text,
-	COALESCE(pg_catalog.pg_get_expr(c.relpartbound, c.oid), ''), tree.detaching
-FROM tree
+	SELECT tree.oid, tree.detaching FROM tree) tree
 JOIN pg_catalog.pg_class c ON c.oid = tree.oid
 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+` + relationACL + `
 ORDER BY n.nspname, c.relname`
 
 // Descendants reads the tables inheriting from this one at any depth, by

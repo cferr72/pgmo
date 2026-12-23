@@ -121,6 +121,8 @@ func TestLiveTables(t *testing.T) {
 		"CREATE TABLE app.part (id integer, at date NOT NULL) PARTITION BY RANGE (at)",
 		"CREATE TABLE app.part_2026 PARTITION OF app.part FOR VALUES FROM ('2026-01-01') TO ('2027-01-01')",
 		"CREATE TABLE app.part_def PARTITION OF app.part DEFAULT",
+		"GRANT INSERT ON app.part TO " + q(b),
+		"GRANT SELECT ON app.part_2026 TO " + q(plain) + " WITH GRANT OPTION",
 		"ALTER TABLE app.part REPLICA IDENTITY FULL",
 		"CREATE INDEX part_at ON app.part (at)",
 		"CREATE TRIGGER pt AFTER INSERT ON app.part FOR EACH ROW EXECUTE FUNCTION app.touch()",
@@ -436,7 +438,17 @@ func TestLiveTables(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	if all, err := part.Descendants(ctx); err != nil || !reflect.DeepEqual(all, kids) {
+		t.Errorf("Descendants(part) = %+v, %v; want Children's %+v", all, err, kids)
+	}
+	// Each partition's ACL is its own: the parent's grant to b is on neither.
+	toPlain := PrivilegeGrant{Grantee: plain, Grantor: connected, Privilege: PrivilegeSelect, Grantable: true}
+	if len(kids) != 2 || kids[0].PrivilegesDefault || !reflect.DeepEqual(kids[0].Privileges, append(slices.Clone(ownerACL), toPlain)) ||
+		!kids[1].PrivilegesDefault || !reflect.DeepEqual(kids[1].Privileges, ownerACL) {
+		t.Errorf("Children(part) ACLs = %+v; want part_2026's own grant, part_def's default", kids)
+	}
 	for i := range kids {
+		kids[i].Privileges, kids[i].PrivilegesDefault = nil, false
 		if kids[i].Owner != part.Owner {
 			t.Errorf("Children(part)[%d].Owner = %q, want the parent's %q", i, kids[i].Owner, part.Owner)
 		}

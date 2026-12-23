@@ -41,8 +41,9 @@ var (
 		pgtype.TextArrayOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.Int4ArrayOID, pgtype.Int4ArrayOID, pgtype.BoolOID}
 	policyTypes = []uint32{pgtype.OIDOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.BoolOID, pgtype.TextArrayOID,
 		pgtype.TextOID, pgtype.TextOID, pgtype.TextOID}
-	childTypes = []uint32{pgtype.OIDOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.BoolOID}
-	sizeTypes  = []uint32{pgtype.Int8OID, pgtype.Int8OID, pgtype.Int8OID}
+	childTypes = append([]uint32{pgtype.OIDOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.BoolOID,
+		pgtype.BoolOID}, aclTypes...)
+	sizeTypes = []uint32{pgtype.Int8OID, pgtype.Int8OID, pgtype.Int8OID}
 	// indexSizeTypes is indexSizesQuery's row: OID, name, size.
 	indexSizeTypes = []uint32{pgtype.OIDOID, pgtype.TextOID, pgtype.Int8OID}
 )
@@ -461,12 +462,13 @@ func TestTablePolicies(t *testing.T) {
 	}
 }
 
-// Children and Size: every field; a dropped table's size is ErrNotFound.
+// Children, Descendants and Size: every field; a dropped table's size is ErrNotFound.
 func TestTableChildrenAndSize(t *testing.T) {
 	_, _, tb := loadedTable(t, map[string]pgmotest.Responder{
 		"FROM pg_catalog.pg_inherits i": rowsOf(childTypes,
-			[]any{uint32(80001), "app", "p1", "f", "o'wner", "DEFAULT", true},
-			[]any{uint32(80002), "Other", "kid 2", "r", "app", "", false}),
+			[]any{uint32(80001), "app", "p1", "f", "o'wner", "DEFAULT", true, false,
+				[]string{"m", ""}, []string{"o'wner", "g"}, []string{"MAINTAIN", "SELECT"}, []bool{true, false}},
+			[]any{uint32(80002), "Other", "kid 2", "r", "app", "", false, true, nil, nil, nil, nil}),
 		"pg_catalog.pg_table_size(c.oid)": rowsOf(sizeTypes, []any{int64(8192), int64(16384), int64(24576)}),
 	})
 	cs, err := tb.Children(t.Context())
@@ -474,8 +476,13 @@ func TestTableChildrenAndSize(t *testing.T) {
 		t.Fatal(err)
 	}
 	want := []pgmo.ChildTable{
-		{OID: 80001, ObjectName: pgmo.ObjectName{Schema: "app", Name: "p1"}, Kind: pgmo.RelationForeignTable, Owner: "o'wner", PartitionBound: "DEFAULT", DetachPending: true},
-		{OID: 80002, ObjectName: pgmo.ObjectName{Schema: "Other", Name: "kid 2"}, Kind: pgmo.RelationTable, Owner: "app"},
+		{OID: 80001, ObjectName: pgmo.ObjectName{Schema: "app", Name: "p1"}, Kind: pgmo.RelationForeignTable, Owner: "o'wner", PartitionBound: "DEFAULT", DetachPending: true,
+			Privileges: []pgmo.PrivilegeGrant{{Grantee: "m", Grantor: "o'wner", Privilege: pgmo.PrivilegeMaintain, Grantable: true},
+				{Grantee: "", Grantor: "g", Privilege: pgmo.PrivilegeSelect}}},
+		{OID: 80002, ObjectName: pgmo.ObjectName{Schema: "Other", Name: "kid 2"}, Kind: pgmo.RelationTable, Owner: "app", PrivilegesDefault: true},
+	}
+	if ds, err := tb.Descendants(t.Context()); err != nil || !reflect.DeepEqual(ds, want) {
+		t.Errorf("Descendants = %+v, %v, want %+v", ds, err, want)
 	}
 	if !reflect.DeepEqual(cs, want) || !cs[0].IsDefaultPartition() || cs[1].IsDefaultPartition() {
 		t.Errorf("Children = %+v, want %+v", cs, want)
