@@ -103,6 +103,15 @@ func (l *liveScripter) fidelityFixture() {
 		`COMMENT ON INDEX "S s".opts_pk IS 'a constraint''s index'`,
 		`CREATE TABLE "S s".typed OF "S s".pair`,
 		`CREATE TABLE "S s".meas_2027 PARTITION OF "S s".meas (v DEFAULT 7) FOR VALUES FROM ('2027-01-01') TO ('2028-01-01')`,
+		// Each level's state is not its parent's, and the names sort the other
+		// way round.
+		`CREATE TABLE "S s".z_top (v integer) PARTITION BY LIST (v)`,
+		`CREATE TABLE "S s".m_mid PARTITION OF "S s".z_top FOR VALUES IN (1) PARTITION BY LIST (v)`,
+		`CREATE TABLE "S s".a_low PARTITION OF "S s".m_mid FOR VALUES IN (1)`,
+		`CREATE TRIGGER st AFTER INSERT ON "S s".z_top FOR EACH ROW EXECUTE FUNCTION "S s".trg()`,
+		`ALTER TABLE "S s".z_top ENABLE ALWAYS TRIGGER st`,
+		`ALTER TABLE "S s".m_mid DISABLE TRIGGER st`,
+		`ALTER TABLE "S s".a_low ENABLE TRIGGER st`,
 		`CREATE DOMAIN "S s".nn AS integer CONSTRAINT nn_nn NOT NULL`,
 	)
 }

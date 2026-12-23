@@ -142,6 +142,10 @@ type Trigger struct {
 	// (tgparentid): it is created and dropped with the parent's.
 	Inherited bool
 
+	// ParentEnabled is the parent's trigger's Enabled for an inherited one,
+	// which may differ; empty otherwise.
+	ParentEnabled TriggerEnabled
+
 	// OldTable and NewTable are REFERENCING OLD TABLE AS / NEW TABLE AS's
 	// transition relation names, empty for none.
 	OldTable string
@@ -223,7 +227,7 @@ var triggerSelect = `SELECT tg.oid, n.nspname::pg_catalog.text, c.relname::pg_ca
 	tg.tgtype::integer, uc.cols,
 	pn.nspname::pg_catalog.text, p.proname::pg_catalog.text, ta.args,
 	tg.tgenabled::pg_catalog.text, tg.tgconstraint <> 0, tg.tgdeferrable, tg.tginitdeferred,
-	tg.tgparentid <> 0,
+	tg.tgparentid <> 0, COALESCE(ptg.tgenabled::pg_catalog.text, ''),
 	COALESCE(tg.tgoldtable::pg_catalog.text, ''), COALESCE(tg.tgnewtable::pg_catalog.text, ''),
 	tg.tgqual IS NOT NULL,
 	COALESCE(ds.description, '')
@@ -232,6 +236,7 @@ JOIN pg_catalog.pg_class c ON c.oid = tg.tgrelid
 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
 JOIN pg_catalog.pg_proc p ON p.oid = tg.tgfoid
 JOIN pg_catalog.pg_namespace pn ON pn.oid = p.pronamespace
+LEFT JOIN pg_catalog.pg_trigger ptg ON ptg.oid = tg.tgparentid
 ` + originJoin(catalogClass, "c.oid") + `
 LEFT JOIN (SELECT k.oid, k.tgrelid, pg_catalog.array_agg(a.attname::pg_catalog.text ORDER BY k.n) AS cols
 	FROM (SELECT t1.oid, t1.tgrelid, u.num, u.n
@@ -258,20 +263,20 @@ ORDER BY tg.tgname`
 // scanTrigger builds a *Trigger of d from one triggerSelect row.
 func scanTrigger(d *Database, scan func(...any) error) (*Trigger, error) {
 	t := &Trigger{db: d}
-	var kind, enabled string
+	var kind, enabled, parentEnabled string
 	var tgtype int
 	dest := []any{&t.OID, &t.Schema, &t.Table, &kind}
 	dest = append(dest, scanOrigin(&t.Origin)...)
 	dest = append(dest, &t.Name, &t.Definition, &tgtype, &t.UpdateColumns,
 		&t.Function.Schema, &t.Function.Name, &t.Arguments,
 		&enabled, &t.IsConstraint, &t.Deferrable, &t.InitiallyDeferred,
-		&t.Inherited, &t.OldTable, &t.NewTable, &t.HasCondition, &t.Comment)
+		&t.Inherited, &parentEnabled, &t.OldTable, &t.NewTable, &t.HasCondition, &t.Comment)
 	if err := scan(dest...); err != nil {
 		return nil, err
 	}
 	t.TableKind = RelationKind(kind)
 	t.decodeTriggerType(tgtype)
-	t.Enabled = TriggerEnabled(enabled)
+	t.Enabled, t.ParentEnabled = TriggerEnabled(enabled), TriggerEnabled(parentEnabled)
 	if len(t.UpdateColumns) == 0 {
 		t.UpdateColumns = nil
 	}
