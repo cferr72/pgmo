@@ -342,6 +342,9 @@ func (r *Role) setRoleParameter(ctx context.Context, op, database, name string, 
 	if len(values) == 0 {
 		return invalidf("pgmo: %s: role %q parameter %q: no value; resetting removes one", op, r.Name, name)
 	}
+	if err := checkFileList(name, values); err != nil {
+		return fmt.Errorf("pgmo: %s: role %q parameter %q: %w", op, r.Name, name, err)
+	}
 	stmt := roleSettingTarget(r.Name, database) + " SET " + parameterAssignment(name, values)
 	if _, err := r.server.exec(ctx, stmt); err != nil {
 		return fmt.Errorf("pgmo: %s: role %q parameter %q: %w", op, r.Name, name, err)
