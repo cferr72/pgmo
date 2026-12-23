@@ -16,7 +16,7 @@ import (
 // sends them.
 var domainTypes = append([]uint32{pgtype.OIDOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.BoolOID, pgtype.TextOID,
 	pgtype.OIDOID, pgtype.TextOID, pgtype.BoolOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID,
-	pgtype.TextArrayOID, pgtype.TextArrayOID, pgtype.TextArrayOID, pgtype.BoolArrayOID,
+	pgtype.TextArrayOID, pgtype.TextArrayOID, pgtype.TextArrayOID, pgtype.BoolArrayOID, pgtype.TextArrayOID,
 	pgtype.BoolOID},
 	append(aclTypes, pgtype.TextOID)...)
 
@@ -24,7 +24,7 @@ var domainTypes = append([]uint32{pgtype.OIDOID, pgtype.TextOID, pgtype.TextOID,
 // constraints as pg18 answers for a NOT NULL beside a CHECK added NOT VALID.
 var rowDomain = []any{uint32(43001), "app", "code", "own", true, "citext",
 	uint32(1043), "character varying(8)", true, "'x'::character varying", "app", "c",
-	[]string{"code_not_null", "pos"}, []string{"n", "c"}, []string{"NOT NULL", "CHECK ((VALUE > 0)) NOT VALID"}, []bool{true, false},
+	[]string{"code_not_null", "pos"}, []string{"n", "c"}, []string{"NOT NULL", "CHECK ((VALUE > 0)) NOT VALID"}, []bool{true, false}, []string{"", "above zero"},
 	false,
 	[]string{""}, []string{"own"}, []string{"USAGE"}, []bool{true},
 	"the code"}
@@ -51,7 +51,7 @@ func TestDomainByNameFillsEveryField(t *testing.T) {
 		Collation: pgmo.ObjectName{Schema: "app", Name: "c"},
 		Constraints: []pgmo.DomainConstraint{
 			{Name: "code_not_null", Kind: pgmo.ConstraintNotNull, Definition: "NOT NULL", Validated: true},
-			{Name: "pos", Kind: pgmo.ConstraintCheck, Definition: "CHECK ((VALUE > 0)) NOT VALID"},
+			{Name: "pos", Kind: pgmo.ConstraintCheck, Definition: "CHECK ((VALUE > 0)) NOT VALID", Comment: "above zero"},
 		},
 		Privileges: []pgmo.PrivilegeGrant{{Grantee: "", Grantor: "own", Privilege: pgmo.PrivilegeUsage, Grantable: true}},
 		Comment:    "the code",
@@ -79,8 +79,8 @@ func TestDomainByNameFillsEveryField(t *testing.T) {
 		"JOIN pg_catalog.pg_type bt ON bt.oid = t.typbasetype\nJOIN pg_catalog.pg_namespace btn ON btn.oid = bt.typnamespace",
 		"CROSS JOIN LATERAL (SELECT pg_catalog.format_type(t.typbasetype, t.typtypmod) AS name) AS ft",
 		"LEFT JOIN pg_catalog.pg_collation co ON co.oid = t.typcollation\nLEFT JOIN pg_catalog.pg_namespace con ON con.oid = co.collnamespace",
-		"pg_catalog.array_agg(c.conname::pg_catalog.text ORDER BY c.conname),\n\t\tpg_catalog.array_agg(c.contype::pg_catalog.text ORDER BY c.conname),\n\t\tpg_catalog.array_agg(pg_catalog.pg_get_constraintdef(c.oid) ORDER BY c.conname),\n\t\tpg_catalog.array_agg(c.convalidated ORDER BY c.conname)",
-		"WHERE c.contypid <> 0\n\tGROUP BY c.contypid) AS dc(type, names, kinds, defs, validated) ON dc.type = t.oid",
+		"pg_catalog.array_agg(c.conname::pg_catalog.text ORDER BY c.conname),\n\t\tpg_catalog.array_agg(c.contype::pg_catalog.text ORDER BY c.conname),\n\t\tpg_catalog.array_agg(pg_catalog.pg_get_constraintdef(c.oid) ORDER BY c.conname),\n\t\tpg_catalog.array_agg(c.convalidated ORDER BY c.conname),\n\t\tpg_catalog.array_agg(COALESCE(cds.description, '') ORDER BY c.conname)",
+		"WHERE c.contypid <> 0\n\tGROUP BY c.contypid) AS dc(type, names, kinds, defs, validated, comments) ON dc.type = t.oid",
 		"LEFT JOIN pg_catalog.pg_description ds ON ds.objoid = t.oid\n\tAND ds.classoid = 'pg_catalog.pg_type'::pg_catalog.regclass AND ds.objsubid = 0",
 		"COALESCE(t.typacl, pg_catalog.acldefault('T', t.typowner))", "t.typacl IS NULL",
 		"d.classid = 'pg_catalog.pg_type'::pg_catalog.regclass AND d.objid = t.oid",
@@ -101,7 +101,7 @@ func TestDomainsFiltered(t *testing.T) {
 	yes := true
 	f := pgmotest.New(t)
 	f.On(domainMatch, rowsOf(domainTypes, []any{uint32(43002), "app", "Code", "own", false, "",
-		uint32(23), "integer", false, "", "", "", nil, nil, nil, nil, true, nil, nil, nil, nil, ""}))
+		uint32(23), "integer", false, "", "", "", nil, nil, nil, nil, nil, true, nil, nil, nil, nil, ""}))
 	d := f.Server().DatabaseRef(pgmotest.DefaultDatabase)
 	ds, err := d.Domains(t.Context(), pgmo.ObjectFilter{
 		Name:            []pgmo.TextCriterion{{Op: pgmo.TextContains, Value: "CODE"}},
@@ -165,6 +165,7 @@ func TestDomainByNameErrors(t *testing.T) {
 		{"constraint kinds", 13, "constraint arrays of different lengths"},
 		{"constraint definitions", 14, "constraint arrays of different lengths"},
 		{"constraint validated", 15, "constraint arrays of different lengths"},
+		{"constraint comments", 16, "constraint arrays of different lengths"},
 		{"ACL", len(rowDomain) - 2, "different lengths"},
 	} {
 		row := append([]any(nil), rowDomain...)

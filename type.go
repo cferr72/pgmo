@@ -169,6 +169,9 @@ type TypeAttribute struct {
 	// Collation is the attribute's COLLATE when it differs from its type's
 	// own; zero otherwise.
 	Collation ObjectName
+
+	// Comment is COMMENT ON COLUMN's text, empty for none.
+	Comment string
 }
 
 // Type is one type of a database, of any kind but a domain. Read it with
@@ -322,7 +325,8 @@ const typeEnumLabels = `LEFT JOIN (SELECT e.enumtypid,
 
 // typeAttributes is the LEFT JOIN reading every composite type's
 // attributes in attnum order — names, type OIDs, type names, collation
-// schemas and names, the collation only where it is not the type's own —
+// schemas and names, the collation only where it is not the type's own,
+// comments —
 // as ca's arrays: one grouped read of the composite relations' attributes.
 // A composite with no attributes reads NULLs.
 var typeAttributes = `LEFT JOIN (SELECT a.attrelid,
@@ -330,7 +334,8 @@ var typeAttributes = `LEFT JOIN (SELECT a.attrelid,
 		pg_catalog.array_agg(a.atttypid ORDER BY a.attnum),
 		pg_catalog.array_agg(` + typeNameWithModifier("atn", "aft") + ` ORDER BY a.attnum),
 		pg_catalog.array_agg(CASE WHEN a.attcollation <> aty.typcollation THEN COALESCE(acn.nspname::pg_catalog.text, '') ELSE '' END ORDER BY a.attnum),
-		pg_catalog.array_agg(CASE WHEN a.attcollation <> aty.typcollation THEN COALESCE(ac.collname::pg_catalog.text, '') ELSE '' END ORDER BY a.attnum)
+		pg_catalog.array_agg(CASE WHEN a.attcollation <> aty.typcollation THEN COALESCE(ac.collname::pg_catalog.text, '') ELSE '' END ORDER BY a.attnum),
+		pg_catalog.array_agg(COALESCE(ads.description, '') ORDER BY a.attnum)
 	FROM pg_catalog.pg_attribute a
 	JOIN pg_catalog.pg_class ar ON ar.oid = a.attrelid AND ar.relkind = 'c'
 	JOIN pg_catalog.pg_type aty ON aty.oid = a.atttypid
@@ -338,8 +343,10 @@ var typeAttributes = `LEFT JOIN (SELECT a.attrelid,
 	CROSS JOIN LATERAL (SELECT pg_catalog.format_type(a.atttypid, a.atttypmod) AS name) AS aft
 	LEFT JOIN pg_catalog.pg_collation ac ON ac.oid = a.attcollation
 	LEFT JOIN pg_catalog.pg_namespace acn ON acn.oid = ac.collnamespace
+	LEFT JOIN pg_catalog.pg_description ads ON ads.objoid = a.attrelid
+		AND ads.classoid = 'pg_catalog.pg_class'::pg_catalog.regclass AND ads.objsubid = a.attnum
 	WHERE a.attnum > 0 AND NOT a.attisdropped
-	GROUP BY a.attrelid) AS ca(rel, names, types, typenames, collschemas, collnames) ON ca.rel = t.typrelid`
+	GROUP BY a.attrelid) AS ca(rel, names, types, typenames, collschemas, collnames, comments) ON ca.rel = t.typrelid`
 
 // typeSelect is the pg_type read a *Type is built from, ending in its
 // WHERE on the kinds a Type is without an ORDER BY; scanType reads its
@@ -356,7 +363,7 @@ var typeSelect = `SELECT t.oid, n.nspname::pg_catalog.text, t.typname::pg_catalo
 	COALESCE(` + typeName("te") + `, ''),
 	COALESCE(t.typdefault, ''), t.typdefault IS NOT NULL, t.typcollation <> 0,
 	el.labels,
-	ca.names, ca.types, ca.typenames, ca.collschemas, ca.collnames,
+	ca.names, ca.types, ca.typenames, ca.collschemas, ca.collnames, ca.comments,
 	COALESCE(` + typeName("rs") + `, ''),
 	` + objectNameColumns("opc", "ro") + `,
 	` + objectNameColumns("coll", "rc") + `,
@@ -408,7 +415,7 @@ func scanType(d *Database, scan func(...any) error) (*Type, error) {
 	ty := &Type{db: d}
 	var kind, category, align, storage string
 	var fin, fout, frecv, fsend, fmin, fmout, fan, fsub, rcan, rdiff []string
-	var attrNames, attrTypeNames, attrCollSchemas, attrCollNames []string
+	var attrNames, attrTypeNames, attrCollSchemas, attrCollNames, attrComments []string
 	var attrTypes []OID
 	var acl privilegeArrays
 	dest := []any{&ty.OID, &ty.Schema, &ty.Name, &ty.Owner}
@@ -418,7 +425,7 @@ func scanType(d *Database, scan func(...any) error) (*Type, error) {
 		&ty.InternalLength, &ty.PassedByValue, &align, &storage, &ty.Delimiter,
 		&ty.Element, &ty.Default, &ty.HasDefault, &ty.Collatable,
 		&ty.Labels,
-		&attrNames, &attrTypes, &attrTypeNames, &attrCollSchemas, &attrCollNames,
+		&attrNames, &attrTypes, &attrTypeNames, &attrCollSchemas, &attrCollNames, &attrComments,
 		&ty.Subtype, &ty.SubtypeOperatorClass.Schema, &ty.SubtypeOperatorClass.Name,
 		&ty.Collation.Schema, &ty.Collation.Name, &rcan, &rdiff,
 		&ty.Multirange.Schema, &ty.Multirange.Name, &ty.Range.Schema, &ty.Range.Name,
@@ -435,13 +442,13 @@ func scanType(d *Database, scan func(...any) error) (*Type, error) {
 	ty.Analyze, ty.Subscript = objectNameOf(fan), objectNameOf(fsub)
 	ty.Canonical, ty.SubtypeDiff = objectNameOf(rcan), objectNameOf(rdiff)
 	n := len(attrNames)
-	if len(attrTypes) != n || len(attrTypeNames) != n || len(attrCollSchemas) != n || len(attrCollNames) != n {
-		return nil, fmt.Errorf("attribute arrays of different lengths: %d names, %d types, %d type names, %d collation schemas, %d collation names",
-			n, len(attrTypes), len(attrTypeNames), len(attrCollSchemas), len(attrCollNames))
+	if len(attrTypes) != n || len(attrTypeNames) != n || len(attrCollSchemas) != n || len(attrCollNames) != n || len(attrComments) != n {
+		return nil, fmt.Errorf("attribute arrays of different lengths: %d names, %d types, %d type names, %d collation schemas, %d collation names, %d comments",
+			n, len(attrTypes), len(attrTypeNames), len(attrCollSchemas), len(attrCollNames), len(attrComments))
 	}
 	for i := range n {
 		ty.Attributes = append(ty.Attributes, TypeAttribute{Name: attrNames[i], TypeOID: attrTypes[i], Type: attrTypeNames[i],
-			Collation: ObjectName{Schema: attrCollSchemas[i], Name: attrCollNames[i]}})
+			Collation: ObjectName{Schema: attrCollSchemas[i], Name: attrCollNames[i]}, Comment: attrComments[i]})
 	}
 	var err error
 	ty.Privileges, err = acl.all()
