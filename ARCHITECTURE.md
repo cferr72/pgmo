@@ -2464,7 +2464,12 @@ type, mode and whether it has a default; a relation's column with its
 paired in key order, partitions' copies (`conparentid`) left out because the
 parent's key and `CatalogRelation.PartitionOf` say the same, `Period` from
 `conperiod` (18+; golden `catalog_foreign_keys.sql`). The keys are read last and
-their failure is `Catalog.ForeignKeysErr`, not the snapshot's. `Database.UsedNames` reads only the
+their failure is `Catalog.ForeignKeysErr`, not the snapshot's.
+`Database.TableConstraints` is a read of its own (gosmo `d42bbb0`): every
+constraint of the user schemas' tables as `CatalogConstraint` — table, name,
+`ConstraintKind`, and what decides which statement may name it, `Inherited`
+(`coninhcount`; no `DROP CONSTRAINT`) and `Deferrable` (no `ON CONFLICT`).
+`Database.UsedNames` reads only the
 names taken in the user schemas, in the two namespaces a `CREATE` is refused
 for reusing (`pg_class`, `pg_type`), for a create dialog's check.
 

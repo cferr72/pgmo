@@ -2592,6 +2592,15 @@ func sweepStatistics(sw *sweep, db *Database) {
 		}
 		return err
 	})
+	sw.call("Database.TableConstraints(scratch)", func(ctx context.Context) error {
+		cs, err := db.TableConstraints(ctx)
+		if err == nil && !slices.ContainsFunc(cs, func(c CatalogConstraint) bool {
+			return c.Table == ObjectName{"app", "child"} && c.Kind == ConstraintForeignKey && !c.Inherited
+		}) {
+			err = fmt.Errorf("constraints %+v: want app.child's foreign key", cs)
+		}
+		return err
+	})
 	sw.call("Database.TupleCounts(scratch)", func(ctx context.Context) error {
 		c, err := db.TupleCounts(ctx)
 		if err == nil && (c.Live < 0 || c.Dead < 0) {

@@ -94,6 +94,24 @@ type CatalogForeignKey struct {
 	Period bool
 }
 
+// CatalogConstraint is one constraint of a table, by name: what ALTER TABLE ...
+// DROP CONSTRAINT and ON CONFLICT ON CONSTRAINT name. Table.Constraints has the
+// full definitions.
+type CatalogConstraint struct {
+	// Table is the table, partitioned or foreign ones included, it is on.
+	Table ObjectName
+	Name  string
+	Kind  ConstraintKind
+
+	// Inherited reports a constraint a parent table has too (coninhcount), a
+	// partition's copy included: the server refuses to drop it here, even when
+	// the table also declares it itself.
+	Inherited bool
+
+	// Deferrable reports a DEFERRABLE one, which no ON CONFLICT can name.
+	Deferrable bool
+}
+
 // CatalogColumn is one column of a CatalogRelation or of a routine's
 // result.
 type CatalogColumn struct {
@@ -273,6 +291,36 @@ JOIN pg_catalog.pg_class fc ON fc.oid = co.confrelid
 JOIN pg_catalog.pg_namespace fn ON fn.oid = fc.relnamespace
 WHERE co.contype = 'f' AND co.conparentid = 0 AND ` + catalogNotSchema("n.nspname") + `
 ORDER BY 2, 3, 1`
+}
+
+// tableConstraintsSelect leaves out constraint triggers ('t'), which are
+// triggers, and a domain's constraints, which have no conrelid. NOT NULL ones
+// ('n') have rows from 18.
+var tableConstraintsSelect = `SELECT n.nspname::pg_catalog.text, c.relname::pg_catalog.text, co.conname::pg_catalog.text,
+	co.contype::pg_catalog.text, co.coninhcount > 0, co.condeferrable
+FROM pg_catalog.pg_constraint co
+JOIN pg_catalog.pg_class c ON c.oid = co.conrelid
+JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+WHERE co.contype <> 't' AND NOT ` + systemSchema("n.nspname") + `
+ORDER BY 1, 2, 3`
+
+// TableConstraints lists the constraints of every table in the database's
+// non-system schemas, ordered by table then name: keys, unique, foreign key,
+// check and exclusion constraints and, from 18, NOT NULL ones. It is apart from
+// Catalog, so that a failure of either leaves the other usable, and like it
+// sees every name whatever the role's privileges.
+func (d *Database) TableConstraints(ctx context.Context) ([]CatalogConstraint, error) {
+	q, err := d.server.onDatabase(ctx, d.Name)
+	if err != nil {
+		return nil, err
+	}
+	return scanRows(ctx, q, fmt.Sprintf("list table constraints of database %q", d.Name), func(scan func(...any) error) (CatalogConstraint, error) {
+		var c CatalogConstraint
+		var kind string
+		err := scan(&c.Table.Schema, &c.Table.Name, &c.Name, &kind, &c.Inherited, &c.Deferrable)
+		c.Kind = ConstraintKind(kind)
+		return c, err
+	}, tableConstraintsSelect)
 }
 
 // Catalog reads the database's names in bulk (see Catalog), through the
