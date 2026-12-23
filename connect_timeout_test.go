@@ -77,13 +77,13 @@ func TestConnectTimeoutBoundsASilentLogin(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(s.Close)
-	s.connectOpts.Port = silent // what the Server opens from now on
+	s.connectOpts.Port, s.endpoint.Port = silent, silent // what the Server opens from now on
 	timesOut(t, "DatabaseQuerier", func(ctx context.Context) error {
 		var n int
 		return queryRowScan(ctx, s.DatabaseQuerier("other"), "x", nil, &n)
 	})
 	timesOut(t, "OpenSession", func(ctx context.Context) error {
-		conn, err := s.OpenSession(ctx, "", nil)
+		conn, err := s.OpenSession(ctx, "", SessionHandlers{})
 		if err == nil {
 			conn.Close(ctx)
 		}
@@ -111,7 +111,7 @@ func TestConnectTimeoutDoesNotBoundAStatement(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(s.Close)
-	conn, err := s.OpenSession(testContext(t), "", nil)
+	conn, err := s.OpenSession(testContext(t), "", SessionHandlers{})
 	if err != nil {
 		t.Fatal(err)
 	}

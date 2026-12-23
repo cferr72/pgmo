@@ -181,14 +181,46 @@ func TestBlockingTree(t *testing.T) {
 		{"none", []*pgmo.Session{ss(1), ss(2)}, ""},
 		{"chain", []*pgmo.Session{ss(3, 2), ss(1), ss(2, 1), ss(9)}, "1(2(3))"},
 		{"two heads", []*pgmo.Session{ss(5, 4), ss(4), ss(2, 1), ss(1), ss(3, 1)}, "1(2 3) 4(5)"},
-		{"waits on two", []*pgmo.Session{ss(1), ss(2), ss(3, 1, 2)}, "1(3) 2(3)"},
+		{"waits on two heads", []*pgmo.Session{ss(1), ss(2), ss(3, 1, 2)}, "1(3) 2"},
+		{"queue on one lock", []*pgmo.Session{ss(9), ss(1, 9), ss(2, 9, 1), ss(3, 9, 1, 2)}, "9(1 2 3)"},
+		{"nearest head wins", []*pgmo.Session{ss(1), ss(2, 1), ss(9), ss(3, 2, 9)}, "1(2) 9(3)"},
+		{"lowest of two as near", []*pgmo.Session{ss(1), ss(2), ss(8, 1), ss(7, 2), ss(9, 7, 8)}, "1(8) 2(7(9))"},
+		{"blocker named twice", []*pgmo.Session{ss(1), ss(2, 1, 1)}, "1(2)"},
+		{"prepared transaction", []*pgmo.Session{ss(3, 0)}, "?0(3)"},
 		{"blocker not listed", []*pgmo.Session{ss(3, 7)}, "?7(3)"},
 		{"cycle", []*pgmo.Session{ss(2, 1), ss(1, 2)}, "1(2)"},
 		{"cycle with a waiter", []*pgmo.Session{ss(3, 2), ss(2, 1), ss(1, 2)}, "1(2(3))"},
+		{"cycle with a lower waiter", []*pgmo.Session{ss(1, 3), ss(2, 3), ss(3, 2), ss(4, 1)}, "2(3(1(4)))"},
+		{"two cycles", []*pgmo.Session{ss(5, 6), ss(6, 5), ss(2, 1), ss(1, 2), ss(3, 6)}, "1(2) 5(6(3))"},
+		{"cycle feeding a cycle", []*pgmo.Session{ss(1, 2, 4), ss(2, 1), ss(3, 4), ss(4, 3)}, "3(4(1(2)))"},
+		{"cycle behind a head", []*pgmo.Session{ss(9), ss(1, 2, 9), ss(2, 1)}, "9(1(2))"},
 		{"nil session", []*pgmo.Session{nil, ss(2, 1), ss(1)}, "1(2)"},
 	} {
 		if got := tree(pgmo.BlockingTree(c.sessions)); got != c.want {
 			t.Errorf("%s: %q, want %q", c.name, got, c.want)
+		}
+	}
+}
+
+// A queue on one lock: pg_blocking_pids names the holder and every waiter
+// ahead, so a tree repeating a process under each blocker had 2^(n-1) nodes.
+func TestBlockingTreeLongQueue(t *testing.T) {
+	const n = 500
+	sessions := []*pgmo.Session{{PID: 1}}
+	for pid := 2; pid <= n; pid++ {
+		s := &pgmo.Session{PID: pid}
+		for b := 1; b < pid; b++ {
+			s.BlockedBy = append(s.BlockedBy, b)
+		}
+		sessions = append(sessions, s)
+	}
+	got := pgmo.BlockingTree(sessions)
+	if len(got) != 1 || got[0].PID != 1 || len(got[0].Blocked) != n-1 {
+		t.Fatalf("%d roots, want the holder alone with %d waiters", len(got), n-1)
+	}
+	for i, w := range got[0].Blocked {
+		if w.PID != i+2 || len(w.Blocked) != 0 {
+			t.Fatalf("waiter %d is %d with %d below, want %d with none", i, w.PID, len(w.Blocked), i+2)
 		}
 	}
 }

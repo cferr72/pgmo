@@ -31,10 +31,10 @@ func TestLiveSessionNotices(t *testing.T) {
 	t.Cleanup(s.Close)
 	var l eventLog
 	var notices []*pgconn.Notice
-	conn, err := s.OpenSession(ctx, "", func(n *pgconn.Notice) {
+	conn, err := s.OpenSession(ctx, "", SessionHandlers{OnNotice: func(n *pgconn.Notice) {
 		notices = append(notices, n)
 		l.notice(n)
-	})
+	}})
 	if err != nil {
 		t.Fatal(err)
 	}

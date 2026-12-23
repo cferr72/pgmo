@@ -3,9 +3,8 @@
 The API map, feature map, errors and connection internals of pgmo, modelled on
 gosmo's `ARCHITECTURE.md` (`~/go/gosmo`, at the baseline in `CLAUDE.md`).
 
-**Status: planning.** Sections below state the target design from
-`~/go/pgms/docs/PLAN.md` (P1–P6). Each is rewritten as its code lands; until
-then, the plan is authoritative.
+Sections state why the code is shaped as it is. What is still to be written is
+in `~/go/pgms/docs/PLAN.md` and `OPEN-THREADS.md`.
 
 ## Version gating
 
@@ -77,8 +76,8 @@ github.com/radix29/pgmo
 ├── pgsql/      stdlib-only text layer: QuoteIdent, QualifiedName, QuoteLiteral, Spans (lexer), CommentSafe
 ├── pgmotest/   test kit for callers: a scripted fake of pgmo's Querier
 ├── version/    pgmo's version metadata
-├── diagram/    Mermaid class diagrams (00-map.mmd + one per group)
-├── examples/   runnable programs (see examples/README.md)
+├── diagram/    Mermaid class diagrams (00-map.mmd + one per group; none yet)
+├── examples/   runnable programs (see examples/README.md; none yet)
 └── testdata/   version_gates/, configurations/, replication/ fixtures
 ```
 
@@ -109,6 +108,16 @@ cancelled by `Close`) arrives with pgmo's first read path (P2.2.2/P2.2.5).
 backend (simple protocol), so the refusal of an old server and the pool being
 closed (its session `Terminate`d) are tested without a pre-15 cluster;
 `TestLiveServerConnect`/`TestLiveNewServer` pass on pg15 and pg18.
+
+`Server.Endpoint()` (`endpoint.go`) is the server connected to. pgx keeps the
+whole host list in its configuration and does not say which host answered, so
+over several hosts `Connect` first makes one connection to learn it, then
+opens its pool on that host alone; `serverConfig` pins every later pool and
+`OpenSession` to it (`ConnectionOptions.PinnedTo`, exported for a caller's own
+second connection or a client tool). A `Server` therefore never reads two
+servers, and does not follow a failover: that takes a new `Connect`.
+`NewServer` pins nothing: its `Endpoint` is its configuration's only one, or
+zero.
 
 `ConnectionOptions` (`connection.go`, landed P2.1.1) is one field per libpq
 parameter — `Host` (comma list), `Port`, `Database`, `User`, `Password`,
@@ -288,9 +297,11 @@ handled before the `DataRow`, `CommandComplete` or `ErrorResponse` the
 server sent after it — in order with results by construction. But the hook
 is fixed in the `pgconn.Config` at dial time and receives only the
 `*PgConn`, so a pool cannot route one session's notices to one consumer.
-Hence **`Server.OpenSession(ctx, database, onNotice) (*pgx.Conn, error)`**:
-a dedicated connection, outside the Server's pools, whose `OnNotice` calls
-`onNotice` (`NoticeHandler func(*pgconn.Notice)`; nil allowed). It is what a
+Hence **`Server.OpenSession(ctx, database, SessionHandlers) (*pgx.Conn, error)`**:
+a dedicated connection, outside the Server's pools, whose notices go to
+`SessionHandlers.OnNotice` and whose LISTEN/NOTIFY notifications to
+`OnNotification` (either may be nil; without the second pgx buffers
+notifications without limit until `WaitForNotification` takes them). It is what a
 query window needs (pgMS P9.4: one session per tab, session state kept,
 notices shown with results); the caller owns it and closes it, and
 `Server.Close` does not.
@@ -302,8 +313,9 @@ notices shown with results); the caller owns it and closes it, and
   `CurrentDatabase`.
 - Run as pgxpool runs a new connection: `ConnectTimeout` defaulted to two
   minutes, `BeforeConnect` on the copy, `AfterConnect` after (its failure
-  closes the session). An `OnNotice` already in the configuration is kept
-  and called first (`chainNotices`).
+  closes the session). An `OnNotice` or `OnNotification` already in the
+  configuration is kept and called first (`chainNotices`,
+  `chainNotifications`).
 - After `Close`: `ErrInvalidRequest`. Errors are prefixed
   `pgmo: open session on "db": `.
 
@@ -2434,6 +2446,13 @@ REASSIGN/DROP OWNED read back; green on pg15–pg18. Sweep:
 `sweepDependencies`. 30 mutations: 29 caught, 1 equivalent (a "root is not
 the object" guard `parts` already ensures; removed).
 
+### Completion snapshot and used names (`catalog.go`, `used_names.go`)
+
+`Database.Catalog` reads a database's schemas, relations, columns, routines and
+types in bulk, for a caller's completion. `Database.UsedNames` reads only the
+names taken in the user schemas, in the two namespaces a `CREATE` is refused
+for reusing (`pg_class`, `pg_type`), for a create dialog's check.
+
 ### Scripter (`scripter*.go`)
 
 Landed P5.1. **`NewScripter(db, ScriptOptions)`** writes the DDL of one
@@ -2702,9 +2721,12 @@ Landed P6.1. gosmo's `ActiveSessions`/`SessionByID`/`KillSession` and
   `AutovacuumMain` on 18), so a caller reads them rather than keeping a
   table.
 - **`BlockingTree(sessions)`** is a pure derivation: head blockers (blocking,
-  not blocked) at the root, waiters below; a process waiting on several
-  appears under each; a wait cycle (before `deadlock_timeout`) is rooted at
-  its lowest PID and a branch stops where it would revisit its path; a
+  not blocked) at the root, waiters below, each process once: breadth
+  first, under the blocker fewest steps from a root, the lowest PID of
+  several. `pg_blocking_pids` names the holder and every waiter queued
+  ahead, so repeating a process under each blocker made 2^(n-1) nodes of n
+  sessions queued on one lock. A wait cycle (before `deadlock_timeout`)
+  nothing outside blocks is rooted at its lowest PID (`blockingRoots`); a
   blocker missing from the sessions given is a node with `Session` nil.
 - **`CancelBackend(ctx, pid)`** and **`TerminateBackend(ctx, pid, wait)`**
   are `SELECT pg_catalog.pg_cancel_backend($1)` /
@@ -2719,7 +2741,7 @@ Landed P6.1. gosmo's `ActiveSessions`/`SessionByID`/`KillSession` and
 Tests: `activity_test.go` (pgmotest: every `Session`/`Lock` field from its
 column, NULLs, the scope's `$1`, `Database.Locks` on its own database,
 `ErrNotFound`, `BlockingTree` chains, two heads, multi-blocker, missing
-blocker, cycles); `script_activity_write_test.go` (the exact statements,
+blocker, cycles, a queue of 500); `script_activity_write_test.go` (the exact statements,
 refusals sending nothing); `TestLiveActivity` (a holder and two waiters on
 one row: both seen blocked, the tree rooted at the holder, the named
 `RowExclusiveLock`, an ungranted lock with `WaitStart`, hidden details and a
@@ -3532,8 +3554,8 @@ Result: 119 calls per role, 0 failed, on pg15–pg18.
 
 ## Feature map
 
-To be written per family as it lands: pgmo's name for each concept, the
-catalog it reads, the statements it writes. The disposition of every gosmo
+Each family's section above gives pgmo's names, the catalogs it reads and the
+statements it writes; there is no separate table. The disposition of every gosmo
 family (reuse / adapt / replace / drop) is in `PLAN.md` § Feature-parity
 analysis.
 
@@ -3606,6 +3628,5 @@ opts in (`WithScriptSecrets`) — § Secrets and passwords.
 
 ## Maintaining this document
 
-As gosmo: diagrams live in `diagram/*.mmd`; only `00-map.mmd` is inlined
-here. A new family adds its diagram, its feature-map section and its row in
-the map in the same change.
+A new family or mechanism adds its section here in the same change. Diagrams,
+when drawn, are as gosmo's: `diagram/*.mmd`, only `00-map.mmd` inlined here.

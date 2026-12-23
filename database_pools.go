@@ -332,7 +332,7 @@ func (s *Server) databasePoolConfig(name string) (*pgxpool.Config, error) {
 // serverConfig is a fresh configuration reaching database name on this
 // server. Over Connect's options it is those options resolved again with
 // Database replaced, so a password file entry for that database applies as
-// libpq would apply it; over a pool, the pool's configuration (hooks and
+// libpq would apply it, and pinned to the Server's Endpoint; over a pool, the pool's configuration (hooks and
 // all) with the database replaced. Over anything else it fails with
 // ErrUnsupported, prefixed "pgmo: " + op; a connection-options refusal
 // keeps its own prefix.
@@ -343,6 +343,10 @@ func (s *Server) serverConfig(name, op string) (*pgxpool.Config, error) {
 		o.Database = name
 		// Valid when Connect took them; only the environment or a file
 		// changing since can fail here, and the error says which.
+		o, err := o.PinnedTo(s.endpoint)
+		if err != nil {
+			return nil, err
+		}
 		return o.poolConfig()
 	case s.Pool() != nil:
 		cfg := s.Pool().Config() // a copy

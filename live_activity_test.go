@@ -133,8 +133,9 @@ func TestLiveActivity(t *testing.T) {
 		}
 	}
 	walk(tree[0].Blocked)
-	if !slices.Contains(below, pid1) || !slices.Contains(below, pid2) {
-		t.Errorf("under the holder: %v, want %d and %d", below, pid1, pid2)
+	slices.Sort(below)
+	if want := []int{min(pid1, pid2), max(pid1, pid2)}; !slices.Equal(below, want) {
+		t.Errorf("under the holder: %v, want each waiter once, %v", below, want)
 	}
 
 	all, err := s.Sessions(ctx, AllSessions)

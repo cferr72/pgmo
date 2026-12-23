@@ -124,7 +124,7 @@ func TestLiveCancel(t *testing.T) {
 	}
 
 	// A session: its state outlives a cancel.
-	conn, err := s.OpenSession(ctx, "", nil)
+	conn, err := s.OpenSession(ctx, "", SessionHandlers{})
 	if err != nil {
 		t.Fatal(err)
 	}

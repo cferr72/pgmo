@@ -13,8 +13,10 @@ package pgmo
 // same columns on 15–18 (stableColumns), so nothing is gated.
 
 import (
+	"cmp"
 	"context"
 	"fmt"
+	"maps"
 	"slices"
 	"time"
 
@@ -355,7 +357,7 @@ func readLocks(ctx context.Context, q Querier, what string) ([]*Lock, error) {
 
 // BlockingNode is one process in a blocking tree: Session is the process
 // (nil for a blocker the sessions given did not include — PID alone is then
-// known), Blocked the processes waiting on it.
+// known), Blocked the processes waiting on it that BlockingTree places here.
 type BlockingNode struct {
 	PID     int
 	Session *Session
@@ -369,10 +371,16 @@ type BlockingNode struct {
 // so no blocking at all is an empty tree. Roots and children are in PID
 // order.
 //
-// A process waiting on several others appears under each. A wait cycle — a
-// deadlock in the moment before deadlock_timeout lets the server break it —
-// has no head blocker; its lowest PID is taken as the root, and a branch
-// stops where it would come back to a process already above it.
+// Each process appears once. pg_blocking_pids names a lock's holders and
+// every waiter queued ahead, so the waits are a graph whose paths double with
+// each waiter; a process is placed under the blocker fewest steps from a
+// root, the lowest PID of several. A queue on one lock is then its holder with
+// every waiter directly below; Session.BlockedBy still names all of a
+// process's blockers.
+//
+// A wait cycle — a deadlock in the moment before deadlock_timeout lets the
+// server break it — that no head blocker holds up has the lowest PID in it
+// as its root.
 //
 // It reads nothing: it is a derivation of a Sessions result.
 func BlockingTree(sessions []*Session) []*BlockingNode {
@@ -384,9 +392,7 @@ func BlockingTree(sessions []*Session) []*BlockingNode {
 		}
 		byPID[ss.PID] = ss
 		for _, b := range ss.BlockedBy {
-			if !slices.Contains(blocks[b], ss.PID) {
-				blocks[b] = append(blocks[b], ss.PID)
-			}
+			blocks[b] = append(blocks[b], ss.PID)
 		}
 	}
 	if len(blocks) == 0 {
@@ -396,41 +402,80 @@ func BlockingTree(sessions []*Session) []*BlockingNode {
 		slices.Sort(w)
 	}
 
-	reached := map[int]bool{}
-	var build func(pid int, path []int) *BlockingNode
-	build = func(pid int, path []int) *BlockingNode {
-		reached[pid] = true
-		n := &BlockingNode{PID: pid, Session: byPID[pid]}
-		path = append(path, pid)
-		for _, w := range blocks[pid] {
-			if slices.Contains(path, w) {
-				continue
-			}
-			n.Blocked = append(n.Blocked, build(w, path))
-		}
-		return n
+	// Breadth first, a level at a time in PID order, so the first blocker to
+	// reach a process is the one it belongs under.
+	placed := map[int]bool{}
+	place := func(pid int) *BlockingNode {
+		placed[pid] = true
+		return &BlockingNode{PID: pid, Session: byPID[pid]}
 	}
+	var roots []*BlockingNode
+	for _, pid := range blockingRoots(byPID, blocks) {
+		roots = append(roots, place(pid))
+	}
+	for level := roots; len(level) > 0; {
+		var next []*BlockingNode
+		for _, n := range level {
+			for _, w := range blocks[n.PID] {
+				if !placed[w] {
+					n.Blocked = append(n.Blocked, place(w))
+				}
+			}
+			next = append(next, n.Blocked...)
+		}
+		slices.SortFunc(next, func(a, b *BlockingNode) int { return cmp.Compare(a.PID, b.PID) })
+		level = next
+	}
+	return roots
+}
 
-	blockers := slices.Sorted(func(yield func(int) bool) {
-		for b := range blocks {
-			if !yield(b) {
-				return
+// blockingRoots is the PIDs a blocking tree starts from, in order: the head
+// blockers, and the lowest PID of each cycle nothing outside it blocks. Every
+// process in blocks is reached from one of them.
+func blockingRoots(byPID map[int]*Session, blocks map[int][]int) []int {
+	blockers := slices.Sorted(maps.Keys(blocks))
+	// reach adds to seen pid and every process waiting on it, directly or not.
+	reach := func(pid int, seen map[int]bool) {
+		seen[pid] = true
+		for stack := []int{pid}; len(stack) > 0; {
+			p := stack[len(stack)-1]
+			stack = stack[:len(stack)-1]
+			for _, n := range blocks[p] {
+				if !seen[n] {
+					seen[n] = true
+					stack = append(stack, n)
+				}
 			}
 		}
-	})
-	var roots []*BlockingNode
+	}
+	var roots []int
+	reached := map[int]bool{}
 	for _, b := range blockers {
 		if !byPID[b].IsBlocked() {
-			roots = append(roots, build(b, nil))
+			roots = append(roots, b)
+			reach(b, reached)
 		}
 	}
-	// What no head blocker reached is in a cycle: root each at its lowest
-	// unreached PID.
-	for _, b := range blockers {
-		if !reached[b] {
-			roots = append(roots, build(b, nil))
+	// What is left waits, directly or not, on a cycle no head blocker holds
+	// up. The last blocker a pass over it has to start from is in such a
+	// cycle, and the lowest PID in it: whatever blocks it, or a lower PID of
+	// its cycle, would have reached it from an earlier start.
+	for {
+		root, found := 0, false
+		pass := maps.Clone(reached)
+		for _, b := range blockers {
+			if !pass[b] {
+				root, found = b, true
+				reach(b, pass)
+			}
 		}
+		if !found {
+			break
+		}
+		roots = append(roots, root)
+		reach(root, reached)
 	}
+	slices.Sort(roots)
 	return roots
 }
 

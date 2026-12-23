@@ -47,9 +47,38 @@ func (o ScriptOptions) routineCreate(def, keyword string, r *RoutineIdentity) st
 	return strings.TrimRight("CREATE "+o.orReplace()+keyword+" "+o.name(r.Schema, r.Name)+"("+rest, "\n")
 }
 
-type functionParts struct {
-	function *Function
-	body     RoutineBody
+// routineParts is what scripting a function or a procedure reads: the
+// fields the two types share, and the server's CREATE.
+type routineParts struct {
+	Origin
+	RoutineIdentity
+	owner, comment    string
+	privileges        []PrivilegeGrant
+	privilegesDefault bool
+	definition        string
+}
+
+// scriptRoutine scripts the function or procedure schema.name that read
+// reads: the server's CREATE, owner, comment and privileges. kind is its
+// keyword too; label is what comments and errors call it.
+func (sc *Scripter) scriptRoutine(ctx context.Context, kind SecurableKind, label, schema, name string,
+	read func(context.Context) (*routineParts, error)) (string, error) {
+	keyword := string(kind)
+	op := "script " + label + " " + pgsql.QualifiedName(schema, name)
+	return scriptOf(ctx, sc.in(schema), read, func(r *routineParts) (string, error) {
+		o := sc.opts
+		sig := o.signature(&r.RoutineIdentity)
+		if s, ok := o.member(label+" "+sig, r.Origin); ok {
+			return s, nil
+		}
+		return o.script(op, o.drop(keyword, sig), func(s *scriptText) error {
+			s.add(o.routineCreate(r.definition, keyword, &r.RoutineIdentity))
+			s.add(o.owner(keyword, sig, r.owner))
+			s.add(o.comment(keyword+" "+sig, r.comment))
+			s.add(o.privileges(keyword+" "+sig, kind, r.owner, r.privileges, r.privilegesDefault, sc.db.server.version)...)
+			return nil
+		})
+	})
 }
 
 // ScriptFunction scripts the function (or window function) schema.name
@@ -57,8 +86,7 @@ type functionParts struct {
 // overloaded): the server's CREATE FUNCTION (OR REPLACE under ScriptAlter),
 // owner, comment and privileges.
 func (sc *Scripter) ScriptFunction(ctx context.Context, schema, name string, args []OID) (string, error) {
-	op := "script function " + pgsql.QualifiedName(schema, name)
-	return scriptOf(ctx, sc.in(schema), func(ctx context.Context) (*functionParts, error) {
+	return sc.scriptRoutine(ctx, SecurableFunction, "function", schema, name, func(ctx context.Context) (*routineParts, error) {
 		f, err := sc.db.FunctionByName(ctx, schema, name, args)
 		if err != nil {
 			return nil, err
@@ -67,26 +95,8 @@ func (sc *Scripter) ScriptFunction(ctx context.Context, schema, name string, arg
 		if err != nil {
 			return nil, err
 		}
-		return &functionParts{function: f, body: body}, nil
-	}, func(p *functionParts) (string, error) {
-		o, f := sc.opts, p.function
-		sig := o.signature(&f.RoutineIdentity)
-		if s, ok := o.member("function "+sig, f.Origin); ok {
-			return s, nil
-		}
-		return o.script(op, o.drop("FUNCTION", sig), func(s *scriptText) error {
-			s.add(o.routineCreate(p.body.Definition, "FUNCTION", &f.RoutineIdentity))
-			s.add(o.owner("FUNCTION", sig, f.Owner))
-			s.add(o.comment("FUNCTION "+sig, f.Comment))
-			s.add(o.privileges("FUNCTION "+sig, SecurableFunction, f.Owner, f.Privileges, f.PrivilegesDefault, sc.db.server.version)...)
-			return nil
-		})
+		return &routineParts{f.Origin, f.RoutineIdentity, f.Owner, f.Comment, f.Privileges, f.PrivilegesDefault, body.Definition}, nil
 	})
-}
-
-type procedureParts struct {
-	procedure *Procedure
-	body      RoutineBody
 }
 
 // ScriptProcedure scripts the procedure schema.name taking the input
@@ -94,8 +104,7 @@ type procedureParts struct {
 // CREATE PROCEDURE (OR REPLACE under ScriptAlter), owner, comment and
 // privileges.
 func (sc *Scripter) ScriptProcedure(ctx context.Context, schema, name string, args []OID) (string, error) {
-	op := "script procedure " + pgsql.QualifiedName(schema, name)
-	return scriptOf(ctx, sc.in(schema), func(ctx context.Context) (*procedureParts, error) {
+	return sc.scriptRoutine(ctx, SecurableProcedure, "procedure", schema, name, func(ctx context.Context) (*routineParts, error) {
 		p, err := sc.db.ProcedureByName(ctx, schema, name, args)
 		if err != nil {
 			return nil, err
@@ -104,20 +113,7 @@ func (sc *Scripter) ScriptProcedure(ctx context.Context, schema, name string, ar
 		if err != nil {
 			return nil, err
 		}
-		return &procedureParts{procedure: p, body: body}, nil
-	}, func(pp *procedureParts) (string, error) {
-		o, p := sc.opts, pp.procedure
-		sig := o.signature(&p.RoutineIdentity)
-		if s, ok := o.member("procedure "+sig, p.Origin); ok {
-			return s, nil
-		}
-		return o.script(op, o.drop("PROCEDURE", sig), func(s *scriptText) error {
-			s.add(o.routineCreate(pp.body.Definition, "PROCEDURE", &p.RoutineIdentity))
-			s.add(o.owner("PROCEDURE", sig, p.Owner))
-			s.add(o.comment("PROCEDURE "+sig, p.Comment))
-			s.add(o.privileges("PROCEDURE "+sig, SecurableProcedure, p.Owner, p.Privileges, p.PrivilegesDefault, sc.db.server.version)...)
-			return nil
-		})
+		return &routineParts{p.Origin, p.RoutineIdentity, p.Owner, p.Comment, p.Privileges, p.PrivilegesDefault, body.Definition}, nil
 	})
 }
 

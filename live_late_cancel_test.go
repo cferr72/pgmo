@@ -21,7 +21,7 @@ func TestLiveLateCancelSparesTheNextStatement(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(s.Close)
-	conn, err := s.OpenSession(ctx, "", nil)
+	conn, err := s.OpenSession(ctx, "", SessionHandlers{})
 	if err != nil {
 		t.Fatal(err)
 	}
