@@ -1667,7 +1667,7 @@ none:
 
 | Read | Catalog | Notes |
 |---|---|---|
-| `Columns` → `[]*Column` | `pg_attribute` (`attnum > 0`, not dropped) + `pg_attrdef`, `pg_type`, `pg_collation`, `attacl` | `Type` is `format_type(atttypid, atttypmod)` for a `pg_catalog` type and schema-qualified otherwise (the element's schema for an array), whatever the path; `Default` vs `GenerationExpression` split on `attgenerated` (`v`, virtual, 18+); `Collation` only when not the type's own (psql's rule); `StatisticsTarget` `COALESCE(attstattarget, -1)` — the column is `int4` on 15–16 and a nullable `int2` from 17, the same read on both; `IsLocal`/`InheritCount`; `DefaultStorage` (`typstorage`), `Compression`, `Options` (`attoptions`); `IdentitySequence`, the sequence depending on the column (`pg_depend` `i`); `Inherited`, the first parent's column of the name; the column ACL with no default (NULL is none) |
+| `Columns` → `[]*Column` | `pg_attribute` (`attnum > 0`, not dropped) + `pg_attrdef`, `pg_type`, `pg_collation`, `attacl` | `Type` is `format_type(atttypid, atttypmod)` for a `pg_catalog` type and schema-qualified otherwise (the element's schema for an array), whatever the path; `Default` vs `GenerationExpression` split on `attgenerated` (`v`, virtual, 18+); `Collation` only when not the type's own (psql's rule); `StatisticsTarget` `COALESCE(attstattarget, -1)` — the column is `int4` on 15–16 and a nullable `int2` from 17, the same read on both; `IsLocal`/`InheritCount`; `DefaultStorage` (`typstorage`), `Compression`, `Options` (`attoptions`); `IdentitySequence`, the sequence depending on the column (`pg_depend` `i`), its ACL and comment included; `Inherited`, the first parent's column of the name; the column ACL with no default (NULL is none) |
 | `Constraints` → `[]*Constraint` | `pg_constraint` (`contype <> 't'`) | `pg_get_constraintdef`; `conkey`/`confkey` named in key order; `Enforced` is `conenforced` from 18 and `true` before (`colSince`, golden `constraint.sql`); 18's NOT NULL rows (`contype 'n'`) are listed; `Index` for `p`/`u`/`x`; FK actions and match type as `ForeignKeyAction`/`ForeignKeyMatch`, empty for other kinds |
 | `ReferencingForeignKeys` → `[]*Constraint` (`Database.ForeignKeysReferencing(ctx, oids)` for several tables) | `pg_constraint` (`contype = 'f'`, `confrelid = ANY($1)`) | the keys on other tables, and a self-reference; `Constraint.Table` is the one each is on; a referencing partition's copy of its parent's key is left out, a referenced partition's kept; golden `referencing_foreign_keys.sql` |
 | `Indexes` → `[]*Index` | `pg_index` + `pg_class`, `pg_am`, `pg_constraint`, `pg_tablespace`, `pg_inherits` | `pg_get_indexdef` (table always qualified); `KeyColumns`/`IncludedColumns` per column from `pg_get_indexdef(oid, k, true)` over `indnkeyatts`/`indnatts`; `Predicate`; `Valid`; `NullsNotDistinct` (15); `Constraint` it enforces; `Parent`, the partitioned index a partition's is attached to (P5.1); `ColumnStatistics`, the `attstattarget` set on its expressions |
@@ -2516,7 +2516,10 @@ operator's operand types, a table's part by table and name.
   not from the type's: a partition's default, generation expression (16+; 15
   refuses one) and NOT NULL inside `PARTITION OF p (col DEFAULT x)`,
   an inheritance child's as `ALTER COLUMN`, a default only the parent has as
-  `DROP DEFAULT`. Identity options are written when not the type's defaults;
+  `DROP DEFAULT`. Identity options are written when not the type's defaults,
+  `SEQUENCE NAME` when not the server's `t_c_seq` (`defaultIdentityName`; when
+  unsure, written), the sequence's comment and privileges after the table's
+  (`identityStatements`; its owner is always the table's);
   a NOT NULL constraint's name (tables 18+, domains 17+) when not the
   server's `t_c_not_null`; one `NOT VALID` as `ADD CONSTRAINT`, an item of
   its own in a database script.

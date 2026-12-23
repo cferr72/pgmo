@@ -76,8 +76,6 @@ table access method other than heap). Known gaps of P5.1
   (`OF type`), a foreign table's extended statistics objects (read on
   tables and materialized views only), security labels, a database's ACL
   (`datacl`), view column options.
-- **An identity sequence's** name (when not the server's `t_c_seq`), owner,
-  comment and privileges are not restated.
 - **A column's options** other than `n_distinct` and `n_distinct_inherited`
   are read (`Column.Options`) and not scripted: PostgreSQL has no others, and
   the lab's servers stamp every column with a `pg_attver` of their own.

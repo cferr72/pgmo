@@ -478,11 +478,11 @@ func TestInlineConstraint(t *testing.T) {
 
 func TestColumnDefinitionWithFDWOptions(t *testing.T) {
 	got, err := columnDefinition(&Column{Name: "a", Type: "integer",
-		FDWOptions: []ParameterSetting{{Name: "column_name", Value: "it's"}}}, notNull{write: true}, 160000)
+		FDWOptions: []ParameterSetting{{Name: "column_name", Value: "it's"}}}, notNull{write: true}, "t", 160000, nil)
 	if want := "a integer OPTIONS (column_name 'it''s') NOT NULL"; err != nil || got != want {
 		t.Errorf("got %q, %v; want %q", got, err, want)
 	}
-	if _, err := columnDefinition(&Column{Name: "a", Type: "integer", Generated: GeneratedVirtual, GenerationExpression: "1"}, notNull{}, 170000); !errors.Is(err, ErrUnsupportedVersion) {
+	if _, err := columnDefinition(&Column{Name: "a", Type: "integer", Generated: GeneratedVirtual, GenerationExpression: "1"}, notNull{}, "t", 170000, nil); !errors.Is(err, ErrUnsupportedVersion) {
 		t.Errorf("virtual column on 17: %v", err)
 	}
 }

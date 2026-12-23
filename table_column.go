@@ -97,6 +97,17 @@ type IdentitySequence struct {
 	MaxValue  int64
 	Cache     int64
 	Cycle     bool
+
+	// Privileges are the sequence's ACL, per grantee, in stored order; its
+	// owner is always the table's. One never set reads as the hard-wired
+	// default, the owner's every privilege (PrivilegesDefault).
+	Privileges []PrivilegeGrant
+
+	// PrivilegesDefault reports that the ACL was never set (relacl NULL).
+	PrivilegesDefault bool
+
+	// Comment is COMMENT ON SEQUENCE's text, empty for none.
+	Comment string
 }
 
 // InheritedColumn is what a parent's column of the same name says of the
@@ -215,7 +226,8 @@ var columnsQuery = `SELECT a.attnum::integer, a.attname::pg_catalog.text, a.attt
 	COALESCE(sq.seqstart, 0), COALESCE(sq.seqincrement, 0), COALESCE(sq.seqmin, 0), COALESCE(sq.seqmax, 0),
 	COALESCE(sq.seqcache, 0), COALESCE(sq.seqcycle, false),
 	par.storage IS NOT NULL, COALESCE(par.def, ''), COALESCE(par.attnotnull, false),
-	COALESCE(par.storage, ''), COALESCE(par.compression, ''), COALESCE(par.generation, '')
+	COALESCE(par.storage, ''), COALESCE(par.compression, ''), COALESCE(par.generation, ''),
+	` + aclColumns("sp") + `, COALESCE(sq.acldefault, false), COALESCE(sq.comment, '')
 FROM pg_catalog.pg_attribute a
 JOIN pg_catalog.pg_type t ON t.oid = a.atttypid
 JOIN pg_catalog.pg_namespace tn ON tn.oid = t.typnamespace
@@ -225,11 +237,15 @@ LEFT JOIN pg_catalog.pg_collation co ON co.oid = a.attcollation
 LEFT JOIN pg_catalog.pg_namespace cn ON cn.oid = co.collnamespace
 LEFT JOIN LATERAL (SELECT sn.nspname::pg_catalog.text AS schema, sc.relname::pg_catalog.text AS name,
 		pg_catalog.format_type(s.seqtypid, NULL) AS type,
-		s.seqstart, s.seqincrement, s.seqmin, s.seqmax, s.seqcache, s.seqcycle
+		s.seqstart, s.seqincrement, s.seqmin, s.seqmax, s.seqcache, s.seqcycle,
+		COALESCE(sc.relacl, pg_catalog.acldefault('s', sc.relowner)) AS acl, sc.relacl IS NULL AS acldefault,
+		sd.description AS comment
 	FROM pg_catalog.pg_depend d
 	JOIN pg_catalog.pg_sequence s ON s.seqrelid = d.objid
 	JOIN pg_catalog.pg_class sc ON sc.oid = s.seqrelid
 	JOIN pg_catalog.pg_namespace sn ON sn.oid = sc.relnamespace
+	LEFT JOIN pg_catalog.pg_description sd ON sd.objoid = sc.oid
+		AND sd.classoid = 'pg_catalog.pg_class'::pg_catalog.regclass AND sd.objsubid = 0
 	WHERE d.classid = 'pg_catalog.pg_class'::pg_catalog.regclass
 		AND d.refclassid = 'pg_catalog.pg_class'::pg_catalog.regclass
 		AND d.refobjid = a.attrelid AND d.refobjsubid = a.attnum AND d.deptype = 'i') AS sq ON a.attidentity <> ''
@@ -243,6 +259,7 @@ LEFT JOIN LATERAL (SELECT pa.attnotnull, pa.attstorage::pg_catalog.text AS stora
 	WHERE ih.inhrelid = a.attrelid AND pa.attname = a.attname AND pa.attnum > 0 AND NOT pa.attisdropped
 	ORDER BY ih.inhseqno LIMIT 1) AS par ON a.attinhcount > 0
 ` + aclLateral("a.attacl", "p") + `
+` + aclLateral("sq.acl", "sp") + `
 WHERE a.attrelid = $1 AND a.attnum > 0 AND NOT a.attisdropped
 ORDER BY a.attnum`
 
@@ -250,7 +267,7 @@ ORDER BY a.attnum`
 func scanColumn(scan func(...any) error) (*Column, error) {
 	c := &Column{}
 	var identity, generated, storage string
-	var acl privilegeArrays
+	var acl, seqACL privilegeArrays
 	var fdwOptions, options []string
 	var defaultStorage, compression, parStorage, parCompression string
 	var hasSequence, hasParent bool
@@ -263,20 +280,25 @@ func scanColumn(scan func(...any) error) (*Column, error) {
 	dest = append(dest, &fdwOptions, &c.Comment, &defaultStorage, &compression, &options,
 		&hasSequence, &seq.Schema, &seq.Name, &seq.DataType, &seq.Start, &seq.Increment, &seq.MinValue, &seq.MaxValue, &seq.Cache, &seq.Cycle,
 		&hasParent, &par.Default, &par.NotNull, &parStorage, &parCompression, &par.GenerationExpression)
+	dest = append(dest, seqACL.dest()...)
+	dest = append(dest, &seq.PrivilegesDefault, &seq.Comment)
 	if err := scan(dest...); err != nil {
 		return nil, err
 	}
 	c.Identity, c.Generated, c.Storage = IdentityKind(identity), GeneratedKind(generated), StorageKind(storage)
 	c.DefaultStorage, c.Compression = StorageKind(defaultStorage), CompressionKind(compression)
 	c.FDWOptions, c.Options = parseSettings(fdwOptions), parseSettings(options)
+	var err error
 	if hasSequence {
+		if seq.Privileges, err = seqACL.all(); err != nil {
+			return nil, err
+		}
 		c.IdentitySequence = &seq
 	}
 	if hasParent {
 		par.Storage, par.Compression = StorageKind(parStorage), CompressionKind(parCompression)
 		c.Inherited = &par
 	}
-	var err error
 	c.Privileges, err = acl.all()
 	return c, err
 }

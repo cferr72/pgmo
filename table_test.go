@@ -30,7 +30,8 @@ var (
 		pgtype.TextOID, pgtype.Int4OID, pgtype.BoolOID, pgtype.Int4OID}, append(aclTypes, pgtype.TextArrayOID, pgtype.TextOID,
 		pgtype.TextOID, pgtype.TextOID, pgtype.TextArrayOID,
 		pgtype.BoolOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.Int8OID, pgtype.Int8OID, pgtype.Int8OID, pgtype.Int8OID, pgtype.Int8OID, pgtype.BoolOID,
-		pgtype.BoolOID, pgtype.TextOID, pgtype.BoolOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID)...)
+		pgtype.BoolOID, pgtype.TextOID, pgtype.BoolOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID,
+		pgtype.TextArrayOID, pgtype.TextArrayOID, pgtype.TextArrayOID, pgtype.BoolArrayOID, pgtype.BoolOID, pgtype.TextOID)...)
 	constraintTypes = []uint32{pgtype.OIDOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextArrayOID,
 		pgtype.BoolOID, pgtype.BoolOID, pgtype.BoolOID, pgtype.BoolOID, pgtype.BoolOID, pgtype.Int4OID, pgtype.BoolOID,
 		pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextArrayOID,
@@ -305,11 +306,11 @@ func TestTableColumns(t *testing.T) {
 				"e", int32(500), false, int32(2), []string{"B b"}, []string{"own"}, []string{"UPDATE"}, []bool{true},
 				[]string{"column_name=Label", "x=a=b"}, "lbl",
 				"x", "l", []string{"n_distinct=100"}, false, "", "", "", int64(0), int64(0), int64(0), int64(0), int64(0), false,
-				true, "8", true, "m", "p", "(a * 2)"},
+				true, "8", true, "m", "p", "(a * 2)", nil, nil, nil, nil, false, ""},
 			[]any{int32(9), "tripled", uint32(1700), "numeric", false, "", "d", "v", "(amount * (3)::numeric)", "", "",
 				"m", int32(-1), true, int32(0), nil, nil, nil, nil, []string{}, "",
 				"p", "", []string{}, true, "app", "kid_id_seq", "integer", int64(10), int64(5), int64(1), int64(99), int64(7), true,
-				false, "", false, "", "", ""}),
+				false, "", false, "", "", "", []string{"R r"}, []string{"own"}, []string{"USAGE"}, []bool{true}, true, "its seq"}),
 	})
 	cols, err := tb.Columns(t.Context())
 	if err != nil {
@@ -326,7 +327,9 @@ func TestTableColumns(t *testing.T) {
 		{Number: 9, Name: "tripled", TypeOID: 1700, Type: "numeric", Identity: pgmo.IdentityByDefault, Generated: pgmo.GeneratedVirtual,
 			GenerationExpression: "(amount * (3)::numeric)", Storage: pgmo.StorageMain, DefaultStorage: pgmo.StoragePlain, StatisticsTarget: -1, IsLocal: true,
 			IdentitySequence: &pgmo.IdentitySequence{ObjectName: pgmo.ObjectName{Schema: "app", Name: "kid_id_seq"}, DataType: "integer",
-				Start: 10, Increment: 5, MinValue: 1, MaxValue: 99, Cache: 7, Cycle: true}},
+				Start: 10, Increment: 5, MinValue: 1, MaxValue: 99, Cache: 7, Cycle: true,
+				Privileges:        []pgmo.PrivilegeGrant{{Grantee: "R r", Grantor: "own", Privilege: pgmo.PrivilegeUsage, Grantable: true}},
+				PrivilegesDefault: true, Comment: "its seq"}},
 	}
 	if len(cols) != 2 || !reflect.DeepEqual(*cols[0], want[0]) || !reflect.DeepEqual(*cols[1], want[1]) {
 		t.Errorf("Columns =\n%+v\n%+v\nwant\n%+v", cols[0], cols[1], want)

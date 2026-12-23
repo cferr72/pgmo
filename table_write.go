@@ -54,6 +54,11 @@ type ColumnSpec struct {
 	// makes the column NOT NULL and gives it a sequence of its own.
 	Identity IdentityKind
 
+	// IdentitySequenceName is SEQUENCE NAME, the name of an identity
+	// column's sequence; zero for the server's choice (table_column_seq).
+	// Its schema, "" for the table's, can be no other.
+	IdentitySequenceName ObjectName
+
 	// IdentityOptions are the options of an identity column's sequence;
 	// DataType (the column's) and OwnedBy (the column) are refused.
 	IdentityOptions SequenceOptions
@@ -98,6 +103,10 @@ func (c ColumnSpec) definition(num int) (string, error) {
 	switch {
 	case c.Identity == IdentityNone && c.IdentityOptions != SequenceOptions{}:
 		return "", invalidf("column %s: identity options with no Identity kind", col)
+	case c.Identity == IdentityNone && c.IdentitySequenceName != ObjectName{}:
+		return "", invalidf("column %s: an identity sequence's name with no Identity kind", col)
+	case c.IdentitySequenceName.Name == "" && c.IdentitySequenceName.Schema != "":
+		return "", invalidf("column %s: an identity sequence's schema with no name", col)
 	case c.IdentityOptions.DataType != "" || c.IdentityOptions.OwnedBy != nil:
 		return "", invalidf("column %s: an identity sequence's type and owner are the column's", col)
 	case !c.NotNull && (c.NotNullName != "" || c.NotNullNoInherit):
@@ -133,6 +142,9 @@ func (c ColumnSpec) definition(num int) (string, error) {
 		opts, err := c.IdentityOptions.options()
 		if err != nil {
 			return "", err
+		}
+		if c.IdentitySequenceName.Name != "" {
+			opts = append([]string{"SEQUENCE NAME " + c.IdentitySequenceName.QualifiedName()}, opts...)
 		}
 		if len(opts) > 0 {
 			def += " (" + strings.Join(opts, " ") + ")"
