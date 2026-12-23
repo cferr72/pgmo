@@ -238,6 +238,9 @@ func TestIndexCreate(t *testing.T) {
 	got := sc.indexStatements([]*Index{{Name: "pk", Definition: "CREATE UNIQUE INDEX pk ON t (a)", Constraint: "pk"},
 		{Name: "att", Definition: "CREATE INDEX att ON t (a)", Parent: ObjectName{"s", "p_a"}},
 		{Name: "C c", Definition: "CREATE INDEX \"C c\" ON t (b)", Clustered: true}}, "t", false)
+	if pk := sc.indexStatements([]*Index{{Name: "pk", Constraint: "pk", Clustered: true}}, "t", false); !slices.Equal(pk, []string{"ALTER TABLE t CLUSTER ON pk"}) {
+		t.Errorf("clustered on a primary key: %q", pk)
+	}
 	if want := []string{`CREATE INDEX "C c" ON t (b)`, `ALTER TABLE t CLUSTER ON "C c"`}; !slices.Equal(got, want) {
 		t.Errorf("indexStatements = %q, want %q", got, want)
 	}
