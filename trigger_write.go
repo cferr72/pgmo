@@ -131,7 +131,7 @@ func createTriggerStatement(req CreateTriggerRequest) (string, error) {
 		b.WriteString(" FOR EACH STATEMENT")
 	}
 	if req.When != "" {
-		b.WriteString(" WHEN (" + req.When + ")")
+		b.WriteString(" WHEN (" + sqlText(req.When) + ")")
 	}
 	args := make([]string, len(req.Arguments))
 	for i, a := range req.Arguments {

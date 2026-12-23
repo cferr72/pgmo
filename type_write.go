@@ -66,7 +66,7 @@ func (d *Database) CreateCompositeType(ctx context.Context, req CreateCompositeT
 			if a.Name == "" || a.Type == "" {
 				return "", invalidf("attribute %d: a name and a type are required", i+1)
 			}
-			attrs[i] = pgsql.QuoteIdent(a.Name) + " " + a.Type
+			attrs[i] = pgsql.QuoteIdent(a.Name) + " " + sqlText(a.Type)
 			if a.Collation.Name != "" {
 				attrs[i] += " COLLATE " + a.Collation.QualifiedName()
 			}
@@ -110,7 +110,7 @@ func (d *Database) CreateRangeType(ctx context.Context, req CreateRangeTypeReque
 		if req.Subtype == "" {
 			return "", invalidf("no subtype")
 		}
-		opts := []string{"SUBTYPE = " + req.Subtype}
+		opts := []string{"SUBTYPE = " + sqlText(req.Subtype)}
 		named := func(option string, o ObjectName) {
 			if o.Name != "" {
 				opts = append(opts, option+" = "+o.QualifiedName())
@@ -258,7 +258,7 @@ func (c DomainConstraintSpec) definition() (string, error) {
 	if c.Check == "" {
 		return "", invalidf("a CHECK constraint with no expression")
 	}
-	def := "CHECK (" + c.Check + ")"
+	def := "CHECK (" + sqlText(c.Check) + ")"
 	if c.Name != "" {
 		def = "CONSTRAINT " + pgsql.QuoteIdent(c.Name) + " " + def
 	}
@@ -298,12 +298,12 @@ func (d *Database) CreateDomain(ctx context.Context, req CreateDomainRequest) (*
 	if req.BaseType == "" {
 		return nil, invalidf("pgmo: %s: no base type", op)
 	}
-	stmt := "CREATE DOMAIN " + pgsql.QualifiedName(req.Schema, req.Name) + " AS " + req.BaseType
+	stmt := "CREATE DOMAIN " + pgsql.QualifiedName(req.Schema, req.Name) + " AS " + sqlText(req.BaseType)
 	if req.Collation.Name != "" {
 		stmt += " COLLATE " + req.Collation.QualifiedName()
 	}
 	if req.Default != "" {
-		stmt += " DEFAULT " + req.Default
+		stmt += " DEFAULT " + sqlText(req.Default)
 	}
 	if req.NotNull {
 		stmt += " NOT NULL"

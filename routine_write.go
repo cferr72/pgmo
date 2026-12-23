@@ -60,9 +60,9 @@ func (a RoutineArgumentSpec) definition() string {
 	if a.Name != "" {
 		parts = append(parts, pgsql.QuoteIdent(a.Name))
 	}
-	parts = append(parts, a.Type)
+	parts = append(parts, sqlText(a.Type))
 	if a.Default != "" {
-		parts = append(parts, "DEFAULT "+a.Default)
+		parts = append(parts, "DEFAULT "+sqlText(a.Default))
 	}
 	return strings.Join(parts, " ")
 }
@@ -84,7 +84,7 @@ func routineParameters(args []RoutineArgumentSpec, procedure bool) (params, tabl
 			if a.Name == "" || a.Default != "" {
 				return nil, nil, nil, invalidf("argument %d: a RETURNS TABLE column takes a name and no default", i+1)
 			}
-			table = append(table, pgsql.QuoteIdent(a.Name)+" "+a.Type)
+			table = append(table, pgsql.QuoteIdent(a.Name)+" "+sqlText(a.Type))
 			continue
 		default:
 			return nil, nil, nil, invalidf("argument %d: unknown mode %q", i+1, string(a.Mode))
@@ -198,9 +198,9 @@ func createFunctionStatement(req CreateFunctionRequest) (string, []string, error
 	case len(table) > 0:
 		b.WriteString(" RETURNS TABLE (" + strings.Join(table, ", ") + ")")
 	case req.ReturnsSet:
-		b.WriteString(" RETURNS SETOF " + req.Returns)
+		b.WriteString(" RETURNS SETOF " + sqlText(req.Returns))
 	case req.Returns != "":
-		b.WriteString(" RETURNS " + req.Returns)
+		b.WriteString(" RETURNS " + sqlText(req.Returns))
 	}
 	b.WriteString(" LANGUAGE " + pgsql.QuoteIdent(req.Language))
 	switch req.Volatility {

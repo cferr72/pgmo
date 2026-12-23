@@ -77,7 +77,7 @@ func createViewStatement(req CreateViewRequest) (string, error) {
 	if len(opts) > 0 {
 		b.WriteString(" WITH (" + strings.Join(opts, ", ") + ")")
 	}
-	b.WriteString(" AS " + req.Query)
+	b.WriteString(" AS " + sqlText(req.Query))
 	switch req.CheckOption {
 	case CheckOptionNone:
 	case CheckOptionLocal, CheckOptionCascaded:
@@ -250,7 +250,7 @@ func createMaterializedViewStatement(req CreateMaterializedViewRequest) (string,
 	if req.Tablespace != "" {
 		stmt += " TABLESPACE " + pgsql.QuoteIdent(req.Tablespace)
 	}
-	stmt += " AS " + req.Query
+	stmt += " AS " + sqlText(req.Query)
 	if req.NoData {
 		stmt += " WITH NO DATA"
 	}
