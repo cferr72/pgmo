@@ -2449,7 +2449,11 @@ the object" guard `parts` already ensures; removed).
 ### Completion snapshot and used names (`catalog.go`, `used_names.go`)
 
 `Database.Catalog` reads a database's schemas, relations, columns, routines and
-types in bulk, for a caller's completion. `Database.UsedNames` reads only the
+types in bulk, for a caller's completion, and its foreign keys: their columns
+paired in key order, partitions' copies (`conparentid`) left out because the
+parent's key and `CatalogRelation.PartitionOf` say the same, `Period` from
+`conperiod` (18+; golden `catalog_foreign_keys.sql`). The keys are read last and
+their failure is `Catalog.ForeignKeysErr`, not the snapshot's. `Database.UsedNames` reads only the
 names taken in the user schemas, in the two namespaces a `CREATE` is refused
 for reusing (`pg_class`, `pg_type`), for a create dialog's check.
 

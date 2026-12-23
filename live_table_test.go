@@ -654,3 +654,74 @@ func TestLiveReferencingForeignKeys(t *testing.T) {
 		}
 	}
 }
+
+// TestLiveCatalogForeignKeys reads Catalog's keys: a composite key declared in
+// another order than its columns, a self-reference, a key on and to a
+// partitioned table without the copies its partitions hold, and a PERIOD key
+// (18); and each partition's PartitionOf, an inheritance child having none.
+func TestLiveCatalogForeignKeys(t *testing.T) {
+	admin, ctx, done := liveDB(t)
+	t.Cleanup(done)
+	db := fmt.Sprintf("pgmo_live_catfk_%d", time.Now().UnixNano())
+	t.Cleanup(func() {
+		if _, err := admin.Exec(context.Background(), "DROP DATABASE IF EXISTS "+pgsql.QuoteIdent(db)+" WITH (FORCE)"); err != nil {
+			t.Errorf("drop database: %v", err)
+		}
+	})
+	if _, err := admin.Exec(ctx, "CREATE DATABASE "+pgsql.QuoteIdent(db)); err != nil {
+		t.Fatal(err)
+	}
+	conn := liveScratchConn(t, ctx, db)
+	s, err := NewServer(ctx, conn)
+	if err != nil {
+		t.Fatal(err)
+	}
+	stmts := []string{
+		"CREATE SCHEMA app",
+		"CREATE TABLE app.two (a integer, b integer, PRIMARY KEY (b, a))",
+		`CREATE TABLE app.ref (x integer, "B b" integer, up integer, id integer PRIMARY KEY,
+			CONSTRAINT ref_two FOREIGN KEY ("B b", x) REFERENCES app.two (b, a), CONSTRAINT ref_up FOREIGN KEY (up) REFERENCES app.ref)`,
+		"CREATE TABLE app.pt (id integer PRIMARY KEY, up integer CONSTRAINT pt_up REFERENCES app.ref) PARTITION BY RANGE (id)",
+		"CREATE TABLE app.pt1 PARTITION OF app.pt FOR VALUES FROM (0) TO (10) PARTITION BY RANGE (id)",
+		"CREATE TABLE app.pt1a PARTITION OF app.pt1 FOR VALUES FROM (0) TO (5)",
+		"CREATE TABLE app.to_pt (id integer CONSTRAINT to_pt_fk REFERENCES app.pt)",
+		"CREATE TABLE app.kid () INHERITS (app.two)",
+	}
+	want := []string{
+		"pt_up: pt[up] ref[id] false",
+		"ref_two: ref[B b x] two[b a] false",
+		"ref_up: ref[up] ref[id] false",
+		"to_pt_fk: to_pt[id] pt[id] false",
+	}
+	if s.Version() >= PostgreSQL18 {
+		stmts = append(stmts,
+			"CREATE TABLE app.span (k int4range, at daterange, PRIMARY KEY (k, at WITHOUT OVERLAPS))",
+			"CREATE TABLE app.span_ref (k int4range, at daterange, CONSTRAINT span_fk FOREIGN KEY (k, PERIOD at) REFERENCES app.span (k, PERIOD at))")
+		want = slices.Insert(want, 3, "span_fk: span_ref[k at] span[k at] true")
+	}
+	for _, stmt := range stmts {
+		if _, err := conn.Exec(ctx, stmt); err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+	cat, err := s.DatabaseRef(db).Catalog(ctx)
+	if err != nil || cat.ForeignKeysErr != nil {
+		t.Fatal(err, cat.ForeignKeysErr)
+	}
+	var got []string
+	for _, k := range cat.ForeignKeys {
+		got = append(got, fmt.Sprintf("%s: %s%v %s%v %v", k.Name, k.Table.Name, k.Columns, k.Referenced.Name, k.ReferencedColumns, k.Period))
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("ForeignKeys = %q\nwant %q", got, want)
+	}
+	parents := map[string]string{}
+	for _, r := range cat.Relations {
+		if r.PartitionOf != (ObjectName{}) {
+			parents[r.Name] = r.PartitionOf.Schema + "." + r.PartitionOf.Name
+		}
+	}
+	if want := map[string]string{"pt1": "app.pt", "pt1a": "app.pt1"}; !reflect.DeepEqual(parents, want) {
+		t.Errorf("PartitionOf = %v, want %v", parents, want)
+	}
+}

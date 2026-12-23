@@ -19,14 +19,18 @@ func TestCatalog(t *testing.T) {
 	other.On("current_schemas", rowsOf([]uint32{pgtype.TextArrayOID}, []any{[]string{"pg_catalog", "public"}}))
 	other.On("FROM pg_catalog.pg_namespace n\nWHERE", rowsOf([]uint32{pgtype.TextOID}, []any{"app"}, []any{"public"}))
 	other.On("FROM pg_catalog.pg_class c", rowsOf(
-		[]uint32{pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextArrayOID, pgtype.TextArrayOID, pgtype.BoolArrayOID},
-		[]any{"app", "orders", "table", []string{"id", "note"}, []string{"integer", "text"}, []bool{true, false}},
-		[]any{"app", "v", "view", []string{}, []string{}, []bool{}}))
+		[]uint32{pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextArrayOID, pgtype.TextArrayOID, pgtype.BoolArrayOID},
+		[]any{"app", "orders", "table", "", "", []string{"id", "note"}, []string{"integer", "text"}, []bool{true, false}},
+		[]any{"app", "orders_1", "table", "app", "orders", []string{}, []string{}, []bool{}},
+		[]any{"app", "v", "view", "", "", []string{}, []string{}, []bool{}}))
 	other.On("FROM pg_catalog.pg_proc p", rowsOf(
 		[]uint32{pgtype.OIDOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.BoolOID, pgtype.TextArrayOID, pgtype.TextArrayOID},
 		[]any{uint32(42), "app", "f", "function", "SETOF record", true, []string{"a"}, []string{"integer"}}))
 	other.On("FROM pg_catalog.pg_type t", rowsOf([]uint32{pgtype.TextOID, pgtype.TextOID, pgtype.BoolOID},
 		[]any{"app", "mood", false}, []any{"app", "pos", true}))
+	other.On("FROM pg_catalog.pg_constraint co", rowsOf(
+		[]uint32{pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextArrayOID, pgtype.TextArrayOID, pgtype.BoolOID},
+		[]any{"items_fk", "app", "items", "public", "orders", []string{"b", "a"}, []string{"id", "note"}, true}))
 	readsOnlyIn(t, f, "FROM pg_catalog.pg_type t")
 	got, err := f.Server().DatabaseRef("appdb").Catalog(t.Context())
 	if err != nil {
@@ -37,11 +41,15 @@ func TestCatalog(t *testing.T) {
 		Schemas:    []string{"app", "public"},
 		Relations: []pgmo.CatalogRelation{
 			{Schema: "app", Name: "orders", Kind: "table", Columns: []pgmo.CatalogColumn{{Name: "id", Type: "integer", NotNull: true}, {Name: "note", Type: "text"}}},
+			{Schema: "app", Name: "orders_1", Kind: "table", PartitionOf: pgmo.ObjectName{Schema: "app", Name: "orders"}},
 			{Schema: "app", Name: "v", Kind: "view"},
 		},
 		Routines: []pgmo.CatalogRoutine{{OID: 42, Schema: "app", Name: "f", Kind: "function", Returns: "SETOF record", ReturnsSet: true,
 			Columns: []pgmo.CatalogColumn{{Name: "a", Type: "integer"}}}},
 		Types: []pgmo.CatalogType{{Schema: "app", Name: "mood"}, {Schema: "app", Name: "pos", Domain: true}},
+		ForeignKeys: []pgmo.CatalogForeignKey{{Name: "items_fk", Table: pgmo.ObjectName{Schema: "app", Name: "items"},
+			Referenced: pgmo.ObjectName{Schema: "public", Name: "orders"},
+			Columns:    []string{"b", "a"}, ReferencedColumns: []string{"id", "note"}, Period: true}},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("Catalog = %+v\nwant %+v", got, want)
@@ -60,5 +68,28 @@ func TestCatalog(t *testing.T) {
 	_, err = f.Server().DatabaseRef("appdb").Catalog(t.Context())
 	if !pgmo.IsPermissionDenied(err) || !strings.HasPrefix(err.Error(), `pgmo: read the catalog of database "appdb": `) {
 		t.Errorf("refused: err = %v, want the server's 42501 wrapped once naming the read", err)
+	}
+}
+
+// A refused foreign-key read is reported beside the snapshot, not instead of
+// it.
+func TestCatalogForeignKeysRefused(t *testing.T) {
+	f := pgmotest.New(t)
+	db := f.Database("appdb")
+	db.On("current_schemas", rowsOf([]uint32{pgtype.TextArrayOID}, []any{[]string{"public"}}))
+	db.On("FROM pg_catalog.pg_namespace n\nWHERE", rowsOf([]uint32{pgtype.TextOID}, []any{"public"}))
+	db.On("FROM pg_catalog.pg_class c", rowsOf([]uint32{pgtype.TextOID}))
+	db.On("FROM pg_catalog.pg_proc p", rowsOf([]uint32{pgtype.TextOID}))
+	db.On("FROM pg_catalog.pg_type t", rowsOf([]uint32{pgtype.TextOID, pgtype.TextOID, pgtype.BoolOID}, []any{"public", "mood", false}))
+	db.On("FROM pg_catalog.pg_constraint co", pgmotest.Fail(&pgconn.PgError{Code: "42501", Message: "permission denied"}))
+	cat, err := f.Server().DatabaseRef("appdb").Catalog(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cat.Schemas) != 1 || len(cat.Types) != 1 || cat.ForeignKeys != nil {
+		t.Errorf("Catalog = %+v, want the rest of the snapshot and no keys", cat)
+	}
+	if !pgmo.IsPermissionDenied(cat.ForeignKeysErr) || !strings.HasPrefix(cat.ForeignKeysErr.Error(), `pgmo: read the foreign keys of database "appdb": `) {
+		t.Errorf("ForeignKeysErr = %v", cat.ForeignKeysErr)
 	}
 }

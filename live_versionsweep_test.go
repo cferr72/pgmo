@@ -2567,6 +2567,13 @@ func sweepStatistics(sw *sweep, db *Database) {
 		case !slices.Contains(cat.Types, CatalogType{Schema: "pg_catalog", Name: "int4"}) ||
 			slices.Contains(cat.Types, CatalogType{Schema: "pg_catalog", Name: "_int4"}):
 			err = fmt.Errorf("%d types: want int4 and not its array type _int4", len(cat.Types))
+		case cat.ForeignKeysErr != nil:
+			err = cat.ForeignKeysErr
+		case !slices.ContainsFunc(cat.ForeignKeys, func(k CatalogForeignKey) bool {
+			return k.Table == ObjectName{"app", "child"} && k.Referenced == ObjectName{"app", "parent"} &&
+				slices.Equal(k.Columns, []string{"parent_id"}) && slices.Equal(k.ReferencedColumns, []string{"id"})
+		}):
+			err = fmt.Errorf("foreign keys %+v: want app.child (parent_id) to app.parent (id)", cat.ForeignKeys)
 		}
 		return err
 	})

@@ -31,6 +31,7 @@ lands; known ones are in `ARCHITECTURE.md` § Version gating):
 | Column or construct | Held by |
 |---|---|
 | `pg_constraint.conenforced` (18) | `constraintsQuery` (`colSince`, `true` before), `constraint.sql`, `TestTableConstraints`, `TestLiveTables` (NOT ENFORCED on 18) |
+| `pg_constraint.conperiod` (18) | `catalogForeignKeysQuery` (`colSince`, `false` before), `catalog_foreign_keys.sql`, `TestLiveCatalogForeignKeys` (PERIOD on 18) |
 | `pg_attribute.attstattarget` (`int4` 15–16, nullable `int2` 17+) | ungated: `COALESCE(…, -1)::integer` reads both; `TestLiveTables` on pg15–pg18 |
 | NOT NULL as `pg_constraint` rows (18) | ungated: listed when present; `TestLiveTables` |
 | `attgenerated = 'v'` (18) | ungated value: `GeneratedVirtual`; `TestLiveTables` on 18 |

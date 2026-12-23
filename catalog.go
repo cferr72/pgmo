@@ -8,8 +8,8 @@ import (
 // catalog.go is gosmo's Database.Catalog: one database's names in bulk, for
 // a SQL editor's completion — every schema, every relation a query can
 // read with its columns, every routine with the columns a call in FROM
-// returns, every type a cast or column can name, and the search_path a bare
-// name resolves through. One cheap snapshot, read in a few statements,
+// returns, every type a cast or column can name, every foreign key a join can
+// follow, and the search_path a bare name resolves through. One cheap snapshot, read in a few statements,
 // rather than every family's full listing: nothing in it is a handle, and
 // nothing in it is meant to be written through.
 //
@@ -45,6 +45,16 @@ type Catalog struct {
 	// without the implicit array types and the row types of relations other
 	// than composite types (as Database.Types lists them).
 	Types []CatalogType
+
+	// ForeignKeys is every foreign key, ordered by schema, table and name.
+	// The copies the server keeps for partitions are left out: a key of a
+	// partitioned table, or one referencing it, holds for each partition
+	// (CatalogRelation.PartitionOf) under the same column names.
+	ForeignKeys []CatalogForeignKey
+
+	// ForeignKeysErr is why ForeignKeys could not be read. It costs the rest
+	// of the snapshot nothing: Catalog itself still succeeds.
+	ForeignKeysErr error
 }
 
 // CatalogRelation is one relation in a Catalog.
@@ -55,9 +65,28 @@ type CatalogRelation struct {
 	// "foreign table".
 	Kind string
 
+	// PartitionOf is the partitioned table a partition is attached to; zero
+	// for any other relation.
+	PartitionOf ObjectName
+
 	// Columns are the relation's columns in attnum order, dropped and
 	// system columns left out.
 	Columns []CatalogColumn
+}
+
+// CatalogForeignKey is one foreign key in a Catalog.
+type CatalogForeignKey struct {
+	Name string
+
+	// Table is the table the key is on, Referenced the one it references.
+	Table, Referenced ObjectName
+
+	// Columns and ReferencedColumns pair by position, in the key's order.
+	Columns, ReferencedColumns []string
+
+	// Period reports a temporal key (18+): its last column pair is ranges,
+	// matched by containment (PERIOD) rather than equality.
+	Period bool
 }
 
 // CatalogColumn is one column of a CatalogRelation or of a routine's
@@ -123,9 +152,13 @@ ORDER BY 1`
 var catalogRelationsSelect = `SELECT n.nspname::pg_catalog.text, c.relname::pg_catalog.text,
 	CASE c.relkind WHEN 'p' THEN 'partitioned table' WHEN 'v' THEN 'view'
 		WHEN 'm' THEN 'materialized view' WHEN 'f' THEN 'foreign table' ELSE 'table' END,
+	COALESCE(pn.nspname::pg_catalog.text, ''), COALESCE(pc.relname::pg_catalog.text, ''),
 	COALESCE(a.names, '{}'), COALESCE(a.types, '{}'), COALESCE(a.nonnull, '{}')
 FROM pg_catalog.pg_class c
 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+LEFT JOIN pg_catalog.pg_inherits i ON i.inhrelid = c.oid AND c.relispartition
+LEFT JOIN pg_catalog.pg_class pc ON pc.oid = i.inhparent
+LEFT JOIN pg_catalog.pg_namespace pn ON pn.oid = pc.relnamespace
 LEFT JOIN LATERAL (
 	SELECT pg_catalog.array_agg(a.attname::pg_catalog.text ORDER BY a.attnum),
 		pg_catalog.array_agg(pg_catalog.format_type(a.atttypid, a.atttypmod) ORDER BY a.attnum),
@@ -176,6 +209,24 @@ WHERE (t.typrelid = 0 OR r.relkind = 'c')
 	AND ` + catalogNotSchema("n.nspname") + `
 ORDER BY 1, 2`
 
+// catalogForeignKeysQuery reads the foreign keys but a partition's copies
+// (conparentid), for a server at num: conperiod is 18+.
+func catalogForeignKeysQuery(num int) string {
+	return `SELECT co.conname::pg_catalog.text,
+	n.nspname::pg_catalog.text, c.relname::pg_catalog.text,
+	fn.nspname::pg_catalog.text, fc.relname::pg_catalog.text,
+	` + constraintColumns("co.conkey", "co.conrelid") + `,
+	` + constraintColumns("co.confkey", "co.confrelid") + `,
+	` + colSince(num, PostgreSQL18, "co.conperiod", "false") + `
+FROM pg_catalog.pg_constraint co
+JOIN pg_catalog.pg_class c ON c.oid = co.conrelid
+JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+JOIN pg_catalog.pg_class fc ON fc.oid = co.confrelid
+JOIN pg_catalog.pg_namespace fn ON fn.oid = fc.relnamespace
+WHERE co.contype = 'f' AND co.conparentid = 0 AND ` + catalogNotSchema("n.nspname") + `
+ORDER BY 2, 3, 1`
+}
+
 // Catalog reads the database's names in bulk (see Catalog), through the
 // database's own pool. The catalogs are readable by every role, so it sees
 // every name whatever the role's privileges; whether the role may read a
@@ -201,7 +252,7 @@ func (d *Database) Catalog(ctx context.Context) (*Catalog, error) {
 		var r CatalogRelation
 		var names, types []string
 		var notNull []bool
-		if err := scan(&r.Schema, &r.Name, &r.Kind, &names, &types, &notNull); err != nil {
+		if err := scan(&r.Schema, &r.Name, &r.Kind, &r.PartitionOf.Schema, &r.PartitionOf.Name, &names, &types, &notNull); err != nil {
 			return r, err
 		}
 		r.Columns = catalogColumns(names, types, notNull)
@@ -227,6 +278,14 @@ func (d *Database) Catalog(ctx context.Context) (*Catalog, error) {
 	}, catalogTypesSelect); err != nil {
 		return nil, err
 	}
+	// Last, so that a read cut short by ctx has cost the others nothing.
+	cat.ForeignKeys, cat.ForeignKeysErr = scanRows(ctx, q, fmt.Sprintf("read the foreign keys of database %q", d.Name),
+		func(scan func(...any) error) (CatalogForeignKey, error) {
+			var k CatalogForeignKey
+			err := scan(&k.Name, &k.Table.Schema, &k.Table.Name, &k.Referenced.Schema, &k.Referenced.Name,
+				&k.Columns, &k.ReferencedColumns, &k.Period)
+			return k, err
+		}, catalogForeignKeysQuery(int(d.server.version)))
 	return cat, nil
 }
 

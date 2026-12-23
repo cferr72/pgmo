@@ -80,6 +80,12 @@ var goldenQueries = []goldenQuery{
 		render:    referencingForeignKeysQuery,
 	},
 	{
+		name:      "catalog_foreign_keys",
+		relations: []string{"pg_constraint"},
+		columns:   []string{"conperiod"},
+		render:    catalogForeignKeysQuery,
+	},
+	{
 		name:      "collation",
 		relations: []string{"pg_collation"},
 		columns:   []string{"colliculocale", "colllocale", "collicurules"},
