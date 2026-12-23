@@ -2131,6 +2131,12 @@ below `jit_above_cost`.
   `LanguageRef`. Schema-less; `IsSystem` is `oid < 16384` — internal, c,
   sql and plpgsql (the last also an extension member). ACL USAGE, default
   `acldefault('l', owner)`.
+- **Large objects** (`large_object.go`): `Database.LargeObjectByOID` alone —
+  owner, ACL (SELECT, UPDATE; default `acldefault('L', owner)`), comment
+  (classoid `pg_largeobject`). No listing (a database may hold millions), no
+  data. A parameter's ACL is `Server.ParameterPrivileges` (`setting.go`):
+  `pg_parameter_acl` has a row only while something is granted, names in
+  lower case.
 - **Casts** (`cast.go`): `Database.Casts`, `CastByTypes(ctx, source,
   target OID)`, `CastRef(source, target string)`, `Cast.Signature()` →
   `(source AS target)`; `FunctionArguments` (P5.1, `typeName` over the

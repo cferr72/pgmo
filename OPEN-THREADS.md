@@ -630,10 +630,6 @@ Seen again 2026-11-21 during P4.1 (2 of 8 runs under `-race`).
   privilege (or `aclexplode` joined to the role's transitive memberships).
   pgMS's permission pages (P8) will want one read per object kind for a
   role; add it to P5 with the scripter's ACL rendering.
-- **ACLs not read yet:** a database's (`datacl`), a parameter's
-  (`pg_parameter_acl`, which has no other read), a large object's
-  (`pg_largeobject_metadata`; large objects have no family). Each is written
-  by `ApplyPrivileges`; `TestLivePrivilegeWrites` reads them by hand.
 - **One securable per statement.** GRANT takes a list (`ON TABLE a, b`);
   `ApplyPrivileges` writes one, or ALL … IN SCHEMA. A pgMS multi-select
   grant is one call per object — inside `InTransaction` to be atomic.

@@ -287,3 +287,31 @@ const fileSettingsQuery = `SELECT COALESCE(f.sourcefile, ''),
 	COALESCE(f.error, '')
 FROM pg_catalog.pg_file_settings f
 ORDER BY f.seqno`
+
+// parameterPrivilegesQuery is the ACL of the configuration parameter $1, one
+// row per privilege in the ACL's order. pg_parameter_acl holds names in
+// lower case, folded in ASCII; its parname is of the "C" collation, so lower
+// folds so too. Checked on pg15 and pg18.
+var parameterPrivilegesQuery = `SELECT ` + aclGranteeName + `, pg_catalog.pg_get_userbyid(a.grantor)::pg_catalog.text, a.privilege, a.grantable
+FROM pg_catalog.pg_parameter_acl p
+CROSS JOIN LATERAL ` + aclExploded("p.paracl") + `
+WHERE p.parname = pg_catalog.lower($1::pg_catalog.text COLLATE pg_catalog."C")
+ORDER BY a.n`
+
+// ParameterPrivileges reads the privileges granted on the configuration
+// parameter name (SET, ALTER SYSTEM), the bootstrap superuser's own included,
+// in the ACL's order. The name matches as the server's does, its ASCII case
+// ignored; an old spelling the server still takes (sort_mem) is not looked
+// up. nil for a parameter nobody was granted anything on: the server keeps
+// a row only while there is a grant, so nil does not say the parameter
+// exists (SettingByName does). Any role may read it.
+func (s *Server) ParameterPrivileges(ctx context.Context, name string) ([]PrivilegeGrant, error) {
+	return scanRows(ctx, s.on(ctx), fmt.Sprintf("read privileges on parameter %q", name),
+		func(scan func(...any) error) (PrivilegeGrant, error) {
+			var g PrivilegeGrant
+			var privilege string
+			err := scan(&g.Grantee, &g.Grantor, &privilege, &g.Grantable)
+			g.Privilege = Privilege(privilege)
+			return g, err
+		}, parameterPrivilegesQuery, name)
+}

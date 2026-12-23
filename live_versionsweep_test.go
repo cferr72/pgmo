@@ -2150,6 +2150,16 @@ func sweepDependencies(sw *sweep, db *Database, plain *Role) {
 		}
 		return err
 	})
+	sw.call("Server.ParameterPrivileges(work_mem)", func(ctx context.Context) error {
+		_, err := sw.srv.ParameterPrivileges(ctx, "Work_Mem")
+		return err
+	})
+	sw.call("Database.LargeObjectByOID(none)", func(ctx context.Context) error {
+		if _, err := db.LargeObjectByOID(ctx, 1); !errors.Is(err, ErrNotFound) {
+			return fmt.Errorf("%v: want ErrNotFound, the fixture has no large object", err)
+		}
+		return nil
+	})
 	sw.call("Database.EffectivePrivileges(pg_monitor)", func(ctx context.Context) error {
 		ps, err := db.EffectivePrivileges(ctx, "pg_monitor")
 		if err == nil && !slices.Contains(ps, EffectivePrivilege{Type: "schema", Name: "app", Privilege: PrivilegeUsage}) {
