@@ -535,6 +535,7 @@ var sweepReaders = map[string]string{
 	"Database.BTreeIndexStats":  "Database.BTreeIndexStats",
 	"Database.CheckIndex":       "Database.CheckIndex",
 	"Database.CheckHeap":        "Database.CheckHeap",
+	"Database.StorageRelations": "Database.StorageRelations",
 
 	// COPY (P6.7): the columns a load writes, read by CopyColumns and
 	// CopyFrom alike, and the export both CopyTo and CopyQueryTo send.
@@ -859,6 +860,7 @@ var sweepMustCall = []string{
 	"Database.BTreeIndexStats",
 	"Database.CheckIndex",
 	"Database.CheckHeap",
+	"Database.StorageRelations",
 
 	// COPY (P6.7), by hand on the fixture's app.child: its columns, and its
 	// export and a query's in each format.

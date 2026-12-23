@@ -222,3 +222,44 @@ func TestCheckHeap(t *testing.T) {
 		t.Errorf("default options sent %v", q.Args)
 	}
 }
+
+// A page the server cannot read ends verify_heapam with an error, which is
+// the corruption found; any other error stays one.
+func TestCheckHeapUnreadablePage(t *testing.T) {
+	for _, c := range []struct {
+		code  string
+		found int
+	}{{"XX001", 1}, {"42501", 0}} {
+		f := pgmotest.New(t)
+		extensionAt(f, "public", "1.5")
+		f.On("verify_heapam(", pgmotest.Fail(&pgconn.PgError{Code: c.code, Message: "invalid page in block 3"}))
+		got, err := f.Server().DatabaseRef(pgmotest.DefaultDatabase).CheckHeap(t.Context(), "app", "t", pgmo.HeapCheckOptions{})
+		if len(got) != c.found || (err == nil) != (c.found == 1) {
+			t.Errorf("%s: %+v, %v", c.code, got, err)
+		}
+		if len(got) == 1 && got[0] != (pgmo.Corruption{Block: -1, Offset: -1, Attribute: -1, Message: "invalid page in block 3"}) {
+			t.Errorf("%s: %+v", c.code, got[0])
+		}
+	}
+}
+
+// StorageRelations pushes the filter into its query and scans every column.
+func TestStorageRelations(t *testing.T) {
+	f := pgmotest.New(t)
+	f.On("indislive", pgmotest.Rows(
+		[]any{uint32(7), "app", "t", "r", "", int64(2)},
+		[]any{uint32(8), "app", "t_pkey", "i", "t", int64(1)},
+	))
+	got, err := f.Server().DatabaseRef(pgmotest.DefaultDatabase).StorageRelations(t.Context(),
+		pgmo.ObjectFilter{Schema: []pgmo.TextCriterion{{Op: pgmo.TextEquals, Value: "App"}}})
+	if err != nil || len(got) != 2 {
+		t.Fatalf("%+v, %v", got, err)
+	}
+	if *got[0] != (pgmo.StorageRelation{OID: 7, Schema: "app", Name: "t", Kind: pgmo.RelationTable, Pages: 2}) ||
+		*got[1] != (pgmo.StorageRelation{OID: 8, Schema: "app", Name: "t_pkey", Kind: pgmo.RelationIndex, Table: "t", Pages: 1}) {
+		t.Errorf("%+v, %+v", *got[0], *got[1])
+	}
+	if q := f.Queries()[len(f.Queries())-1]; len(q.Args) != 1 || q.Arg(0) != "app" {
+		t.Errorf("filter sent %v", q.Args)
+	}
+}

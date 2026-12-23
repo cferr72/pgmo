@@ -2866,6 +2866,21 @@ func sweepMaintenanceChecks(sw *sweep, db *Database) {
 		}
 		return err
 	})
+	sw.call("Database.StorageRelations(app)", func(ctx context.Context) error {
+		rels, err := db.StorageRelations(ctx, ObjectFilter{Schema: []TextCriterion{{Op: TextEquals, Value: "app"}}})
+		if err != nil {
+			return err
+		}
+		var table, index bool
+		for _, r := range rels {
+			table = table || r.Name == "child" && r.Kind == RelationTable && r.Table == ""
+			index = index || r.Name == "child_parent" && r.Kind == RelationIndex && r.Table == "child"
+		}
+		if !table || !index {
+			return fmt.Errorf("%d relations: want app.child and its index child_parent", len(rels))
+		}
+		return nil
+	})
 }
 
 // sweepSettings drives the settings reads (P6.8): the whole listing, a

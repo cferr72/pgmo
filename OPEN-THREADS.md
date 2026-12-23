@@ -697,13 +697,10 @@ Seen again 2026-11-21 during P4.1 (2 of 8 runs under `-race`).
 - **amcheck beyond B-trees and heaps**: `gin_index_check` (amcheck 1.5,
   PostgreSQL 18) is not called; `CheckIndex` is B-tree only (the server
   refuses another method, 0A000). Nor `verify_heapam`'s
-  `startblock`/`endblock`, nor a whole-database check (`pg_amcheck` is a
-  client program).
+  `startblock`/`endblock`. A whole-database check is the caller's loop over
+  `StorageRelations`.
 - **pgstattuple's `pgstatginindex`, `pgstathashindex`, `pg_relpages`** are
   not read.
-- **Heap corruption is fake-tested only**: the live test corrupts an index
-  safely (an operator class reversed after the build), but no SQL-only way
-  corrupts a heap page, so `CheckHeap` returning rows is pinned by the fake.
 
 ## Settings: what P6.8 left
 

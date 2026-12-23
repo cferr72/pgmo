@@ -333,7 +333,8 @@ type HeapCheckOptions struct {
 
 // CheckHeap verifies the heap of the table, materialized view or TOAST
 // table schema.name with amcheck (verify_heapam), under an ACCESS SHARE
-// lock, and returns every corruption found — none for a sound heap.
+// lock, and returns every corruption found — none for a sound heap, the
+// error alone for a page the server cannot read.
 //
 // Needs amcheck 1.3 or later in this database: ErrUnsupportedVersion
 // otherwise.
@@ -368,8 +369,79 @@ func (d *Database) CheckHeap(ctx context.Context, schema, name string, opts Heap
 	}, `SELECT COALESCE(v.blkno, -1), COALESCE(v.offnum, -1), COALESCE(v.attnum, -1), COALESCE(v.msg, '')
 FROM `+pgsql.QualifiedName(ext, "verify_heapam")+`(`+relationArg(1)+`, $2, $3, $4) v`,
 		pgsql.QualifiedName(schema, name), opts.OnErrorStop, opts.CheckToast, skip)
+	if pe, ok := AsPgError(err); ok && hasSQLState(err, corruptionCodes...) {
+		// A page the server could not read at all (a failed checksum, a torn
+		// header) ends the function with an error, not a row.
+		return []Corruption{{Block: -1, Offset: -1, Attribute: -1, Message: pe.Message, Detail: pe.Detail}}, nil
+	}
 	if err != nil {
 		return nil, err
 	}
 	return found, nil
+}
+
+// ============================================================
+// What there is to check
+// ============================================================
+
+// StorageRelation is one relation CheckHeap, or CheckIndex and
+// BTreeIndexStats, can read.
+type StorageRelation struct {
+	OID          OID
+	Schema, Name string
+
+	// Kind is a table's, a materialized view's, a TOAST table's
+	// (CheckHeap's) or an index's (a B-tree: CheckIndex's and
+	// BTreeIndexStats'). Table is an index's table, in the same schema; ""
+	// for the others.
+	Kind  RelationKind
+	Table string
+
+	// Pages is the server's estimate of the relation's pages (relpages), as
+	// of its last VACUUM, ANALYZE or CREATE INDEX: 0 before any. Its actual
+	// size is not read: that would wait for whoever holds an ACCESS
+	// EXCLUSIVE lock on any relation listed.
+	Pages int64
+}
+
+// storageRelationsSelect is StorageRelations' read, ready for a filter's
+// " AND …" terms.
+const storageRelationsSelect = `SELECT c.oid, n.nspname::pg_catalog.text, c.relname::pg_catalog.text,
+	c.relkind::pg_catalog.text, COALESCE(t.relname::pg_catalog.text, ''),
+	c.relpages::pg_catalog.int8
+FROM pg_catalog.pg_class c
+JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+JOIN pg_catalog.pg_am a ON a.oid = c.relam
+LEFT JOIN pg_catalog.pg_index i ON i.indexrelid = c.oid
+LEFT JOIN pg_catalog.pg_class t ON t.oid = i.indrelid
+WHERE (c.relkind IN ('r', 'm', 't') AND a.amname = 'heap'
+	OR c.relkind = 'i' AND a.amname = 'btree' AND i.indisvalid AND i.indisready AND i.indislive)
+	AND c.relpersistence <> 't'
+	AND NOT (c.relpersistence = 'u' AND pg_catalog.pg_is_in_recovery())`
+
+// StorageRelations returns the database's relations f keeps that CheckHeap,
+// or CheckIndex and BTreeIndexStats, can read — a whole-database check's
+// work list, as pg_amcheck builds its own: the heaps (tables, partitions,
+// materialized views, TOAST tables) and the valid B-tree indexes, system
+// catalogs included unless f leaves them out. Left out are what those reads
+// refuse or cannot see: partitioned tables and indexes (their partitions are
+// listed), other access methods, an index a failed CREATE INDEX CONCURRENTLY
+// left invalid, temporary relations, and on a standby unlogged ones. It
+// needs no extension and locks none of them, and any role may read it. In schema and name order;
+// the filter's Name compares the index's own name.
+func (d *Database) StorageRelations(ctx context.Context, f ObjectFilter) ([]*StorageRelation, error) {
+	where, args, err := f.clause(relationFilterColumns, nil)
+	if err != nil {
+		return nil, err
+	}
+	q, err := d.server.onDatabase(ctx, d.Name)
+	if err != nil {
+		return nil, err
+	}
+	return scanRows(ctx, q, fmt.Sprintf("read the storage relations of database %q", d.Name), func(scan func(...any) error) (*StorageRelation, error) {
+		var r StorageRelation
+		err := scan(&r.OID, &r.Schema, &r.Name, &r.Kind, &r.Table, &r.Pages)
+		return &r, err
+	}, storageRelationsSelect+where+`
+ORDER BY n.nspname, c.relname`, args...)
 }
