@@ -30,7 +30,7 @@ var (
 		pgtype.TextOID, pgtype.Int4OID, pgtype.BoolOID, pgtype.Int4OID}, append(aclTypes, pgtype.TextArrayOID, pgtype.TextOID,
 		pgtype.TextOID, pgtype.TextOID, pgtype.TextArrayOID,
 		pgtype.BoolOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.Int8OID, pgtype.Int8OID, pgtype.Int8OID, pgtype.Int8OID, pgtype.Int8OID, pgtype.BoolOID,
-		pgtype.BoolOID, pgtype.TextOID, pgtype.BoolOID, pgtype.TextOID, pgtype.TextOID)...)
+		pgtype.BoolOID, pgtype.TextOID, pgtype.BoolOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID)...)
 	constraintTypes = []uint32{pgtype.OIDOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextArrayOID,
 		pgtype.BoolOID, pgtype.BoolOID, pgtype.BoolOID, pgtype.BoolOID, pgtype.BoolOID, pgtype.Int4OID, pgtype.BoolOID,
 		pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextArrayOID,
@@ -305,11 +305,11 @@ func TestTableColumns(t *testing.T) {
 				"e", int32(500), false, int32(2), []string{"B b"}, []string{"own"}, []string{"UPDATE"}, []bool{true},
 				[]string{"column_name=Label", "x=a=b"}, "lbl",
 				"x", "l", []string{"n_distinct=100"}, false, "", "", "", int64(0), int64(0), int64(0), int64(0), int64(0), false,
-				true, "8", true, "m", "p"},
+				true, "8", true, "m", "p", "(a * 2)"},
 			[]any{int32(9), "tripled", uint32(1700), "numeric", false, "", "d", "v", "(amount * (3)::numeric)", "", "",
 				"m", int32(-1), true, int32(0), nil, nil, nil, nil, []string{}, "",
 				"p", "", []string{}, true, "app", "kid_id_seq", "integer", int64(10), int64(5), int64(1), int64(99), int64(7), true,
-				false, "", false, "", ""}),
+				false, "", false, "", "", ""}),
 	})
 	cols, err := tb.Columns(t.Context())
 	if err != nil {
@@ -319,7 +319,7 @@ func TestTableColumns(t *testing.T) {
 		{Number: 6, Name: "label", TypeOID: 25, Type: "text", NotNull: true, Default: "'x'::text",
 			Collation: pgmo.ObjectName{Schema: "pg_catalog", Name: "C"}, Storage: pgmo.StorageExternal, StatisticsTarget: 500,
 			DefaultStorage: pgmo.StorageExtended, Compression: pgmo.CompressionLZ4, Options: []pgmo.ParameterSetting{{Name: "n_distinct", Value: "100"}},
-			Inherited:    &pgmo.InheritedColumn{Default: "8", NotNull: true, Storage: pgmo.StorageMain, Compression: pgmo.CompressionPGLZ},
+			Inherited:    &pgmo.InheritedColumn{Default: "8", GenerationExpression: "(a * 2)", NotNull: true, Storage: pgmo.StorageMain, Compression: pgmo.CompressionPGLZ},
 			InheritCount: 2, Privileges: []pgmo.PrivilegeGrant{{Grantee: "B b", Grantor: "own", Privilege: pgmo.PrivilegeUpdate, Grantable: true}},
 			FDWOptions: []pgmo.ParameterSetting{{Name: "column_name", Value: "Label"}, {Name: "x", Value: "a=b"}},
 			Comment:    "lbl"},

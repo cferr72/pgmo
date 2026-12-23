@@ -123,12 +123,22 @@ func (l *liveScripter) fidelityFixture() {
 		`ALTER FOREIGN TABLE "S s".fts ALTER COLUMN a SET (n_distinct = 3)`,
 		`ALTER FOREIGN TABLE "S s".fts ALTER COLUMN b SET STATISTICS 40`,
 	)
+	if l.num >= 160000 { // 15 refuses a partition's own generation expression
+		l.exec(l.conn,
+			`CREATE TABLE "S s".gp (k integer, a integer, g integer GENERATED ALWAYS AS (a * 2) STORED,
+				h integer GENERATED ALWAYS AS (a + 1) STORED) PARTITION BY LIST (k)`,
+			`CREATE TABLE "S s".gp1 PARTITION OF "S s".gp (g NOT NULL GENERATED ALWAYS AS (a * 3) STORED) FOR VALUES IN (1)`,
+			`CREATE FOREIGN TABLE "S s".gp2 PARTITION OF "S s".gp (g GENERATED ALWAYS AS (a * 4) STORED) FOR VALUES IN (2) SERVER srv`,
+		)
+	}
 	if l.num >= 170000 {
 		l.exec(l.conn, `COMMENT ON CONSTRAINT nn_nn ON DOMAIN "S s".nn IS 'a named NOT NULL'`)
 	}
 	if l.num >= 180000 {
 		l.exec(l.conn,
 			`COMMENT ON CONSTRAINT opts_e_nn ON "S s".opts IS 'a table''s'`,
+			`CREATE TABLE "S s".gv (k integer, a integer, g integer GENERATED ALWAYS AS (a * 2) VIRTUAL) PARTITION BY LIST (k)`,
+			`CREATE TABLE "S s".gv1 PARTITION OF "S s".gv (g GENERATED ALWAYS AS (a * 3) VIRTUAL) FOR VALUES IN (1)`,
 			`CREATE TABLE "S s".nni (a integer CONSTRAINT nni_x NOT NULL NO INHERIT, b integer NOT NULL NO INHERIT, c integer)`,
 			`ALTER TABLE "S s".nni ADD CONSTRAINT nni_nv NOT NULL c NOT VALID`,
 			// pg_dump 18 writes an inheritance child's NOT NULL as 18 alone

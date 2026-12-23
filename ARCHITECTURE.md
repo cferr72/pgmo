@@ -2511,9 +2511,10 @@ operator's operand types, a table's part by table and name.
   domain's shell, a sequence, a policy, a role, a grant, the catalog
   families of P4.11–P4.12.
 - **Columns** (`scripter_column.go`): a column a parent has too is created
-  with the parent's default, NOT NULL, storage and compression, so each is
-  written where it differs from `Column.Inherited`'s, not from the type's: a
-  partition's default and NOT NULL inside `PARTITION OF p (col DEFAULT x)`,
+  with the parent's default, generation expression, NOT NULL, storage and
+  compression, so each is written where it differs from `Column.Inherited`'s,
+  not from the type's: a partition's default, generation expression (16+; 15
+  refuses one) and NOT NULL inside `PARTITION OF p (col DEFAULT x)`,
   an inheritance child's as `ALTER COLUMN`, a default only the parent has as
   `DROP DEFAULT`. Identity options are written when not the type's defaults;
   a NOT NULL constraint's name (tables 18+, domains 17+) when not the

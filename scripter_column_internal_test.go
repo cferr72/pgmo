@@ -62,7 +62,7 @@ func TestInheritedColumns(t *testing.T) {
 		{Name: "same", Type: "integer", Default: "1", NotNull: true, Inherited: par("1", true)},
 		{Name: "O n", Type: "integer", Default: "7", NotNull: true, Inherited: par("1", false)},
 		{Name: "gone", Type: "integer", Inherited: par("1", false)},
-		{Name: "gen", Type: "integer", Generated: GeneratedStored, GenerationExpression: "1", Inherited: par("", false)},
+		{Name: "gen", Type: "integer", Generated: GeneratedStored, GenerationExpression: "1", Inherited: &InheritedColumn{GenerationExpression: "1"}},
 	}
 	elems, err := columnElements(columns, nil, "t", true, 150000)
 	if want := []string{`"O n" NOT NULL DEFAULT 7`}; err != nil || !slices.Equal(elems, want) {
@@ -70,6 +70,15 @@ func TestInheritedColumns(t *testing.T) {
 	}
 	if got, want := inheritedColumnStatements("A", columns, nil, "t", true), []string{"A ALTER COLUMN gone DROP DEFAULT"}; !slices.Equal(got, want) {
 		t.Errorf("partition: %q, want %q", got, want)
+	}
+	generated := []*Column{
+		{Name: "same", Generated: GeneratedStored, GenerationExpression: "(a * 2)", Inherited: &InheritedColumn{GenerationExpression: "(a * 2)"}},
+		{Name: "G s", Generated: GeneratedStored, GenerationExpression: "(a * 3)", NotNull: true, Inherited: &InheritedColumn{GenerationExpression: "(a * 2)"}},
+		{Name: "v", Generated: GeneratedVirtual, GenerationExpression: "(a * 3)", Inherited: &InheritedColumn{GenerationExpression: "(a * 2)"}},
+	}
+	elems, err = columnElements(generated, nil, "t", true, 180000)
+	if want := []string{`"G s" NOT NULL GENERATED ALWAYS AS ((a * 3)) STORED`, "v GENERATED ALWAYS AS ((a * 3)) VIRTUAL"}; err != nil || !slices.Equal(elems, want) {
+		t.Errorf("partition, generated: %q, %v; want %q", elems, err, want)
 	}
 	columns = append(columns, &Column{Name: "own", Type: "text", IsLocal: true})
 	elems, err = columnElements(columns, nil, "t", false, 150000)

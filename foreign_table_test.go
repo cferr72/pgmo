@@ -243,7 +243,7 @@ func TestForeignTableParts(t *testing.T) {
 	other.On("FROM pg_catalog.pg_attribute a", rowsOf(columnTypes,
 		[]any{int32(1), "id", uint32(23), "integer", true, "", "", "", "", "", "",
 			"p", int32(-1), true, int32(0), nil, nil, nil, nil, []string{"column_name=ID"}, "",
-			"p", "", []string{}, false, "", "", "", int64(0), int64(0), int64(0), int64(0), int64(0), false, false, "", false, "", ""}))
+			"p", "", []string{}, false, "", "", "", int64(0), int64(0), int64(0), int64(0), int64(0), false, false, "", false, "", "", ""}))
 	d := f.Server().DatabaseRef("appdb")
 	ft, err := d.ForeignTableByName(t.Context(), "app", "remote")
 	if err != nil {

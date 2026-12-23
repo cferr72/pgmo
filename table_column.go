@@ -102,10 +102,11 @@ type IdentitySequence struct {
 // InheritedColumn is what a parent's column of the same name says of the
 // settings CREATE TABLE … INHERITS or PARTITION OF copies from it.
 type InheritedColumn struct {
-	Default     string // as Column.Default
-	NotNull     bool
-	Storage     StorageKind
-	Compression CompressionKind
+	Default              string // as Column.Default
+	GenerationExpression string // as Column.GenerationExpression
+	NotNull              bool
+	Storage              StorageKind
+	Compression          CompressionKind
 }
 
 // Column is one column of a table.
@@ -214,7 +215,7 @@ var columnsQuery = `SELECT a.attnum::integer, a.attname::pg_catalog.text, a.attt
 	COALESCE(sq.seqstart, 0), COALESCE(sq.seqincrement, 0), COALESCE(sq.seqmin, 0), COALESCE(sq.seqmax, 0),
 	COALESCE(sq.seqcache, 0), COALESCE(sq.seqcycle, false),
 	par.storage IS NOT NULL, COALESCE(par.def, ''), COALESCE(par.attnotnull, false),
-	COALESCE(par.storage, ''), COALESCE(par.compression, '')
+	COALESCE(par.storage, ''), COALESCE(par.compression, ''), COALESCE(par.generation, '')
 FROM pg_catalog.pg_attribute a
 JOIN pg_catalog.pg_type t ON t.oid = a.atttypid
 JOIN pg_catalog.pg_namespace tn ON tn.oid = t.typnamespace
@@ -234,7 +235,8 @@ LEFT JOIN LATERAL (SELECT sn.nspname::pg_catalog.text AS schema, sc.relname::pg_
 		AND d.refobjid = a.attrelid AND d.refobjsubid = a.attnum AND d.deptype = 'i') AS sq ON a.attidentity <> ''
 LEFT JOIN LATERAL (SELECT pa.attnotnull, pa.attstorage::pg_catalog.text AS storage,
 		pa.attcompression::pg_catalog.text AS compression,
-		CASE WHEN pa.attgenerated = '' THEN pg_catalog.pg_get_expr(pd.adbin, pd.adrelid) END AS def
+		CASE WHEN pa.attgenerated = '' THEN pg_catalog.pg_get_expr(pd.adbin, pd.adrelid) END AS def,
+		CASE WHEN pa.attgenerated <> '' THEN pg_catalog.pg_get_expr(pd.adbin, pd.adrelid) END AS generation
 	FROM pg_catalog.pg_attribute pa
 	JOIN pg_catalog.pg_inherits ih ON ih.inhparent = pa.attrelid
 	LEFT JOIN pg_catalog.pg_attrdef pd ON pd.adrelid = pa.attrelid AND pd.adnum = pa.attnum
@@ -260,7 +262,7 @@ func scanColumn(scan func(...any) error) (*Column, error) {
 	dest = append(dest, acl.dest()...)
 	dest = append(dest, &fdwOptions, &c.Comment, &defaultStorage, &compression, &options,
 		&hasSequence, &seq.Schema, &seq.Name, &seq.DataType, &seq.Start, &seq.Increment, &seq.MinValue, &seq.MaxValue, &seq.Cache, &seq.Cycle,
-		&hasParent, &par.Default, &par.NotNull, &parStorage, &parCompression)
+		&hasParent, &par.Default, &par.NotNull, &parStorage, &parCompression, &par.GenerationExpression)
 	if err := scan(dest...); err != nil {
 		return nil, err
 	}

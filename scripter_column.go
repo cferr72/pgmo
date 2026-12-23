@@ -11,14 +11,15 @@ import (
 // Scripting columns: a table's, a foreign table's and a materialized view's
 // ============================================================
 //
-// A column a parent has too is created with the parent's default, NOT NULL,
-// storage and compression (CREATE TABLE … INHERITS and PARTITION OF copy
-// them), so those are written where they differ from Column.Inherited's, not
+// A column a parent has too is created with the parent's default, generation
+// expression, NOT NULL, storage and compression (CREATE TABLE … INHERITS and
+// PARTITION OF copy them), so those are written where they differ from Column.Inherited's, not
 // from the type's.
 
 // columnElements are the columns as the CREATE of the relation named table
 // writes them: each of its own in full; of a partition, which has its
-// parent's, those with a default or a NOT NULL of their own.
+// parent's, those with a default, a generation expression (16+) or a NOT
+// NULL of their own.
 func columnElements(columns []*Column, constraints []*Constraint, table string, partition bool, num int) ([]string, error) {
 	var elems []string
 	for _, c := range columns {
@@ -31,6 +32,9 @@ func columnElements(columns []*Column, constraints []*Constraint, table string, 
 			}
 			if ownDefault(c) {
 				def += " DEFAULT " + c.Default
+			}
+			if ownGeneration(c) {
+				def += generationClause(c.Generated, c.GenerationExpression)
 			}
 			if def != "" {
 				elems = append(elems, pgsql.QuoteIdent(c.Name)+def)
@@ -127,6 +131,12 @@ func columnNotNull(c *Column, constraints []*Constraint, table string) notNull {
 // ownDefault reports a default that is not the parent's column's.
 func ownDefault(c *Column) bool {
 	return c.Default != "" && (c.Inherited == nil || c.Default != c.Inherited.Default)
+}
+
+// ownGeneration reports a generation expression that is not the parent's
+// column's.
+func ownGeneration(c *Column) bool {
+	return c.Generated != GeneratedNone && (c.Inherited == nil || c.GenerationExpression != c.Inherited.GenerationExpression)
 }
 
 // inheritedColumnStatements restate, after the CREATE, what a column has or
