@@ -2623,18 +2623,27 @@ only (`ErrInvalidRequest` for another verb, nothing sent).
   → constraint, FK triggers → key, constraint → its constraint trigger,
   partition index/trigger → parent's, member → extension); such objects are
   never items. `node` maps an end to its item, else through its parts row
-  to its relation's — a table's default (`d`) or local CHECK (`c`) carried
-  as a detachable `orderPart`. Edges the other way: a sequence's `a` edge
+  to its relation's or domain's — a table's default (`d`), a table's or
+  domain's CHECK (`c`) and a view's query and column defaults
+  (`viewQueryPart`) carried as a detachable `orderPart`. Edges the other way: a sequence's `a` edge
   goes to its `OWNED BY` item; a base type's I/O function (a function the
   type also needs) needs the shell. An edge to an object no item creates
   (OID ≥ 16384: an operator class, an access method …) is the item's
   `unscripted`, described by `describeObjects` (`pg_describe_object`).
 - **Sort** (`orderGraph.sort`): Kahn's, ties by rank (pg_dump's type
   order), schema, name with arguments, label. Stuck: `repair` walks from the
-  lowest waiting item along lowest needs to a loop; a table in it needing
+  lowest waiting item along lowest needs to a loop; an item in it needing
   the next only through detachable parts has them `detach`ed (`ALTER TABLE
-  ONLY … SET DEFAULT`, `ALTER TABLE … ADD CONSTRAINT`, rank after tables),
-  else the loop's lowest item stops waiting for the next, with a Warning.
+  ONLY … SET DEFAULT`, `ALTER TABLE …` or `ALTER DOMAIN … ADD CONSTRAINT`,
+  rank after tables), else the loop's lowest item stops waiting for the
+  next, with a Warning. A view's own item becomes a `ScriptedDummyView`
+  (`dummyView`: its columns, each `NULL::type`), and the detached one, a
+  `ScriptedView`, is `CREATE OR REPLACE VIEW` with the options, defaults,
+  owner, comments and privileges. What else needs a view or domain
+  (`dbItem.awaited`) then waits for the detached item too, unless that needs
+  it (`awaitDetached`): `ADD CONSTRAINT` is refused once a table has a column
+  of the domain's array, and a materialized view would be filled from the
+  dummy.
 - **Write** (`script`): in order, `Kinds` filtered (excluded items still
   ordered and still propagate a failure); an item with `unscripted`, needing
   a noted item, or failing `ErrUnsupported` is `-- not scripted: …` with
@@ -2662,7 +2671,7 @@ progress, bare paths, cancellation, `publicUnchanged`, `String`);
 statements, savepoint inside `InTransaction`, a failed read rolled back,
 other verbs refused sending nothing). `TestLiveScriptDatabaseObjects`:
 `TestLiveScripter`'s fixture plus `loopFixture` (default and CHECK loops
-through SQL-body functions, two tables' foreign keys naming each other, a
+through SQL-body functions, a view's and a domain's loops, two tables' foreign keys naming each other, a
 base type with internal I/O functions, a serial, a string-bodied function
 naming a later table, a function reading a view a view reads, a changed
 `public`, an index on an operator class) scripted whole, no Warning, one
@@ -2694,7 +2703,9 @@ fidelity. The test shells out to `pg_dump` (pgmo never does, D12) and skips
 without one on PATH; `-livedb` must be a keyword/value string (`dbname` is
 appended). The fixture's `plx` language is dropped first: `pg_dump` writes a
 language with system handler functions as a bare `CREATE LANGUAGE`, which
-only a template or extension can restore — `pg_dump`'s gap, not pgmo's.
+only a template or extension can restore — `pg_dump`'s gap, not pgmo's. So is
+its `ald`, a table of a looped domain's array: `pg_dump` adds the domain's
+constraint after it.
 
 A materialized view stays `WITH DATA` when populated (the P5.3 question):
 in the whole-database script its tables are still empty, so the query is

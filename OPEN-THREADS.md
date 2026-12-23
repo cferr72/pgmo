@@ -116,16 +116,13 @@ table access method other than heap). Known gaps of P5.1
 `Scripter.ScriptDatabaseObjectList` (`ARCHITECTURE.md` § Scripter). Loops
 repaired: a base type and its I/O functions (shell first), a table's
 default or CHECK constraint and a function reading the table (detached to
-an ALTER TABLE). Left, each broken with a Warning — the replay then fails
+an ALTER TABLE), a domain's CHECK constraint and a function taking the domain
+(an ALTER DOMAIN), a view and a function reading each other (a dummy view
+first). Left, each broken with a Warning — the replay then fails
 at the object named:
 
-- **A view and a SQL-body function reading each other** (`CREATE OR
-  REPLACE FUNCTION` after the view): `pg_dump` creates a dummy view
-  (`SELECT NULL::type AS col …`) and replaces it later; not done.
 - **A range type with a `CANONICAL` function** (C only): no shell is
   written for it, as for a base type.
-- **A domain's CHECK constraint calling a function that takes the domain**:
-  not detached (`ALTER DOMAIN … ADD CONSTRAINT` would do it).
 - **Only CREATE.** No DROP (reverse order) or DROP AND CREATE form.
 - **Not scripted**: operator classes and families, access methods,
   conversions, transforms, publications, subscriptions, security labels —

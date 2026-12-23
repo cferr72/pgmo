@@ -295,7 +295,10 @@ func TestLiveScriptFidelity(t *testing.T) {
 	// pg_dump writes a language whose handler is a system function as a bare
 	// CREATE LANGUAGE, which only a template or an extension can restore: the
 	// fixture's plx is pg_dump's gap, not pgmo's.
-	l.exec(l.conn, `DROP LANGUAGE plx`)
+	// So is a table with a column of the array of a domain whose CHECK a loop
+	// detaches: pg_dump adds the constraint after the table, which the server
+	// refuses.
+	l.exec(l.conn, `DROP LANGUAGE plx`, `DROP TABLE "S s".ald`)
 
 	dump := l.pgDump(bin, l.db)
 	r := l.scriptDatabase(DefaultScriptOptions(), ObjectScriptOptions{})

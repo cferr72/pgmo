@@ -41,6 +41,7 @@ const (
 	ScriptedSequence                ScriptedKind = "sequence"
 	ScriptedTable                   ScriptedKind = "table"
 	ScriptedForeignTable            ScriptedKind = "foreign table"
+	ScriptedDummyView               ScriptedKind = "dummy view" // a view's columns alone, before a function its query calls and which reads it
 	ScriptedView                    ScriptedKind = "view"
 	ScriptedMaterializedView        ScriptedKind = "materialized view"
 	ScriptedSequenceOwnedBy         ScriptedKind = "sequence owned by" // ALTER SEQUENCE … OWNED BY, once its table exists
@@ -134,7 +135,7 @@ type DatabaseObjectScript struct {
 	Objects  []ScriptedObject
 	// Warnings lists each dependency loop the order had to break: the
 	// replay may fail there. A loop repaired (a shell type, a detached
-	// default or CHECK constraint) is not one. Each is comment-safe.
+	// default or CHECK constraint, a dummy view) is not one. Each is comment-safe.
 	Warnings []string
 }
 
@@ -200,8 +201,10 @@ func (sc *Scripter) ScriptDatabaseObjects(ctx context.Context, o ObjectScriptOpt
 //     event triggers, which would otherwise fire on the script's own DDL.
 //
 // A loop pg_depend records is repaired as pg_dump repairs it (base types
-// through shells, a table's default or CHECK constraint detached to an
-// ALTER TABLE after what it calls) or broken with a Warning. Every object
+// through shells, a table's default or a table's or domain's CHECK
+// constraint detached to an ALTER after what it calls, a view created as a
+// dummy and replaced after the function reading it) or broken with a
+// Warning. Every object
 // is read in one REPEATABLE READ, READ ONLY transaction (inside the
 // caller's InTransaction, a savepoint of it), so the script is of one
 // moment. With SchemaQualify off each object's SQL starts by setting the
@@ -258,9 +261,17 @@ type dbItem struct {
 	// rendered under: its own, but a statistics object's is its table's.
 	path string
 	gen  func() (string, error)
-	// table is a table's own item's: its parts, and which of them a loop
-	// detached.
-	table *tableItem
+	// table, domain and view are a table's, a domain's and a view's own
+	// item's: what a loop can detach from it, and has. An item with none of
+	// them has no detachable part.
+	table  *tableItem
+	domain *domainItem
+	view   *viewItem
+	// awaited reports that what needs this item is to follow its detached
+	// parts too, wherever it can. A domain's: ALTER DOMAIN … ADD CONSTRAINT
+	// is refused once a table has a column of its array. A view's: a
+	// materialized view would be filled from the dummy.
+	awaited bool
 	// unscripted are objects after initdb the item needs which no item
 	// creates (operator classes, access methods …): it is a note.
 	unscripted []ObjectAddress
@@ -285,6 +296,21 @@ type tableItem struct {
 	parts    *tableParts
 	rel      string
 	detached []orderPart
+}
+
+// domainItem is what a domain's item writes: the domain, and the CHECK
+// constraints a loop detached from its CREATE.
+type domainItem struct {
+	schema, name string
+	detached     []string
+}
+
+// viewItem is what a view's item writes: the view with its columns, without
+// its triggers and rules; or, detached, a dummy of it, which the detached
+// item replaces with the view.
+type viewItem struct {
+	parts    *viewParts
+	detached bool
 }
 
 // dbScript is one ScriptDatabaseObjectList call's state.
@@ -572,8 +598,11 @@ func (b *dbScript) collectTypes() error {
 		if b.skip(m.Address(), m.Origin) {
 			continue
 		}
-		b.put(m.Address(), item(ScriptedDomain, rankType+1, m.Schema, m.Name, m.Name, "domain "+pgsql.QualifiedName(m.Schema, m.Name),
-			func() (string, error) { return sc.ScriptDomain(ctx, m.Schema, m.Name) }))
+		di := &domainItem{schema: m.Schema, name: m.Name}
+		it := item(ScriptedDomain, rankType+1, m.Schema, m.Name, m.Name, "domain "+pgsql.QualifiedName(m.Schema, m.Name),
+			func() (string, error) { return sc.scriptDomain(ctx, di.schema, di.name, di.detached) })
+		it.domain, it.awaited = di, true
+		b.put(m.Address(), it)
 	}
 	return nil
 }
@@ -822,15 +851,51 @@ func (ti *tableItem) own() *tableParts {
 	return &p
 }
 
-// detach makes the item writing parts of the table item t after it: each
-// default as ALTER TABLE … ALTER COLUMN … SET DEFAULT, each CHECK
-// constraint as ALTER TABLE … ADD CONSTRAINT with its comment. nil when t
-// is not a table's item.
+// detach makes the item writing parts of the item t after it; nil when t is
+// not a table's, a domain's or a view's.
 func (b *dbScript) detach(t *dbItem, parts []orderPart) *dbItem {
-	ti := t.table
-	if ti == nil {
-		return nil
+	switch {
+	case t.table != nil:
+		return b.detachTable(t.table, parts)
+	case t.domain != nil:
+		return b.detachDomain(t.domain, parts)
+	case t.view != nil:
+		return b.detachView(t)
 	}
+	return nil
+}
+
+// detachDomain detaches CHECK constraints of the domain di: each as ALTER
+// DOMAIN … ADD CONSTRAINT with its comment.
+func (b *dbScript) detachDomain(di *domainItem, parts []orderPart) *dbItem {
+	qname := pgsql.QualifiedName(di.schema, di.name)
+	var names, labels []string
+	for _, part := range parts {
+		names = append(names, part.name)
+		labels = append(labels, "constraint "+pgsql.QuoteIdent(part.name)+" on domain "+qname)
+	}
+	di.detached = append(di.detached, names...)
+	return item(ScriptedConstraint, rankDetached, di.schema, names[0], di.name+"\x00"+names[0], strings.Join(labels, ", "),
+		func() (string, error) { return b.sc.scriptDomainConstraints(b.ctx, di.schema, di.name, names) })
+}
+
+// detachView makes t, a view's item, write a dummy of the view, and returns
+// the item replacing it with the view.
+func (b *dbScript) detachView(t *dbItem) *dbItem {
+	vi := t.view
+	real := *vi.parts
+	real.replace = true
+	it := item(ScriptedView, rankView, t.schema, t.obj.Name, t.sort, t.obj.Label,
+		func() (string, error) { return b.sc.viewScript(&real) })
+	vi.detached = true
+	t.obj.Kind, t.obj.Label = ScriptedDummyView, "dummy "+t.obj.Label
+	return it
+}
+
+// detachTable detaches parts of the table ti: each default as ALTER TABLE …
+// ALTER COLUMN … SET DEFAULT, each CHECK constraint as ALTER TABLE … ADD
+// CONSTRAINT with its comment.
+func (b *dbScript) detachTable(ti *tableItem, parts []orderPart) *dbItem {
 	o, tbl := b.sc.opts, ti.parts.table
 	alter := alterTable(tbl, ti.rel)
 	qrel := pgsql.QualifiedName(tbl.Schema, tbl.Name)
@@ -868,8 +933,15 @@ func (b *dbScript) addView(p *viewParts) {
 	qrel := pgsql.QualifiedName(v.Schema, v.Name)
 	own := *p
 	own.triggers, own.rules = nil, nil
-	i := b.put(v.Address(), item(ScriptedView, rankView, v.Schema, v.Name, v.Name, "view "+qrel,
-		func() (string, error) { return sc.viewScript(&own) }))
+	vi := &viewItem{parts: &own}
+	it := item(ScriptedView, rankView, v.Schema, v.Name, v.Name, "view "+qrel, func() (string, error) {
+		if vi.detached {
+			return statements(dummyView(rel, own.columns))()
+		}
+		return sc.viewScript(&own)
+	})
+	it.view, it.awaited = vi, true
+	i := b.put(v.Address(), it)
 	for _, r := range p.rules {
 		rname := pgsql.QuoteIdent(r.Name)
 		b.part(i, ObjectAddress{Catalog: "pg_rewrite", OID: r.OID}, ScriptedRule, rankRule, v.Schema, v.Name, r.Name,
@@ -991,10 +1063,15 @@ func (b *dbScript) collectLate() error {
 
 // node is the item creating the object at a, and the part of it a is when
 // its item writes it inside its own statement (a table's default or
-// constraint); ok false when no item creates it.
+// constraint, a domain's constraint, a view's query or default); ok false
+// when no item creates it.
 func (b *dbScript) node(a ObjectAddress) (int, *orderPart, bool) {
+	rewrite := a.Catalog == "pg_rewrite"
 	a = b.root(a)
 	if i, ok := b.byAddr[a]; ok {
+		if rewrite && b.g.items[i].view != nil { // its _RETURN rule, which is its query
+			return i, &viewQueryPart, true
+		}
 		return i, nil, true
 	}
 	pr, ok := b.parts[a]
@@ -1005,13 +1082,15 @@ func (b *dbScript) node(a ObjectAddress) (int, *orderPart, bool) {
 	if !ok {
 		return -1, nil, false
 	}
-	// A part of anything but a table is no detachable one: detach refuses
-	// every other item.
+	it := b.g.items[i]
 	switch pr.part.Catalog {
 	case "pg_attrdef":
-		return i, &orderPart{name: pr.name, detachable: pr.kind == "d"}, true
+		if it.view != nil {
+			return i, &viewQueryPart, true
+		}
+		return i, &orderPart{name: pr.name, detachable: pr.kind == "d" && it.table != nil}, true
 	case "pg_constraint":
-		return i, &orderPart{name: pr.name, constraint: true, detachable: pr.kind == "c"}, true
+		return i, &orderPart{name: pr.name, constraint: true, detachable: pr.kind == "c" && (it.table != nil || it.domain != nil)}, true
 	}
 	return i, nil, true
 }

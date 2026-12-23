@@ -2,6 +2,7 @@ package pgmo
 
 import (
 	"context"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -232,6 +233,12 @@ func baseTypeCreate(t *Type, tname string) string {
 // server's definitions), any constraint not yet validated as ALTER DOMAIN
 // … ADD CONSTRAINT … NOT VALID, owner, comment and privileges.
 func (sc *Scripter) ScriptDomain(ctx context.Context, schema, name string) (string, error) {
+	return sc.scriptDomain(ctx, schema, name, nil)
+}
+
+// scriptDomain is ScriptDomain without the constraints named in detached,
+// which scriptDomainConstraints writes.
+func (sc *Scripter) scriptDomain(ctx context.Context, schema, name string, detached []string) (string, error) {
 	op := "script domain " + pgsql.QualifiedName(schema, name)
 	return scriptOf(ctx, sc.in(schema), func(ctx context.Context) (*Domain, error) {
 		return sc.db.DomainByName(ctx, schema, name)
@@ -256,12 +263,13 @@ func (sc *Scripter) ScriptDomain(ctx context.Context, schema, name string) (stri
 			var later []string
 			for _, c := range m.Constraints {
 				switch {
+				case slices.Contains(detached, c.Name):
 				case c.Kind == ConstraintNotNull:
 					// 17+ keeps NOT NULL as a constraint row too; written above.
 				case c.Validated:
 					b.WriteString("\n    CONSTRAINT " + pgsql.QuoteIdent(c.Name) + " " + c.Definition)
 				default:
-					later = append(later, "ALTER DOMAIN "+dname+" ADD CONSTRAINT "+pgsql.QuoteIdent(c.Name)+" "+c.Definition)
+					later = append(later, addDomainConstraint(dname, c))
 				}
 			}
 			s.add(b.String())
@@ -269,12 +277,41 @@ func (sc *Scripter) ScriptDomain(ctx context.Context, schema, name string) (stri
 			s.add(o.owner("DOMAIN", dname, m.Owner))
 			s.add(o.comment("DOMAIN "+dname, m.Comment))
 			for _, c := range m.Constraints {
-				s.add(o.comment("CONSTRAINT "+pgsql.QuoteIdent(c.Name)+" ON DOMAIN "+dname, c.Comment))
+				if !slices.Contains(detached, c.Name) {
+					s.add(o.domainConstraintComment(dname, c))
+				}
 			}
 			s.add(o.privileges("DOMAIN "+dname, SecurableDomain, m.Owner, m.Privileges, m.PrivilegesDefault, sc.db.server.version)...)
 			return nil
 		})
 	})
+}
+
+// scriptDomainConstraints scripts the constraints of the domain schema.name
+// named in names, each as ALTER DOMAIN … ADD CONSTRAINT with its comment.
+func (sc *Scripter) scriptDomainConstraints(ctx context.Context, schema, name string, names []string) (string, error) {
+	return scriptOf(ctx, sc.in(schema), func(ctx context.Context) (*Domain, error) {
+		return sc.db.DomainByName(ctx, schema, name)
+	}, func(m *Domain) (string, error) {
+		dname := sc.opts.name(m.Schema, m.Name)
+		var s scriptText
+		for _, c := range m.Constraints {
+			if slices.Contains(names, c.Name) {
+				s.add(addDomainConstraint(dname, c), sc.opts.domainConstraintComment(dname, c))
+			}
+		}
+		return s.String(), nil
+	})
+}
+
+// addDomainConstraint adds c to the domain written dname; its definition
+// says NOT VALID when c is not validated.
+func addDomainConstraint(dname string, c DomainConstraint) string {
+	return "ALTER DOMAIN " + dname + " ADD CONSTRAINT " + pgsql.QuoteIdent(c.Name) + " " + c.Definition
+}
+
+func (o ScriptOptions) domainConstraintComment(dname string, c DomainConstraint) string {
+	return o.comment("CONSTRAINT "+pgsql.QuoteIdent(c.Name)+" ON DOMAIN "+dname, c.Comment)
 }
 
 // domainNotNullName is the name of m's NOT NULL constraint (17+), "" for the

@@ -655,8 +655,11 @@ func TestLiveScripterRulesAndStatistics(t *testing.T) {
 // that read their own table, two tables whose foreign keys name each
 // other, a base type and its I/O functions, a serial column's sequence, a
 // SQL function whose string body names a table created after it, a SQL-body
-// function reading a view, a changed public schema, and an index on an
-// operator class pgmo does not script.
+// function reading a view, a view and a function reading each other (with a
+// materialized view and a trigger on the view, and a column default), a
+// domain whose CHECK calls a function taking it (with a table of its
+// array), a changed public schema, and an index on an operator class pgmo
+// does not script.
 func (l *liveScripter) loopFixture() {
 	l.exec(l.conn,
 		`CREATE FUNCTION "S s".next_a() RETURNS integer LANGUAGE sql STABLE BEGIN ATOMIC SELECT pg_catalog.count(*)::integer FROM "S s".u; END`,
@@ -677,6 +680,23 @@ func (l *liveScripter) loopFixture() {
 		`CREATE FUNCTION "S s".aearly() RETURNS bigint LANGUAGE sql AS 'SELECT pg_catalog.count(*) FROM "S s".zlate'`,
 		`CREATE FUNCTION "S s".v_count() RETURNS bigint LANGUAGE sql BEGIN ATOMIC SELECT pg_catalog.count(*) FROM "S s".v; END`,
 		`CREATE VIEW "S s".vv AS SELECT "S s".v_count() AS n`,
+		`CREATE VIEW "S s".lv AS SELECT 1::numeric(6,2) AS "N", 'x'::text COLLATE "C" AS t, ARRAY[1] AS arr`,
+		`CREATE FUNCTION "S s".lv_n() RETURNS bigint LANGUAGE sql BEGIN ATOMIC SELECT pg_catalog.count(*) FROM "S s".lv WHERE "N" > 0; END`,
+		`CREATE OR REPLACE VIEW "S s".lv WITH (security_barrier=true) AS
+			SELECT 2::numeric(6,2) AS "N", 'y'::text COLLATE "C" AS t, ARRAY[1] AS arr WHERE "S s".lv_n() >= 0`,
+		`ALTER VIEW "S s".lv ALTER COLUMN "N" SET DEFAULT "S s".lv_n()`,
+		`COMMENT ON VIEW "S s".lv IS 'a loop''s'`,
+		`COMMENT ON COLUMN "S s".lv."N" IS 'a loop''s column'`,
+		`GRANT SELECT ON "S s".lv TO PUBLIC`,
+		`CREATE MATERIALIZED VIEW "S s".alv AS SELECT t FROM "S s".lv WITH NO DATA`,
+		`CREATE FUNCTION "S s".lv_ins() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END'`,
+		`CREATE TRIGGER lv_ins INSTEAD OF INSERT ON "S s".lv FOR EACH ROW EXECUTE FUNCTION "S s".lv_ins()`,
+		`CREATE DOMAIN "S s".ld AS integer CONSTRAINT ld_low CHECK (VALUE > -5)`,
+		`CREATE FUNCTION "S s".ld_ok("S s".ld) RETURNS boolean LANGUAGE sql IMMUTABLE AS 'SELECT $1::integer < 100'`,
+		`ALTER DOMAIN "S s".ld ADD CONSTRAINT "ld Ok" CHECK ("S s".ld_ok(VALUE))`,
+		`ALTER DOMAIN "S s".ld ADD CONSTRAINT ld_nv CHECK ("S s".ld_ok(VALUE)) NOT VALID`,
+		`COMMENT ON CONSTRAINT "ld Ok" ON DOMAIN "S s".ld IS 'a loop''s check'`,
+		`CREATE TABLE "S s".ald (v "S s".ld[])`,
 		`COMMENT ON SCHEMA public IS 'changed'`,
 		`CREATE OPERATOR CLASS "S s".int_hash FOR TYPE integer USING hash AS OPERATOR 1 =, FUNCTION 1 hashint4(integer)`,
 		`CREATE TABLE "S s".oc (a integer)`,
@@ -764,6 +784,13 @@ func TestLiveScriptDatabaseObjects(t *testing.T) {
 		{"table \"S s\".b1", "foreign key a1_b on \"S s\".a1"},
 		{"view \"S s\".v", "function \"S s\".v_count()"},
 		{"function \"S s\".v_count()", "view \"S s\".vv"},
+		{"dummy view \"S s\".lv", "function \"S s\".lv_n()"},
+		{"function \"S s\".lv_n()", "view \"S s\".lv"},
+		{"view \"S s\".lv", "materialized view \"S s\".alv"},
+		{"view \"S s\".lv", "trigger lv_ins on \"S s\".lv"},
+		{"domain \"S s\".ld", "function \"S s\".ld_ok(\"S s\".ld)"},
+		{"function \"S s\".ld_ok(\"S s\".ld)", "constraint \"ld Ok\" on domain \"S s\".ld, constraint ld_nv on domain \"S s\".ld"},
+		{"constraint \"ld Ok\" on domain \"S s\".ld, constraint ld_nv on domain \"S s\".ld", "table \"S s\".ald"},
 		{"schema \"S s\"", "extension citext"},
 		{"table \"S s\".t", "event trigger evt"},
 	} {

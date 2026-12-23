@@ -629,6 +629,9 @@ type viewParts struct {
 	columns  []*Column
 	triggers []*Trigger
 	rules    []*Rule
+	// replace writes CREATE OR REPLACE whatever the verb: over the view's
+	// dummy (dummyView).
+	replace bool
 }
 
 // ScriptView scripts the view schema.name: CREATE VIEW (OR REPLACE under
@@ -672,7 +675,11 @@ func (sc *Scripter) viewScript(p *viewParts) (string, error) {
 		if err != nil {
 			return wrapScript(op, err)
 		}
-		stmt := "CREATE " + o.orReplace() + "VIEW " + vname
+		create := "CREATE " + o.orReplace()
+		if p.replace {
+			create = "CREATE OR REPLACE "
+		}
+		stmt := create + "VIEW " + vname
 		if opts != "" {
 			stmt += " WITH " + opts
 		}
@@ -705,6 +712,21 @@ func (sc *Scripter) viewScript(p *viewParts) (string, error) {
 		}
 		return nil
 	})
+}
+
+// dummyView is a CREATE VIEW of the name and columns of a view alone, each
+// NULL: what CREATE OR REPLACE VIEW can replace with the view, which takes
+// the same column names, types and collations.
+func dummyView(name string, columns []*Column) string {
+	cols := make([]string, len(columns))
+	for i, c := range columns {
+		cols[i] = "\n    NULL::" + c.Type
+		if c.Collation.Name != "" {
+			cols[i] += " COLLATE " + c.Collation.QualifiedName()
+		}
+		cols[i] += " AS " + pgsql.QuoteIdent(c.Name)
+	}
+	return "CREATE VIEW " + name + " AS\nSELECT" + strings.Join(cols, ",")
 }
 
 // ScriptViewDefinition scripts the view schema.name's CREATE VIEW alone —
