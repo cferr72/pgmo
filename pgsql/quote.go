@@ -34,6 +34,16 @@ func QuoteIdent(name string) string {
 	if isBareIdent(name) {
 		return name
 	}
+	return QuoteIdentAlways(name)
+}
+
+// QuoteIdentAlways is QuoteIdent with the quotes even where name needs none:
+// for text that keeps a quote the user already typed. "name" and name are the
+// same identifier only when QuoteIdent would leave name bare, so pass the
+// stored name, never one still to be folded. A name the grammar spells as a
+// keyword (the type integer, the function current_user without parentheses)
+// is not one the quoted form reaches.
+func QuoteIdentAlways(name string) string {
 	return `"` + strings.ReplaceAll(name, `"`, `""`) + `"`
 }
 

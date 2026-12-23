@@ -28,6 +28,8 @@ func TestQuote(t *testing.T) {
 		{QuoteIdent("json_table"), `"json_table"`}, // a keyword since 17 only
 		{QuoteIdent("name"), "name"},               // unreserved
 		{QuoteIdent("abort"), "abort"},             // unreserved
+		{QuoteIdentAlways("orders"), `"orders"`},
+		{QuoteIdentAlways(`a"b`), `"a""b"`},
 		{QualifiedName("public", "Orders"), `public."Orders"`},
 		{QualifiedName("", "orders"), "orders"},
 		{QualifiedName("my.schema", "a.b"), `"my.schema"."a.b"`},
