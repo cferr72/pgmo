@@ -101,6 +101,13 @@ type CatalogColumn struct {
 
 	// NotNull is attnotnull; always false for a routine's result column.
 	NotNull bool
+
+	// Identity and Generated are the column's kinds of each, IdentityNone and
+	// GeneratedNone for a routine's result column. An INSERT gives no value to
+	// a column that is IdentityAlways or generated; a view's column does not
+	// say what the column under it is.
+	Identity  IdentityKind
+	Generated GeneratedKind
 }
 
 // CatalogRoutine is one routine in a Catalog.
@@ -171,7 +178,8 @@ var catalogRelationsSelect = `SELECT n.nspname::pg_catalog.text, c.relname::pg_c
 	CASE c.relkind WHEN 'p' THEN 'partitioned table' WHEN 'v' THEN 'view'
 		WHEN 'm' THEN 'materialized view' WHEN 'f' THEN 'foreign table' ELSE 'table' END,
 	COALESCE(pn.nspname::pg_catalog.text, ''), COALESCE(pc.relname::pg_catalog.text, ''),
-	COALESCE(a.names, '{}'), COALESCE(a.types, '{}'), COALESCE(a.nonnull, '{}')
+	COALESCE(a.names, '{}'), COALESCE(a.types, '{}'), COALESCE(a.nonnull, '{}'),
+	COALESCE(a.identities, '{}'), COALESCE(a.generated, '{}')
 FROM pg_catalog.pg_class c
 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
 LEFT JOIN pg_catalog.pg_inherits i ON i.inhrelid = c.oid AND c.relispartition
@@ -180,10 +188,12 @@ LEFT JOIN pg_catalog.pg_namespace pn ON pn.oid = pc.relnamespace
 LEFT JOIN LATERAL (
 	SELECT pg_catalog.array_agg(a.attname::pg_catalog.text ORDER BY a.attnum),
 		pg_catalog.array_agg(pg_catalog.format_type(a.atttypid, a.atttypmod) ORDER BY a.attnum),
-		pg_catalog.array_agg(a.attnotnull ORDER BY a.attnum)
+		pg_catalog.array_agg(a.attnotnull ORDER BY a.attnum),
+		pg_catalog.array_agg(a.attidentity::pg_catalog.text ORDER BY a.attnum),
+		pg_catalog.array_agg(a.attgenerated::pg_catalog.text ORDER BY a.attnum)
 	FROM pg_catalog.pg_attribute a
 	WHERE a.attrelid = c.oid AND a.attnum > 0 AND NOT a.attisdropped
-) AS a(names, types, nonnull) ON true
+) AS a(names, types, nonnull, identities, generated) ON true
 WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') AND ` + catalogNotSchema("n.nspname") + `
 ORDER BY 1, 2`
 
@@ -277,12 +287,16 @@ func (d *Database) Catalog(ctx context.Context) (*Catalog, error) {
 	}
 	if cat.Relations, err = scanRows(ctx, q, what, func(scan func(...any) error) (CatalogRelation, error) {
 		var r CatalogRelation
-		var names, types []string
+		var names, types, identities, generated []string
 		var notNull []bool
-		if err := scan(&r.Schema, &r.Name, &r.Kind, &r.PartitionOf.Schema, &r.PartitionOf.Name, &names, &types, &notNull); err != nil {
+		if err := scan(&r.Schema, &r.Name, &r.Kind, &r.PartitionOf.Schema, &r.PartitionOf.Name, &names, &types, &notNull,
+			&identities, &generated); err != nil {
 			return r, err
 		}
 		r.Columns = catalogColumns(names, types, notNull)
+		for i := range r.Columns[:min(len(r.Columns), len(identities), len(generated))] {
+			r.Columns[i].Identity, r.Columns[i].Generated = IdentityKind(identities[i]), GeneratedKind(generated[i])
+		}
 		return r, nil
 	}, catalogRelationsSelect); err != nil {
 		return nil, err

@@ -19,10 +19,11 @@ func TestCatalog(t *testing.T) {
 	other.On("current_schemas", rowsOf([]uint32{pgtype.TextArrayOID}, []any{[]string{"pg_catalog", "public"}}))
 	other.On("FROM pg_catalog.pg_namespace n\nWHERE", rowsOf([]uint32{pgtype.TextOID}, []any{"app"}, []any{"public"}))
 	other.On("FROM pg_catalog.pg_class c", rowsOf(
-		[]uint32{pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextArrayOID, pgtype.TextArrayOID, pgtype.BoolArrayOID},
-		[]any{"app", "orders", "table", "", "", []string{"id", "note"}, []string{"integer", "text"}, []bool{true, false}},
-		[]any{"app", "orders_1", "table", "app", "orders", []string{}, []string{}, []bool{}},
-		[]any{"app", "v", "view", "", "", []string{}, []string{}, []bool{}}))
+		[]uint32{pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextArrayOID, pgtype.TextArrayOID, pgtype.BoolArrayOID,
+			pgtype.TextArrayOID, pgtype.TextArrayOID},
+		[]any{"app", "orders", "table", "", "", []string{"id", "note"}, []string{"integer", "text"}, []bool{true, false}, []string{"a", ""}, []string{"", "s"}},
+		[]any{"app", "orders_1", "table", "app", "orders", []string{}, []string{}, []bool{}, []string{}, []string{}},
+		[]any{"app", "v", "view", "", "", []string{}, []string{}, []bool{}, []string{}, []string{}}))
 	other.On("FROM pg_catalog.pg_proc p", rowsOf(
 		[]uint32{pgtype.OIDOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.BoolOID, pgtype.TextArrayOID, pgtype.TextArrayOID,
 			pgtype.TextArrayOID, pgtype.TextArrayOID, pgtype.TextArrayOID, pgtype.Int4OID},
@@ -42,7 +43,8 @@ func TestCatalog(t *testing.T) {
 		SearchPath: []string{"pg_catalog", "public"},
 		Schemas:    []string{"app", "public"},
 		Relations: []pgmo.CatalogRelation{
-			{Schema: "app", Name: "orders", Kind: "table", Columns: []pgmo.CatalogColumn{{Name: "id", Type: "integer", NotNull: true}, {Name: "note", Type: "text"}}},
+			{Schema: "app", Name: "orders", Kind: "table", Columns: []pgmo.CatalogColumn{
+				{Name: "id", Type: "integer", NotNull: true, Identity: pgmo.IdentityAlways}, {Name: "note", Type: "text", Generated: pgmo.GeneratedStored}}},
 			{Schema: "app", Name: "orders_1", Kind: "table", PartitionOf: pgmo.ObjectName{Schema: "app", Name: "orders"}},
 			{Schema: "app", Name: "v", Kind: "view"},
 		},
