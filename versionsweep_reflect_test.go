@@ -325,6 +325,7 @@ var sweepNotReads = map[string]string{
 	"Table.Reindex":                 "REINDEX TABLE",
 	"Table.ReindexIndex":            "REINDEX INDEX",
 	"Table.Cluster":                 "CLUSTER",
+	"Table.Truncate":                "TRUNCATE",
 	"MaterializedView.Vacuum":       "VACUUM",
 	"MaterializedView.Analyze":      "ANALYZE",
 	"MaterializedView.Reindex":      "REINDEX TABLE",

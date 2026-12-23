@@ -426,6 +426,9 @@ func scriptChanges(s *pgmo.Server) map[string]scriptChange {
 		}},
 
 		// Table
+		"Table.Truncate": {tb, func(ctx context.Context) error {
+			return tb.Truncate(ctx, pgmo.TruncateOptions{Cascade: true, RestartIdentity: true})
+		}},
 		"Table.AddColumn": {tb, func(ctx context.Context) error { return tb.AddColumn(ctx, pgmo.ColumnSpec{Name: "b", Type: "text"}) }},
 		"Table.AddConstraint": {tb, func(ctx context.Context) error {
 			return tb.AddConstraint(ctx, pgmo.ConstraintSpec{Name: "k", Kind: pgmo.ConstraintCheck, Check: "a > 0"})
