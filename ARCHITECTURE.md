@@ -298,9 +298,11 @@ handled before the `DataRow`, `CommandComplete` or `ErrorResponse` the
 server sent after it — in order with results by construction. But the hook
 is fixed in the `pgconn.Config` at dial time and receives only the
 `*PgConn`, so a pool cannot route one session's notices to one consumer.
-Hence **`Server.OpenSession(ctx, database, onNotice) (*pgx.Conn, error)`**:
-a dedicated connection, outside the Server's pools, whose `OnNotice` calls
-`onNotice` (`NoticeHandler func(*pgconn.Notice)`; nil allowed). It is what a
+Hence **`Server.OpenSession(ctx, database, SessionHandlers) (*pgx.Conn, error)`**:
+a dedicated connection, outside the Server's pools, whose notices go to
+`SessionHandlers.OnNotice` and whose LISTEN/NOTIFY notifications to
+`OnNotification` (either may be nil; without the second pgx buffers
+notifications without limit until `WaitForNotification` takes them). It is what a
 query window needs (pgMS P9.4: one session per tab, session state kept,
 notices shown with results); the caller owns it and closes it, and
 `Server.Close` does not.
@@ -312,8 +314,9 @@ notices shown with results); the caller owns it and closes it, and
   `CurrentDatabase`.
 - Run as pgxpool runs a new connection: `ConnectTimeout` defaulted to two
   minutes, `BeforeConnect` on the copy, `AfterConnect` after (its failure
-  closes the session). An `OnNotice` already in the configuration is kept
-  and called first (`chainNotices`).
+  closes the session). An `OnNotice` or `OnNotification` already in the
+  configuration is kept and called first (`chainNotices`,
+  `chainNotifications`).
 - After `Close`: `ErrInvalidRequest`. Errors are prefixed
   `pgmo: open session on "db": `.
 

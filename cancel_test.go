@@ -121,7 +121,7 @@ func TestCancelKeepsAnOpenSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(s.Close)
-	conn, err := s.OpenSession(testContext(t), "", nil)
+	conn, err := s.OpenSession(testContext(t), "", SessionHandlers{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,7 +178,7 @@ func TestCancelFallsBackToClosingTheSession(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(s.Close)
-	conn, err := s.OpenSession(testContext(t), "", nil)
+	conn, err := s.OpenSession(testContext(t), "", SessionHandlers{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -334,7 +334,7 @@ func TestNewServerKeepsTheCallersCancel(t *testing.T) {
 				t.Fatal(err)
 			}
 			t.Cleanup(s.Close)
-			conn, err := s.OpenSession(testContext(t), "", nil)
+			conn, err := s.OpenSession(testContext(t), "", SessionHandlers{})
 			if err != nil {
 				t.Fatal(err)
 			}

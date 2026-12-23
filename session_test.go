@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -41,6 +42,10 @@ func respondWithNotices(f *fakeServer) {
 			be.Send(notice("before"))
 			be.Send(&pgproto3.ErrorResponse{Severity: "ERROR", SeverityUnlocalized: "ERROR", Code: "P0001", Message: "boom"})
 			return true
+		case "notify":
+			be.Send(&pgproto3.CommandComplete{CommandTag: []byte("NOTIFY")})
+			be.Send(&pgproto3.NotificationResponse{PID: 7, Channel: "c", Payload: "x"})
+			return true
 		}
 		return false
 	}
@@ -59,6 +64,10 @@ func (l *eventLog) add(e string) {
 }
 
 func (l *eventLog) notice(n *pgconn.Notice) { l.add("notice " + n.Message) }
+
+func (l *eventLog) notification(n *pgconn.Notification) {
+	l.add(fmt.Sprintf("notification %s %s %d", n.Channel, n.Payload, n.PID))
+}
 
 func (l *eventLog) take() []string {
 	l.mu.Lock()
@@ -107,7 +116,7 @@ func TestSessionNoticesArriveInOrderWithResults(t *testing.T) {
 	}
 	t.Cleanup(s.Close)
 	var l eventLog
-	conn, err := s.OpenSession(testContext(t), "", l.notice)
+	conn, err := s.OpenSession(testContext(t), "", SessionHandlers{OnNotice: l.notice})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -131,12 +140,12 @@ func TestSessionNoticesStayInTheirSession(t *testing.T) {
 	}
 	t.Cleanup(s.Close)
 	var a, b eventLog
-	ca, err := s.OpenSession(testContext(t), "", a.notice)
+	ca, err := s.OpenSession(testContext(t), "", SessionHandlers{OnNotice: a.notice})
 	if err != nil {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { ca.Close(context.Background()) })
-	cb, err := s.OpenSession(testContext(t), "", b.notice)
+	cb, err := s.OpenSession(testContext(t), "", SessionHandlers{OnNotice: b.notice})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -157,7 +166,7 @@ func TestSessionNoticesStayInTheirSession(t *testing.T) {
 	}
 
 	// No handler: the notices are dropped, the results unchanged.
-	cn, err := s.OpenSession(testContext(t), "", nil)
+	cn, err := s.OpenSession(testContext(t), "", SessionHandlers{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -166,6 +175,53 @@ func TestSessionNoticesStayInTheirSession(t *testing.T) {
 	runNotices(t, cn, &none)
 	if got := none.take(); !slices.Equal(got, []string{"row 1", "row 2", "end", "error"}) {
 		t.Errorf("without a handler: %q", got)
+	}
+}
+
+// TestSessionNotifications: a session's handler gets its notifications before
+// the statement returns, and pgx keeps none; without a handler they wait for
+// WaitForNotification, as on any pgx connection.
+func TestSessionNotifications(t *testing.T) {
+	f := startFakeServer(t, 170002)
+	respondWithNotices(f)
+	s, err := Connect(testContext(t), f.options(t))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+	var l eventLog
+	open := func(h SessionHandlers) *pgx.Conn {
+		t.Helper()
+		conn, err := s.OpenSession(testContext(t), "", h)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { conn.Close(context.Background()) })
+		if _, err := conn.Exec(testContext(t), "notify"); err != nil {
+			t.Fatal(err)
+		}
+		return conn
+	}
+	// waits reports whether conn holds a notification already received.
+	waits := func(conn *pgx.Conn) bool {
+		ctx, cancel := context.WithTimeout(testContext(t), 50*time.Millisecond)
+		defer cancel()
+		n, _ := conn.WaitForNotification(ctx)
+		return n != nil
+	}
+
+	handled := open(SessionHandlers{OnNotification: l.notification})
+	if got := l.take(); !slices.Equal(got, []string{"notification c x 7"}) {
+		t.Errorf("handler saw %q", got)
+	}
+	if waits(handled) {
+		t.Error("pgx buffered a notification the handler was given")
+	}
+	if !waits(open(SessionHandlers{})) {
+		t.Error("without a handler the notification was lost")
+	}
+	if got := l.take(); got != nil {
+		t.Errorf("the handler saw another session's %q", got)
 	}
 }
 
@@ -179,11 +235,11 @@ func TestOpenSessionIsTheCallers(t *testing.T) {
 		t.Fatal(err)
 	}
 	ctx := testContext(t)
-	own, err := s.OpenSession(ctx, "", nil)
+	own, err := s.OpenSession(ctx, "", SessionHandlers{})
 	if err != nil {
 		t.Fatal(err)
 	}
-	other, err := s.OpenSession(ctx, "other", nil)
+	other, err := s.OpenSession(ctx, "other", SessionHandlers{})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -210,7 +266,7 @@ func TestOpenSessionIsTheCallers(t *testing.T) {
 	if db := currentDatabase(t, own); db != "d" {
 		t.Errorf("current_database() on the session after Server.Close = %q", db)
 	}
-	if _, err := s.OpenSession(ctx, "", nil); !errors.Is(err, ErrInvalidRequest) {
+	if _, err := s.OpenSession(ctx, "", SessionHandlers{}); !errors.Is(err, ErrInvalidRequest) {
 		t.Errorf("OpenSession after Close: %v, want ErrInvalidRequest", err)
 	}
 	own.Close(ctx)
@@ -247,6 +303,7 @@ func TestOpenSessionOverAPoolKeepsItsHooks(t *testing.T) {
 		return nil
 	}
 	cfg.ConnConfig.OnNotice = func(_ *pgconn.PgConn, n *pgconn.Notice) { l.add("pool " + n.Message) }
+	cfg.ConnConfig.OnNotification = func(_ *pgconn.PgConn, n *pgconn.Notification) { l.add("pool " + n.Channel) }
 	ctx := testContext(t)
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {
@@ -259,7 +316,7 @@ func TestOpenSessionOverAPoolKeepsItsHooks(t *testing.T) {
 	}
 	t.Cleanup(s.Close)
 
-	conn, err := s.OpenSession(ctx, "other", l.notice)
+	conn, err := s.OpenSession(ctx, "other", SessionHandlers{OnNotice: l.notice, OnNotification: l.notification})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -276,6 +333,12 @@ func TestOpenSessionOverAPoolKeepsItsHooks(t *testing.T) {
 	if got := l.take(); !slices.Equal(got, []string{"pool before", "notice before"}) {
 		t.Errorf("notices: %q, want the pool's handler then the session's", got)
 	}
+	if _, err := conn.Exec(ctx, "notify"); err != nil {
+		t.Fatal(err)
+	}
+	if got := l.take(); !slices.Equal(got, []string{"pool c", "notification c x 7"}) {
+		t.Errorf("notifications: %q, want the pool's handler then the session's", got)
+	}
 
 	// A failing hook fails the open, and an AfterConnect failure closes
 	// the session it was given.
@@ -288,7 +351,7 @@ func TestOpenSessionOverAPoolKeepsItsHooks(t *testing.T) {
 	}
 	s2 := &Server{q: pool2, database: "d"}
 	t.Cleanup(s2.Close)
-	if _, err := s2.OpenSession(ctx, "", nil); err == nil || !strings.Contains(err.Error(), "refused by hook") ||
+	if _, err := s2.OpenSession(ctx, "", SessionHandlers{}); err == nil || !strings.Contains(err.Error(), "refused by hook") ||
 		!strings.HasPrefix(err.Error(), `pgmo: open session on "d": `) {
 		t.Errorf("AfterConnect failing: %v", err)
 	}
@@ -317,7 +380,7 @@ func TestOpenSessionNeedsAConfiguration(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(s.Close)
-	_, err = s.OpenSession(ctx, "", nil)
+	_, err = s.OpenSession(ctx, "", SessionHandlers{})
 	if !errors.Is(err, ErrUnsupported) || !strings.HasPrefix(err.Error(), `pgmo: open session on "d": `) {
 		t.Errorf("over a *pgx.Conn: %v, want ErrUnsupported naming the session", err)
 	}

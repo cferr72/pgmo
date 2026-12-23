@@ -84,7 +84,7 @@ func TestMultiHostStaysOnTheServerThatAnswered(t *testing.T) {
 	if _, err := s.DatabaseQuerier("other").Exec(testContext(t), "x"); err != nil {
 		t.Errorf("another database: %v", err)
 	}
-	conn, err := s.OpenSession(testContext(t), "", nil)
+	conn, err := s.OpenSession(testContext(t), "", SessionHandlers{})
 	if err != nil {
 		t.Fatal(err)
 	}
