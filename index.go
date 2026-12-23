@@ -1,6 +1,9 @@
 package pgmo
 
-import "context"
+import (
+	"context"
+	"fmt"
+)
 
 // ============================================================
 // Indexes
@@ -67,6 +70,10 @@ type Index struct {
 	// none.
 	Options []ParameterSetting
 
+	// ColumnStatistics are the statistics targets set on the key's
+	// expressions, by position; nil for none.
+	ColumnStatistics []IndexColumnStatistics
+
 	// Comment is COMMENT ON INDEX's text, empty for none.
 	Comment string
 
@@ -74,6 +81,13 @@ type Index struct {
 	// partition's own index for its parent's (pg_inherits), created and
 	// dropped with it; zero for none.
 	Parent ObjectName
+}
+
+// IndexColumnStatistics is ALTER INDEX … ALTER COLUMN n SET STATISTICS on one
+// expression of an index's key.
+type IndexColumnStatistics struct {
+	Column int // its position in the key, from 1
+	Target int
 }
 
 // indexColumns is pg_get_indexdef's rendering of the index i's columns
@@ -94,7 +108,8 @@ var indexesQuery = `SELECT i.indexrelid, ic.relname::pg_catalog.text, pg_catalog
 	COALESCE(ts.spcname::pg_catalog.text, ''),
 	ic.reloptions,
 	COALESCE(pg_catalog.obj_description(i.indexrelid, 'pg_class'), ''),
-	COALESCE(pn.nspname::pg_catalog.text, ''), COALESCE(pc.relname::pg_catalog.text, '')
+	COALESCE(pn.nspname::pg_catalog.text, ''), COALESCE(pc.relname::pg_catalog.text, ''),
+	st.columns, st.targets
 FROM pg_catalog.pg_index i
 JOIN pg_catalog.pg_class ic ON ic.oid = i.indexrelid
 JOIN pg_catalog.pg_am am ON am.oid = ic.relam
@@ -104,6 +119,10 @@ LEFT JOIN pg_catalog.pg_tablespace ts ON ts.oid = ic.reltablespace
 LEFT JOIN pg_catalog.pg_inherits ih ON ih.inhrelid = i.indexrelid
 LEFT JOIN pg_catalog.pg_class pc ON pc.oid = ih.inhparent
 LEFT JOIN pg_catalog.pg_namespace pn ON pn.oid = pc.relnamespace
+LEFT JOIN LATERAL (SELECT pg_catalog.array_agg(ia.attnum::integer ORDER BY ia.attnum) AS columns,
+		pg_catalog.array_agg(ia.attstattarget::integer ORDER BY ia.attnum) AS targets
+	FROM pg_catalog.pg_attribute ia
+	WHERE ia.attrelid = i.indexrelid AND ia.attstattarget >= 0) AS st ON true
 WHERE i.indrelid = $1
 ORDER BY ic.relname`
 
@@ -111,16 +130,23 @@ ORDER BY ic.relname`
 func scanIndex(scan func(...any) error) (*Index, error) {
 	x := &Index{}
 	var options []string
+	var columns, targets []int
 	if err := scan(&x.OID, &x.Name, &x.Definition, &x.Method,
 		&x.Unique, &x.Primary, &x.Exclusion, &x.NullsNotDistinct, &x.Clustered, &x.Valid,
 		&x.KeyColumns, &x.IncludedColumns, &x.Predicate, &x.Constraint, &x.Tablespace,
-		&options, &x.Comment, &x.Parent.Schema, &x.Parent.Name); err != nil {
+		&options, &x.Comment, &x.Parent.Schema, &x.Parent.Name, &columns, &targets); err != nil {
 		return nil, err
 	}
 	if len(x.IncludedColumns) == 0 {
 		x.IncludedColumns = nil
 	}
 	x.Options = parseSettings(options)
+	if len(columns) != len(targets) {
+		return nil, fmt.Errorf("statistics arrays of different lengths: %d columns, %d targets", len(columns), len(targets))
+	}
+	for i, c := range columns {
+		x.ColumnStatistics = append(x.ColumnStatistics, IndexColumnStatistics{Column: c, Target: targets[i]})
+	}
 	return x, nil
 }
 

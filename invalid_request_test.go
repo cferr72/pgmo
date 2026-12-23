@@ -87,6 +87,7 @@ var bareRefusalsAllowed = map[string][]string{
 	// A composite type's attribute arrays, or a domain's constraint arrays,
 	// that do not line up.
 	"type.go":   {"attribute arrays of different lengths"},
+	"index.go":  {"statistics arrays of different lengths"},
 	"domain.go": {"constraint arrays of different lengths"},
 	// An extension row's configuration table arrays that do not line up.
 	"extension.go": {"configuration arrays of different lengths"},
