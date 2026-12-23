@@ -1655,6 +1655,7 @@ a `pg_class` row of kind `r` or `p` — partitions included — read through
 | `Tablespace` | `spcname` of `reltablespace`, empty for the database's default |
 | `Options` | `reloptions`, then the TOAST table's prefixed `toast.`, as `ParameterSetting`s |
 | `RowSecurity`, `ForceRowSecurity` | `relrowsecurity`, `relforcerowsecurity` |
+| `ReplicaIdentity` | `relreplident`; `ReplicaIdentityIndex` is the index with `Index.ReplicaIdentity` (`indisreplident`) |
 | `RowEstimate` | `reltuples::bigint`; -1 never vacuumed or analyzed |
 | `Privileges`, `PrivilegesDefault` | `aclexplode(COALESCE(relacl, acldefault('r', relowner)))`, `relacl IS NULL` |
 | `Comment` | `obj_description(oid, 'pg_class')` |
@@ -1666,7 +1667,7 @@ none:
 
 | Read | Catalog | Notes |
 |---|---|---|
-| `Columns` → `[]*Column` | `pg_attribute` (`attnum > 0`, not dropped) + `pg_attrdef`, `pg_type`, `pg_collation`, `attacl` | `Type` is `format_type(atttypid, atttypmod)` for a `pg_catalog` type and schema-qualified otherwise (the element's schema for an array), whatever the path; `Default` vs `GenerationExpression` split on `attgenerated` (`v`, virtual, 18+); `Collation` only when not the type's own (psql's rule); `StatisticsTarget` `COALESCE(attstattarget, -1)` — the column is `int4` on 15–16 and a nullable `int2` from 17, the same read on both; `IsLocal`/`InheritCount`; the column ACL with no default (NULL is none) |
+| `Columns` → `[]*Column` | `pg_attribute` (`attnum > 0`, not dropped) + `pg_attrdef`, `pg_type`, `pg_collation`, `attacl` | `Type` is `format_type(atttypid, atttypmod)` for a `pg_catalog` type and schema-qualified otherwise (the element's schema for an array), whatever the path; `Default` vs `GenerationExpression` split on `attgenerated` (`v`, virtual, 18+); `Collation` only when not the type's own (psql's rule); `StatisticsTarget` `COALESCE(attstattarget, -1)` — the column is `int4` on 15–16 and a nullable `int2` from 17, the same read on both; `IsLocal`/`InheritCount`; `DefaultStorage` (`typstorage`), `Compression`, `Options` (`attoptions`); `IdentitySequence`, the sequence depending on the column (`pg_depend` `i`); `Inherited`, the first parent's column of the name; the column ACL with no default (NULL is none) |
 | `Constraints` → `[]*Constraint` | `pg_constraint` (`contype <> 't'`) | `pg_get_constraintdef`; `conkey`/`confkey` named in key order; `Enforced` is `conenforced` from 18 and `true` before (`colSince`, golden `constraint.sql`); 18's NOT NULL rows (`contype 'n'`) are listed; `Index` for `p`/`u`/`x`; FK actions and match type as `ForeignKeyAction`/`ForeignKeyMatch`, empty for other kinds |
 | `ReferencingForeignKeys` → `[]*Constraint` (`Database.ForeignKeysReferencing(ctx, oids)` for several tables) | `pg_constraint` (`contype = 'f'`, `confrelid = ANY($1)`) | the keys on other tables, and a self-reference; `Constraint.Table` is the one each is on; a referencing partition's copy of its parent's key is left out, a referenced partition's kept; golden `referencing_foreign_keys.sql` |
 | `Indexes` → `[]*Index` | `pg_index` + `pg_class`, `pg_am`, `pg_constraint`, `pg_tablespace`, `pg_inherits` | `pg_get_indexdef` (table always qualified); `KeyColumns`/`IncludedColumns` per column from `pg_get_indexdef(oid, k, true)` over `indnkeyatts`/`indnatts`; `Predicate`; `Valid`; `NullsNotDistinct` (15); `Constraint` it enforces; `Parent`, the partitioned index a partition's is attached to (P5.1); `ColumnStatistics`, the `attstattarget` set on its expressions |
@@ -2504,6 +2505,15 @@ operator's operand types, a table's part by table and name.
   built only where it has none — a table's columns and shell, a type, a
   domain's shell, a sequence, a policy, a role, a grant, the catalog
   families of P4.11–P4.12.
+- **Columns** (`scripter_column.go`): a column a parent has too is created
+  with the parent's default, NOT NULL, storage and compression, so each is
+  written where it differs from `Column.Inherited`'s, not from the type's: a
+  partition's default and NOT NULL inside `PARTITION OF p (col DEFAULT x)`,
+  an inheritance child's as `ALTER COLUMN`, a default only the parent has as
+  `DROP DEFAULT`. Identity options are written when not the type's defaults;
+  a NOT NULL constraint's name (tables 18+, domains 17+) when not the
+  server's `t_c_not_null`; one `NOT VALID` as `ADD CONSTRAINT`, an item of
+  its own in a database script.
 - **`ScriptOptions`**: `SchemaQualify`, `IncludeOwner`, `IncludeComments`,
   `IncludePrivileges`, `IfExists` (DROP), `IfNotExists` (only where
   PostgreSQL's CREATE has it; no DO-block guard), `Cascade` (not on a
@@ -2660,14 +2670,14 @@ makes).
 
 `TestLiveScriptFidelity` (PLAN.md P5.4) holds the whole-database script
 against `pg_dump --schema-only`: the fixture database (`TestLiveScripter`'s,
-`loopFixture`, and `fidelityFixture` — one of each table and column option
-pgmo is known not to restate) is dumped by `pg_dump` and scripted by
+`loopFixture`, and `fidelityFixture` — one of each table and column
+option) is dumped by `pg_dump` and scripted by
 `ScriptDatabaseObjectList`; each text is restored into a database of its
 own, and `pg_dump` of the two restores is compared line by line (an LCS
 diff). Comparing the restores' dumps rather than the two texts normalises
 both, since `pg_dump` writes each. Normalised further: comments, blank
 lines and psql meta-commands (`\restrict`); `SET transaction_timeout`
-(pg_dump 18's, refused by 15–16); one lab cluster's own `pg_attver`
+(pg_dump 18's, refused by 15–16); the lab clusters' own `pg_attver`
 attribute option. Every diff line must match a `fidelityGaps` entry (gated
 by server version) and every entry must match a line, so a closed gap fails
 the test until it is deleted there and in `OPEN-THREADS.md` § Scripter

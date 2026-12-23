@@ -181,6 +181,12 @@ func TestObjectWriteRefusals(t *testing.T) {
 		{"column, identity and default", col(pgmo.ColumnSpec{Name: "a", Type: "int", Identity: pgmo.IdentityAlways, Default: "1"}), inv},
 		{"column, generated and identity", col(pgmo.ColumnSpec{Name: "a", Type: "int", Identity: pgmo.IdentityAlways,
 			Generated: pgmo.GeneratedStored, GenerationExpression: "1"}), inv},
+		{"column, identity options, no identity", col(pgmo.ColumnSpec{Name: "a", Type: "int", IdentityOptions: pgmo.SequenceOptions{Start: new(int64(2))}}), inv},
+		{"column, identity with a type", col(pgmo.ColumnSpec{Name: "a", Type: "int", Identity: pgmo.IdentityAlways, IdentityOptions: pgmo.SequenceOptions{DataType: "bigint"}}), inv},
+		{"column, identity with an owner", col(pgmo.ColumnSpec{Name: "a", Type: "int", Identity: pgmo.IdentityAlways, IdentityOptions: pgmo.SequenceOptions{OwnedBy: &pgmo.SequenceOwner{}}}), inv},
+		{"column, constraint name, nullable", col(pgmo.ColumnSpec{Name: "a", Type: "int", NotNullName: "n"}), inv},
+		{"column, no inherit, nullable", col(pgmo.ColumnSpec{Name: "a", Type: "int", NotNullNoInherit: true}), inv},
+		{"column, no inherit on 17", col(pgmo.ColumnSpec{Name: "a", Type: "int", NotNull: true, NotNullNoInherit: true}), ver},
 		{"column, virtual on 17", col(pgmo.ColumnSpec{Name: "a", Type: "int", Generated: pgmo.GeneratedVirtual, GenerationExpression: "1"}), ver},
 		{"create table, bad column", table(pgmo.CreateTableRequest{Columns: []pgmo.ColumnSpec{{Name: "a"}}}), inv},
 

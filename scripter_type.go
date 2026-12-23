@@ -251,13 +251,13 @@ func (sc *Scripter) ScriptDomain(ctx context.Context, schema, name string) (stri
 				b.WriteString("\n    DEFAULT " + m.Default)
 			}
 			if m.NotNull {
-				b.WriteString("\n    NOT NULL")
+				b.WriteString("\n   " + notNullClause(domainNotNullName(m), false))
 			}
 			var later []string
 			for _, c := range m.Constraints {
 				switch {
 				case c.Kind == ConstraintNotNull:
-					// 17+ keeps NOT NULL as a constraint row too; NotNull writes it.
+					// 17+ keeps NOT NULL as a constraint row too; written above.
 				case c.Validated:
 					b.WriteString("\n    CONSTRAINT " + pgsql.QuoteIdent(c.Name) + " " + c.Definition)
 				default:
@@ -269,14 +269,21 @@ func (sc *Scripter) ScriptDomain(ctx context.Context, schema, name string) (stri
 			s.add(o.owner("DOMAIN", dname, m.Owner))
 			s.add(o.comment("DOMAIN "+dname, m.Comment))
 			for _, c := range m.Constraints {
-				// From 17 a NOT NULL's constraint is created unnamed, so its own
-				// name is not there to comment on.
-				if c.Kind != ConstraintNotNull {
-					s.add(o.comment("CONSTRAINT "+pgsql.QuoteIdent(c.Name)+" ON DOMAIN "+dname, c.Comment))
-				}
+				s.add(o.comment("CONSTRAINT "+pgsql.QuoteIdent(c.Name)+" ON DOMAIN "+dname, c.Comment))
 			}
 			s.add(o.privileges("DOMAIN "+dname, SecurableDomain, m.Owner, m.Privileges, m.PrivilegesDefault, sc.db.server.version)...)
 			return nil
 		})
 	})
+}
+
+// domainNotNullName is the name of m's NOT NULL constraint (17+), "" for the
+// one the server gives an unnamed one and before 17, which keeps none.
+func domainNotNullName(m *Domain) string {
+	for _, c := range m.Constraints {
+		if c.Kind == ConstraintNotNull && c.Name != m.Name+"_not_null" {
+			return c.Name
+		}
+	}
+	return ""
 }

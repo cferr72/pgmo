@@ -24,10 +24,13 @@ var (
 	tableTypes = append([]uint32{pgtype.OIDOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.BoolOID, pgtype.TextOID,
 		pgtype.TextOID, pgtype.TextOID, pgtype.BoolOID, pgtype.TextOID, pgtype.TextOID,
 		pgtype.TextArrayOID, pgtype.TextArrayOID, pgtype.TextOID, pgtype.TextArrayOID,
-		pgtype.BoolOID, pgtype.BoolOID, pgtype.Int8OID, pgtype.BoolOID}, append(aclTypes, pgtype.TextOID)...)
+		pgtype.BoolOID, pgtype.BoolOID, pgtype.Int8OID, pgtype.BoolOID}, append(aclTypes, pgtype.TextOID, pgtype.TextOID)...)
 	columnTypes = append([]uint32{pgtype.Int4OID, pgtype.TextOID, pgtype.OIDOID, pgtype.TextOID, pgtype.BoolOID, pgtype.TextOID,
 		pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID,
-		pgtype.TextOID, pgtype.Int4OID, pgtype.BoolOID, pgtype.Int4OID}, append(aclTypes, pgtype.TextArrayOID, pgtype.TextOID)...)
+		pgtype.TextOID, pgtype.Int4OID, pgtype.BoolOID, pgtype.Int4OID}, append(aclTypes, pgtype.TextArrayOID, pgtype.TextOID,
+		pgtype.TextOID, pgtype.TextOID, pgtype.TextArrayOID,
+		pgtype.BoolOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.Int8OID, pgtype.Int8OID, pgtype.Int8OID, pgtype.Int8OID, pgtype.Int8OID, pgtype.BoolOID,
+		pgtype.BoolOID, pgtype.TextOID, pgtype.BoolOID, pgtype.TextOID, pgtype.TextOID)...)
 	constraintTypes = []uint32{pgtype.OIDOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextArrayOID,
 		pgtype.BoolOID, pgtype.BoolOID, pgtype.BoolOID, pgtype.BoolOID, pgtype.BoolOID, pgtype.Int4OID, pgtype.BoolOID,
 		pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextArrayOID,
@@ -35,7 +38,7 @@ var (
 	indexTypes = []uint32{pgtype.OIDOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID,
 		pgtype.BoolOID, pgtype.BoolOID, pgtype.BoolOID, pgtype.BoolOID, pgtype.BoolOID, pgtype.BoolOID,
 		pgtype.TextArrayOID, pgtype.TextArrayOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID,
-		pgtype.TextArrayOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.Int4ArrayOID, pgtype.Int4ArrayOID}
+		pgtype.TextArrayOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.Int4ArrayOID, pgtype.Int4ArrayOID, pgtype.BoolOID}
 	policyTypes = []uint32{pgtype.OIDOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.BoolOID, pgtype.TextArrayOID,
 		pgtype.TextOID, pgtype.TextOID, pgtype.TextOID}
 	childTypes = []uint32{pgtype.OIDOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.BoolOID}
@@ -53,7 +56,7 @@ var rowTable = []any{uint32(30001), "app", "kid", "own", false, "citext",
 	[]string{"app", "Other"}, []string{"base", "B b"}, "fast", []string{"fillfactor=70", "toast.autovacuum_enabled=false"},
 	true, true, int64(42), false,
 	[]string{"own", ""}, []string{"own", "own"}, []string{"SELECT", "SELECT"}, []bool{true, false},
-	"the kid"}
+	"the kid", "f"}
 
 // loadedTable reads rowTable through TableByName from database appdb of a
 // fresh fake, which answers each read of a table's parts with the
@@ -93,7 +96,7 @@ func TestTableByNameFillsEveryField(t *testing.T) {
 		Parents:     []pgmo.ObjectName{{Schema: "app", Name: "base"}, {Schema: "Other", Name: "B b"}},
 		Tablespace:  "fast",
 		Options:     []pgmo.ParameterSetting{{Name: "fillfactor", Value: "70"}, {Name: "toast.autovacuum_enabled", Value: "false"}},
-		RowSecurity: true, ForceRowSecurity: true, RowEstimate: 42,
+		RowSecurity: true, ForceRowSecurity: true, ReplicaIdentity: pgmo.ReplicaIdentityFull, RowEstimate: 42,
 		Privileges: []pgmo.PrivilegeGrant{{Grantee: "own", Grantor: "own", Privilege: pgmo.PrivilegeSelect, Grantable: true},
 			{Grantee: "", Grantor: "own", Privilege: pgmo.PrivilegeSelect}},
 		Comment: "the kid",
@@ -103,8 +106,8 @@ func TestTableByNameFillsEveryField(t *testing.T) {
 	if !reflect.DeepEqual(g, want) {
 		t.Errorf("TableByName =\n%+v\nwant\n%+v", g, want)
 	}
-	if n := reflect.TypeFor[pgmo.Table]().NumField(); n != 20 {
-		t.Errorf("Table has %d fields; this test checks 20 — add the new one", n)
+	if n := reflect.TypeFor[pgmo.Table]().NumField(); n != 21 {
+		t.Errorf("Table has %d fields; this test checks 21 — add the new one", n)
 	}
 	if n := len(f.Queries()); n != 1 {
 		t.Errorf("%d statements on the Server's own database, want 1: the table read went there", n)
@@ -115,7 +118,7 @@ func TestTableByNameFillsEveryField(t *testing.T) {
 	}
 	for _, w := range []string{"WHERE c.relkind IN ('r', 'p')",
 		"AND n.nspname = $1::pg_catalog.text AND c.relname = $2::pg_catalog.text",
-		"COALESCE(c.relacl, pg_catalog.acldefault('r', c.relowner))", "c.relacl IS NULL",
+		"COALESCE(c.relacl, pg_catalog.acldefault('r', c.relowner))", "c.relacl IS NULL", "c.relreplident::pg_catalog.text\n",
 		"'toast.' || o FROM pg_catalog.unnest(tc.reloptions)", "ORDER BY i.inhseqno"} {
 		if !strings.Contains(last.Text, w) {
 			t.Errorf("no %q in\n%s", w, last.Text)
@@ -132,7 +135,7 @@ func TestTablesFiltered(t *testing.T) {
 	f := pgmotest.New(t)
 	bare := []any{uint32(30002), "app", "Parent", "own", false, "",
 		"p", "p", false, "RANGE (at)", "", []string{}, []string{}, "", []string{},
-		false, false, int64(-1), true, nil, nil, nil, nil, ""}
+		false, false, int64(-1), true, nil, nil, nil, nil, "", "d"}
 	f.On("FROM pg_catalog.pg_class c\nJOIN", rowsOf(tableTypes, bare))
 	d := f.Server().DatabaseRef(pgmotest.DefaultDatabase)
 	yes := true
@@ -299,9 +302,13 @@ func TestTableColumns(t *testing.T) {
 		"FROM pg_catalog.pg_attribute a": rowsOf(columnTypes,
 			[]any{int32(6), "label", uint32(25), "text", true, "'x'::text", "", "", "", "pg_catalog", "C",
 				"e", int32(500), false, int32(2), []string{"B b"}, []string{"own"}, []string{"UPDATE"}, []bool{true},
-				[]string{"column_name=Label", "x=a=b"}, "lbl"},
+				[]string{"column_name=Label", "x=a=b"}, "lbl",
+				"x", "l", []string{"n_distinct=100"}, false, "", "", "", int64(0), int64(0), int64(0), int64(0), int64(0), false,
+				true, "8", true, "m", "p"},
 			[]any{int32(9), "tripled", uint32(1700), "numeric", false, "", "d", "v", "(amount * (3)::numeric)", "", "",
-				"m", int32(-1), true, int32(0), nil, nil, nil, nil, []string{}, ""}),
+				"m", int32(-1), true, int32(0), nil, nil, nil, nil, []string{}, "",
+				"p", "", []string{}, true, "app", "kid_id_seq", "integer", int64(10), int64(5), int64(1), int64(99), int64(7), true,
+				false, "", false, "", ""}),
 	})
 	cols, err := tb.Columns(t.Context())
 	if err != nil {
@@ -310,23 +317,29 @@ func TestTableColumns(t *testing.T) {
 	want := []pgmo.Column{
 		{Number: 6, Name: "label", TypeOID: 25, Type: "text", NotNull: true, Default: "'x'::text",
 			Collation: pgmo.ObjectName{Schema: "pg_catalog", Name: "C"}, Storage: pgmo.StorageExternal, StatisticsTarget: 500,
+			DefaultStorage: pgmo.StorageExtended, Compression: pgmo.CompressionLZ4, Options: []pgmo.ParameterSetting{{Name: "n_distinct", Value: "100"}},
+			Inherited:    &pgmo.InheritedColumn{Default: "8", NotNull: true, Storage: pgmo.StorageMain, Compression: pgmo.CompressionPGLZ},
 			InheritCount: 2, Privileges: []pgmo.PrivilegeGrant{{Grantee: "B b", Grantor: "own", Privilege: pgmo.PrivilegeUpdate, Grantable: true}},
 			FDWOptions: []pgmo.ParameterSetting{{Name: "column_name", Value: "Label"}, {Name: "x", Value: "a=b"}},
 			Comment:    "lbl"},
 		{Number: 9, Name: "tripled", TypeOID: 1700, Type: "numeric", Identity: pgmo.IdentityByDefault, Generated: pgmo.GeneratedVirtual,
-			GenerationExpression: "(amount * (3)::numeric)", Storage: pgmo.StorageMain, StatisticsTarget: -1, IsLocal: true},
+			GenerationExpression: "(amount * (3)::numeric)", Storage: pgmo.StorageMain, DefaultStorage: pgmo.StoragePlain, StatisticsTarget: -1, IsLocal: true,
+			IdentitySequence: &pgmo.IdentitySequence{ObjectName: pgmo.ObjectName{Schema: "app", Name: "kid_id_seq"}, DataType: "integer",
+				Start: 10, Increment: 5, MinValue: 1, MaxValue: 99, Cache: 7, Cycle: true}},
 	}
 	if len(cols) != 2 || !reflect.DeepEqual(*cols[0], want[0]) || !reflect.DeepEqual(*cols[1], want[1]) {
 		t.Errorf("Columns =\n%+v\n%+v\nwant\n%+v", cols[0], cols[1], want)
 	}
-	if n := reflect.TypeFor[pgmo.Column]().NumField(); n != 17 {
-		t.Errorf("Column has %d fields; this test checks 17 — add the new one", n)
+	if n := reflect.TypeFor[pgmo.Column]().NumField(); n != 22 {
+		t.Errorf("Column has %d fields; this test checks 22 — add the new one", n)
 	}
 	last := lastQuery(other)
 	for _, w := range []string{"WHERE a.attrelid = $1 AND a.attnum > 0 AND NOT a.attisdropped\nORDER BY a.attnum",
 		"COALESCE(a.attstattarget, -1)::integer", "CASE WHEN a.attcollation <> t.typcollation",
 		"pg_catalog.format_type(a.atttypid, a.atttypmod)", "pg_catalog.aclexplode(a.attacl)",
 		"COALESCE(a.attfdwoptions, '{}'),\n\tCOALESCE(pg_catalog.col_description(a.attrelid, a.attnum), '')",
+		"t.typstorage::pg_catalog.text, a.attcompression::pg_catalog.text, COALESCE(a.attoptions, '{}')",
+		"AND d.deptype = 'i') AS sq ON a.attidentity <> ''", "ORDER BY ih.inhseqno LIMIT 1) AS par ON a.attinhcount > 0",
 		"CASE WHEN a.attgenerated = '' THEN COALESCE(pg_catalog.pg_get_expr(ad.adbin, ad.adrelid), '') ELSE '' END"} {
 		if !strings.Contains(last.Text, w) {
 			t.Errorf("no %q in\n%s", w, last.Text)
@@ -389,9 +402,9 @@ func TestTableIndexes(t *testing.T) {
 		"FROM pg_catalog.pg_index i": rowsOf(indexTypes,
 			[]any{uint32(50001), "kid_expr", "CREATE INDEX kid_expr ON app.kid USING gist (b) INCLUDE (c) WHERE (a > 0)", "gist",
 				true, true, true, true, true, false, []string{"lower(b::text)", "a"}, []string{"c"}, "a > 0", "kid_pk", "fast",
-				[]string{"fillfactor=80"}, "idx", "app", "mom_expr", []int32{1, 2}, []int32{500, 0}},
+				[]string{"fillfactor=80"}, "idx", "app", "mom_expr", []int32{1, 2}, []int32{500, 0}, true},
 			[]any{uint32(50002), "plain", "CREATE INDEX plain ON app.kid USING btree (a)", "btree",
-				false, false, false, false, false, true, []string{"a"}, []string{}, "", "", "", nil, "", "", "", nil, nil}),
+				false, false, false, false, false, true, []string{"a"}, []string{}, "", "", "", nil, "", "", "", nil, nil, false}),
 	})
 	xs, err := tb.Indexes(t.Context())
 	if err != nil {
@@ -399,7 +412,7 @@ func TestTableIndexes(t *testing.T) {
 	}
 	want := []pgmo.Index{
 		{OID: 50001, Name: "kid_expr", Definition: "CREATE INDEX kid_expr ON app.kid USING gist (b) INCLUDE (c) WHERE (a > 0)", Method: "gist",
-			Unique: true, Primary: true, Exclusion: true, NullsNotDistinct: true, Clustered: true,
+			Unique: true, Primary: true, Exclusion: true, NullsNotDistinct: true, Clustered: true, ReplicaIdentity: true,
 			KeyColumns: []string{"lower(b::text)", "a"}, IncludedColumns: []string{"c"}, Predicate: "a > 0", Constraint: "kid_pk",
 			Tablespace: "fast", Options: []pgmo.ParameterSetting{{Name: "fillfactor", Value: "80"}}, Comment: "idx",
 			ColumnStatistics: []pgmo.IndexColumnStatistics{{Column: 1, Target: 500}, {Column: 2, Target: 0}},
@@ -410,12 +423,12 @@ func TestTableIndexes(t *testing.T) {
 	if len(xs) != 2 || !reflect.DeepEqual(*xs[0], want[0]) || !reflect.DeepEqual(*xs[1], want[1]) {
 		t.Errorf("Indexes =\n%+v\n%+v\nwant\n%+v", xs[0], xs[1], want)
 	}
-	if n := reflect.TypeFor[pgmo.Index]().NumField(); n != 19 {
-		t.Errorf("Index has %d fields; this test checks 19 — add the new one", n)
+	if n := reflect.TypeFor[pgmo.Index]().NumField(); n != 20 {
+		t.Errorf("Index has %d fields; this test checks 20 — add the new one", n)
 	}
 	last := lastQuery(other)
 	for _, w := range []string{"pg_catalog.generate_series(1, i.indnkeyatts)", "pg_catalog.generate_series(i.indnkeyatts + 1, i.indnatts)",
-		"AND co.contype IN ('p', 'u', 'x')", "LEFT JOIN pg_catalog.pg_inherits ih ON ih.inhrelid = i.indexrelid",
+		"st.targets, i.indisreplident\n", "AND co.contype IN ('p', 'u', 'x')", "LEFT JOIN pg_catalog.pg_inherits ih ON ih.inhrelid = i.indexrelid",
 		"WHERE i.indrelid = $1\nORDER BY ic.relname"} {
 		if !strings.Contains(last.Text, w) {
 			t.Errorf("no %q in\n%s", w, last.Text)
@@ -494,6 +507,9 @@ func TestTableCodeStrings(t *testing.T) {
 		{pgmo.PersistencePermanent.String(), "permanent"}, {pgmo.PersistenceUnlogged.String(), "UNLOGGED"},
 		{pgmo.PersistenceTemporary.String(), "TEMPORARY"}, {pgmo.Persistence("x").String(), `Persistence("x")`},
 		{pgmo.StoragePlain.String(), "PLAIN"}, {pgmo.StorageExternal.String(), "EXTERNAL"},
+		{pgmo.CompressionDefault.String(), "DEFAULT"}, {pgmo.CompressionPGLZ.String(), "pglz"}, {pgmo.CompressionLZ4.String(), "lz4"},
+		{pgmo.ReplicaIdentityDefault.String(), "DEFAULT"}, {pgmo.ReplicaIdentityNothing.String(), "NOTHING"},
+		{pgmo.ReplicaIdentityFull.String(), "FULL"}, {pgmo.ReplicaIdentityIndex.String(), "USING INDEX"},
 		{pgmo.StorageMain.String(), "MAIN"}, {pgmo.StorageExtended.String(), "EXTENDED"},
 		{pgmo.StorageKind("z").String(), `StorageKind("z")`},
 		{pgmo.ConstraintPrimaryKey.String(), "PRIMARY KEY"}, {pgmo.ConstraintUnique.String(), "UNIQUE"},

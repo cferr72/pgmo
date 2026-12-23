@@ -61,6 +61,53 @@ func (s StorageKind) String() string {
 	return fmt.Sprintf("StorageKind(%q)", string(s))
 }
 
+// CompressionKind is pg_attribute.attcompression: the method compressing a
+// column's large values (ALTER COLUMN … SET COMPRESSION).
+type CompressionKind string
+
+const (
+	CompressionDefault CompressionKind = "" // the server's default_toast_compression
+	CompressionPGLZ    CompressionKind = "p"
+	CompressionLZ4     CompressionKind = "l"
+)
+
+// String names the method as SET COMPRESSION spells it: DEFAULT, pglz, lz4;
+// an unknown code reads CompressionKind("x").
+func (c CompressionKind) String() string {
+	switch c {
+	case CompressionDefault:
+		return "DEFAULT"
+	case CompressionPGLZ:
+		return "pglz"
+	case CompressionLZ4:
+		return "lz4"
+	}
+	return fmt.Sprintf("CompressionKind(%q)", string(c))
+}
+
+// IdentitySequence is the sequence behind an identity column, its options as
+// Sequence's.
+type IdentitySequence struct {
+	ObjectName
+
+	DataType  string
+	Start     int64
+	Increment int64
+	MinValue  int64
+	MaxValue  int64
+	Cache     int64
+	Cycle     bool
+}
+
+// InheritedColumn is what a parent's column of the same name says of the
+// settings CREATE TABLE … INHERITS or PARTITION OF copies from it.
+type InheritedColumn struct {
+	Default     string // as Column.Default
+	NotNull     bool
+	Storage     StorageKind
+	Compression CompressionKind
+}
+
 // Column is one column of a table.
 type Column struct {
 	// Number is the column's attnum: its position as created, 1-based. A
@@ -89,6 +136,10 @@ type Column struct {
 
 	Identity IdentityKind
 
+	// IdentitySequence is an identity column's own sequence; nil for any
+	// other column, and for a partition's (17+), which shares its parent's.
+	IdentitySequence *IdentitySequence
+
 	Generated GeneratedKind
 
 	// GenerationExpression is a generated column's expression, empty for
@@ -102,6 +153,16 @@ type Column struct {
 
 	Storage StorageKind
 
+	// DefaultStorage is the type's own storage (typstorage), which Storage
+	// is unless SET STORAGE or a parent's column says otherwise.
+	DefaultStorage StorageKind
+
+	Compression CompressionKind
+
+	// Options are ALTER COLUMN … SET (…)'s options as stored (attoptions):
+	// n_distinct, n_distinct_inherited; nil for none.
+	Options []ParameterSetting
+
 	// StatisticsTarget is ALTER COLUMN … SET STATISTICS's value, -1 for
 	// none (the server's default_statistics_target applies).
 	StatisticsTarget int
@@ -111,6 +172,10 @@ type Column struct {
 	// and inherited has both.
 	IsLocal      bool
 	InheritCount int
+
+	// Inherited is the parent's column — the first parent's having one, in
+	// INHERITS order; nil for a column no parent has.
+	Inherited *InheritedColumn
 
 	// Privileges are the column's own ACL — GRANT SELECT (col) … — per
 	// grantee in stored order; nil when none was granted. Privileges
@@ -143,7 +208,13 @@ var columnsQuery = `SELECT a.attnum::integer, a.attname::pg_catalog.text, a.attt
 	a.attislocal, a.attinhcount::integer,
 	` + aclColumns("p") + `,
 	COALESCE(a.attfdwoptions, '{}'),
-	COALESCE(pg_catalog.col_description(a.attrelid, a.attnum), '')
+	COALESCE(pg_catalog.col_description(a.attrelid, a.attnum), ''),
+	t.typstorage::pg_catalog.text, a.attcompression::pg_catalog.text, COALESCE(a.attoptions, '{}'),
+	sq.name IS NOT NULL, COALESCE(sq.schema, ''), COALESCE(sq.name, ''), COALESCE(sq.type, ''),
+	COALESCE(sq.seqstart, 0), COALESCE(sq.seqincrement, 0), COALESCE(sq.seqmin, 0), COALESCE(sq.seqmax, 0),
+	COALESCE(sq.seqcache, 0), COALESCE(sq.seqcycle, false),
+	par.storage IS NOT NULL, COALESCE(par.def, ''), COALESCE(par.attnotnull, false),
+	COALESCE(par.storage, ''), COALESCE(par.compression, '')
 FROM pg_catalog.pg_attribute a
 JOIN pg_catalog.pg_type t ON t.oid = a.atttypid
 JOIN pg_catalog.pg_namespace tn ON tn.oid = t.typnamespace
@@ -151,6 +222,24 @@ CROSS JOIN LATERAL (SELECT pg_catalog.format_type(a.atttypid, a.atttypmod) AS na
 LEFT JOIN pg_catalog.pg_attrdef ad ON ad.adrelid = a.attrelid AND ad.adnum = a.attnum
 LEFT JOIN pg_catalog.pg_collation co ON co.oid = a.attcollation
 LEFT JOIN pg_catalog.pg_namespace cn ON cn.oid = co.collnamespace
+LEFT JOIN LATERAL (SELECT sn.nspname::pg_catalog.text AS schema, sc.relname::pg_catalog.text AS name,
+		pg_catalog.format_type(s.seqtypid, NULL) AS type,
+		s.seqstart, s.seqincrement, s.seqmin, s.seqmax, s.seqcache, s.seqcycle
+	FROM pg_catalog.pg_depend d
+	JOIN pg_catalog.pg_sequence s ON s.seqrelid = d.objid
+	JOIN pg_catalog.pg_class sc ON sc.oid = s.seqrelid
+	JOIN pg_catalog.pg_namespace sn ON sn.oid = sc.relnamespace
+	WHERE d.classid = 'pg_catalog.pg_class'::pg_catalog.regclass
+		AND d.refclassid = 'pg_catalog.pg_class'::pg_catalog.regclass
+		AND d.refobjid = a.attrelid AND d.refobjsubid = a.attnum AND d.deptype = 'i') AS sq ON a.attidentity <> ''
+LEFT JOIN LATERAL (SELECT pa.attnotnull, pa.attstorage::pg_catalog.text AS storage,
+		pa.attcompression::pg_catalog.text AS compression,
+		CASE WHEN pa.attgenerated = '' THEN pg_catalog.pg_get_expr(pd.adbin, pd.adrelid) END AS def
+	FROM pg_catalog.pg_attribute pa
+	JOIN pg_catalog.pg_inherits ih ON ih.inhparent = pa.attrelid
+	LEFT JOIN pg_catalog.pg_attrdef pd ON pd.adrelid = pa.attrelid AND pd.adnum = pa.attnum
+	WHERE ih.inhrelid = a.attrelid AND pa.attname = a.attname AND pa.attnum > 0 AND NOT pa.attisdropped
+	ORDER BY ih.inhseqno LIMIT 1) AS par ON a.attinhcount > 0
 ` + aclLateral("a.attacl", "p") + `
 WHERE a.attrelid = $1 AND a.attnum > 0 AND NOT a.attisdropped
 ORDER BY a.attnum`
@@ -160,17 +249,31 @@ func scanColumn(scan func(...any) error) (*Column, error) {
 	c := &Column{}
 	var identity, generated, storage string
 	var acl privilegeArrays
-	var fdwOptions []string
+	var fdwOptions, options []string
+	var defaultStorage, compression, parStorage, parCompression string
+	var hasSequence, hasParent bool
+	var seq IdentitySequence
+	var par InheritedColumn
 	dest := []any{&c.Number, &c.Name, &c.TypeOID, &c.Type, &c.NotNull, &c.Default,
 		&identity, &generated, &c.GenerationExpression, &c.Collation.Schema, &c.Collation.Name,
 		&storage, &c.StatisticsTarget, &c.IsLocal, &c.InheritCount}
 	dest = append(dest, acl.dest()...)
-	dest = append(dest, &fdwOptions, &c.Comment)
+	dest = append(dest, &fdwOptions, &c.Comment, &defaultStorage, &compression, &options,
+		&hasSequence, &seq.Schema, &seq.Name, &seq.DataType, &seq.Start, &seq.Increment, &seq.MinValue, &seq.MaxValue, &seq.Cache, &seq.Cycle,
+		&hasParent, &par.Default, &par.NotNull, &parStorage, &parCompression)
 	if err := scan(dest...); err != nil {
 		return nil, err
 	}
 	c.Identity, c.Generated, c.Storage = IdentityKind(identity), GeneratedKind(generated), StorageKind(storage)
-	c.FDWOptions = parseSettings(fdwOptions)
+	c.DefaultStorage, c.Compression = StorageKind(defaultStorage), CompressionKind(compression)
+	c.FDWOptions, c.Options = parseSettings(fdwOptions), parseSettings(options)
+	if hasSequence {
+		c.IdentitySequence = &seq
+	}
+	if hasParent {
+		par.Storage, par.Compression = StorageKind(parStorage), CompressionKind(parCompression)
+		c.Inherited = &par
+	}
 	var err error
 	c.Privileges, err = acl.all()
 	return c, err

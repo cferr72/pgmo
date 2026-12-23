@@ -124,6 +124,34 @@ func (p Persistence) String() string {
 	return fmt.Sprintf("Persistence(%q)", string(p))
 }
 
+// ReplicaIdentity is pg_class.relreplident: what logical replication and
+// logical decoding identify an updated or deleted row by.
+type ReplicaIdentity string
+
+const (
+	ReplicaIdentityDefault ReplicaIdentity = "d" // the primary key, if any
+	ReplicaIdentityNothing ReplicaIdentity = "n"
+	ReplicaIdentityFull    ReplicaIdentity = "f" // the whole old row
+	ReplicaIdentityIndex   ReplicaIdentity = "i" // the index with Index.ReplicaIdentity
+)
+
+// String names the identity as ALTER TABLE … REPLICA IDENTITY spells it:
+// DEFAULT, NOTHING, FULL, USING INDEX; an unknown code reads
+// ReplicaIdentity("x").
+func (r ReplicaIdentity) String() string {
+	switch r {
+	case ReplicaIdentityDefault:
+		return "DEFAULT"
+	case ReplicaIdentityNothing:
+		return "NOTHING"
+	case ReplicaIdentityFull:
+		return "FULL"
+	case ReplicaIdentityIndex:
+		return "USING INDEX"
+	}
+	return fmt.Sprintf("ReplicaIdentity(%q)", string(r))
+}
+
 // Table is one table of a database: an ordinary or a partitioned one, a
 // partition included. Read it with Database.Tables or Database.TableByName;
 // Database.TableRef is a handle holding the name alone.
@@ -179,6 +207,8 @@ type Table struct {
 	// too (relforcerowsecurity).
 	RowSecurity      bool
 	ForceRowSecurity bool
+
+	ReplicaIdentity ReplicaIdentity
 
 	// RowEstimate is the planner's row count (reltuples), as of the last
 	// VACUUM, ANALYZE or CREATE INDEX; -1 when none has run yet. A
@@ -257,7 +287,7 @@ var tableSelect = `SELECT c.oid, n.nspname::pg_catalog.text, c.relname::pg_catal
 	c.relrowsecurity, c.relforcerowsecurity, c.reltuples::bigint,
 	c.relacl IS NULL,
 	` + aclColumns("p") + `,
-	COALESCE(pg_catalog.obj_description(c.oid, 'pg_class'), '')
+	COALESCE(pg_catalog.obj_description(c.oid, 'pg_class'), ''), c.relreplident::pg_catalog.text
 FROM pg_catalog.pg_class c
 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
 LEFT JOIN pg_catalog.pg_class tc ON tc.oid = c.reltoastrelid
@@ -292,7 +322,7 @@ func objectNames(schemas, names []string) ([]ObjectName, error) {
 // scanTable builds a *Table of d from one tableSelect row.
 func scanTable(d *Database, scan func(...any) error) (*Table, error) {
 	t := &Table{db: d}
-	var kind, persistence string
+	var kind, persistence, replicaIdentity string
 	var parentSchemas, parentNames, options []string
 	var acl privilegeArrays
 	dest := []any{&t.OID, &t.Schema, &t.Name, &t.Owner}
@@ -301,11 +331,11 @@ func scanTable(d *Database, scan func(...any) error) (*Table, error) {
 		&parentSchemas, &parentNames, &t.Tablespace, &options,
 		&t.RowSecurity, &t.ForceRowSecurity, &t.RowEstimate, &t.PrivilegesDefault)
 	dest = append(dest, acl.dest()...)
-	dest = append(dest, &t.Comment)
+	dest = append(dest, &t.Comment, &replicaIdentity)
 	if err := scan(dest...); err != nil {
 		return nil, err
 	}
-	t.Kind, t.Persistence = RelationKind(kind), Persistence(persistence)
+	t.Kind, t.Persistence, t.ReplicaIdentity = RelationKind(kind), Persistence(persistence), ReplicaIdentity(replicaIdentity)
 	t.Options = parseSettings(options)
 	var err error
 	if t.Parents, err = objectNames(parentSchemas, parentNames); err != nil {

@@ -129,7 +129,7 @@ func TestLiveCapabilities(t *testing.T) {
 		if c.Role != full || c.Superuser || !c.CreateRole || !c.CreateDB || !c.Replication || !c.BypassRLS {
 			t.Errorf("attributes: %+v", c)
 		}
-		want := roles("pg_monitor", "pg_read_all_settings", "pg_read_all_stats")
+		want := roles("pg_monitor", "pg_read_all_settings", "pg_read_all_stats", "pg_stat_scan_tables")
 		if !maps.Equal(c.PredefinedRoles, want) {
 			t.Errorf("PredefinedRoles = %v, want %v", c.PredefinedRoles, want)
 		}

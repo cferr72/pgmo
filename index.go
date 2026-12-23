@@ -42,6 +42,10 @@ type Index struct {
 	// Clustered marks the index CLUSTER last used (indisclustered).
 	Clustered bool
 
+	// ReplicaIdentity marks the index REPLICA IDENTITY USING INDEX named
+	// (indisreplident).
+	ReplicaIdentity bool
+
 	// Valid is false for an index the server must not use for queries: a
 	// CREATE INDEX CONCURRENTLY that failed (drop or REINDEX it), or a
 	// partitioned table's index not yet attached on every partition.
@@ -109,7 +113,7 @@ var indexesQuery = `SELECT i.indexrelid, ic.relname::pg_catalog.text, pg_catalog
 	ic.reloptions,
 	COALESCE(pg_catalog.obj_description(i.indexrelid, 'pg_class'), ''),
 	COALESCE(pn.nspname::pg_catalog.text, ''), COALESCE(pc.relname::pg_catalog.text, ''),
-	st.columns, st.targets
+	st.columns, st.targets, i.indisreplident
 FROM pg_catalog.pg_index i
 JOIN pg_catalog.pg_class ic ON ic.oid = i.indexrelid
 JOIN pg_catalog.pg_am am ON am.oid = ic.relam
@@ -134,7 +138,7 @@ func scanIndex(scan func(...any) error) (*Index, error) {
 	if err := scan(&x.OID, &x.Name, &x.Definition, &x.Method,
 		&x.Unique, &x.Primary, &x.Exclusion, &x.NullsNotDistinct, &x.Clustered, &x.Valid,
 		&x.KeyColumns, &x.IncludedColumns, &x.Predicate, &x.Constraint, &x.Tablespace,
-		&options, &x.Comment, &x.Parent.Schema, &x.Parent.Name, &columns, &targets); err != nil {
+		&options, &x.Comment, &x.Parent.Schema, &x.Parent.Name, &columns, &targets, &x.ReplicaIdentity); err != nil {
 		return nil, err
 	}
 	if len(x.IncludedColumns) == 0 {
