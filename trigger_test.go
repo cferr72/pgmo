@@ -17,7 +17,7 @@ import (
 var triggerTypes = []uint32{pgtype.OIDOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.BoolOID, pgtype.TextOID,
 	pgtype.TextOID, pgtype.TextOID, pgtype.Int4OID, pgtype.TextArrayOID,
 	pgtype.TextOID, pgtype.TextOID, pgtype.TextArrayOID,
-	pgtype.TextOID, pgtype.BoolOID, pgtype.BoolOID, pgtype.BoolOID, pgtype.BoolOID,
+	pgtype.TextOID, pgtype.BoolOID, pgtype.BoolOID, pgtype.BoolOID, pgtype.BoolOID, pgtype.TextOID,
 	pgtype.TextOID, pgtype.TextOID, pgtype.BoolOID, pgtype.TextOID}
 
 // triggerMatch tells the trigger read apart in a fake.
@@ -30,20 +30,20 @@ var (
 	rowTrigger1 = []any{uint32(60001), "pg_x", "kid", "r", true, "citext",
 		"t1", "CREATE TRIGGER t1 …", int32(23), []string{"a", "b"},
 		"app", "touch", []string{"", "x y"},
-		"R", false, false, false, true,
+		"R", false, false, false, true, "D",
 		"", "", true, "t"}
 	// 8|32|64: INSTEAD OF DELETE TRUNCATE, per statement, a constraint
 	// trigger with both transition tables.
 	rowTrigger2 = []any{uint32(60002), "app", "names", "v", false, "",
 		"t2", "CREATE CONSTRAINT TRIGGER t2 …", int32(104), []string{},
 		"Other", "f g", []string{},
-		"D", true, true, true, false,
+		"D", true, true, true, false, "",
 		"old rows", "new", false, ""}
 	// 4: AFTER INSERT, per statement, on a foreign table.
 	rowTrigger3 = []any{uint32(60003), "app", "remote", "f", false, "",
 		"t3", "CREATE TRIGGER t3 …", int32(4), nil,
 		"app", "touch", nil,
-		"A", false, false, false, false,
+		"A", false, false, false, false, "",
 		"", "", false, ""}
 )
 
@@ -53,7 +53,7 @@ var wantTriggers = []pgmo.Trigger{
 		Name: "t1", Definition: "CREATE TRIGGER t1 …", Timing: pgmo.TriggerBefore,
 		Events: []pgmo.TriggerEvent{pgmo.TriggerInsert, pgmo.TriggerUpdate}, UpdateColumns: []string{"a", "b"}, ForEachRow: true,
 		Function: pgmo.ObjectName{Schema: "app", Name: "touch"}, Arguments: []string{"", "x y"},
-		Enabled: pgmo.TriggerEnabledReplica, Inherited: true, HasCondition: true, Comment: "t"},
+		Enabled: pgmo.TriggerEnabledReplica, Inherited: true, ParentEnabled: pgmo.TriggerDisabled, HasCondition: true, Comment: "t"},
 	{OID: 60002, Schema: "app", Table: "names", TableKind: pgmo.RelationView,
 		Name: "t2", Definition: "CREATE CONSTRAINT TRIGGER t2 …", Timing: pgmo.TriggerInsteadOf,
 		Events:   []pgmo.TriggerEvent{pgmo.TriggerDelete, pgmo.TriggerTruncate},
@@ -82,8 +82,8 @@ func checkTriggers(t *testing.T, got []*pgmo.Trigger, n int, d *pgmo.Database) {
 			t.Errorf("[%d] =\n%+v\nwant\n%+v", i, g, wantTriggers[i])
 		}
 	}
-	if n := reflect.TypeFor[pgmo.Trigger]().NumField(); n != 23 {
-		t.Errorf("Trigger has %d fields; this test checks 23 — add the new one", n)
+	if n := reflect.TypeFor[pgmo.Trigger]().NumField(); n != 24 {
+		t.Errorf("Trigger has %d fields; this test checks 24 — add the new one", n)
 	}
 }
 

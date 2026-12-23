@@ -162,7 +162,7 @@ func TestLiveTriggers(t *testing.T) {
 			Timing: TriggerAfter, Events: []TriggerEvent{TriggerInsert}, ForEachRow: true, Function: tf, Enabled: TriggerEnabledOrigin},
 		{Schema: "app", Table: "pt1", TableKind: RelationTable, Name: "pti",
 			Timing: TriggerAfter, Events: []TriggerEvent{TriggerInsert}, ForEachRow: true, Function: tf, Enabled: TriggerEnabledOrigin,
-			Inherited: true},
+			Inherited: true, ParentEnabled: TriggerEnabledOrigin},
 		{Schema: "app", Table: "t", TableKind: RelationTable, Name: "TR2",
 			Timing: TriggerAfter, Events: []TriggerEvent{TriggerUpdate}, Function: tf, Arguments: []string{""},
 			Enabled: TriggerEnabledOrigin, OldTable: "o t", NewTable: "nt"},

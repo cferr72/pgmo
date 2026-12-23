@@ -299,6 +299,9 @@ type dbScript struct {
 	byAddr map[ObjectAddress]int
 	owner  map[ObjectAddress]ObjectAddress
 	parts  map[ObjectAddress]orderPartRow
+	// triggerStates are the items setting the state of a partition's copy of
+	// a trigger, by the copy.
+	triggerStates map[ObjectAddress]int
 	// ownedBy is a sequence's OWNED BY item, shells a base type's shell
 	// item, by item.
 	ownedBy, shells map[int]int
@@ -755,15 +758,23 @@ func (b *dbScript) addTable(p *tableParts) {
 	}
 }
 
-// addTriggers adds an item for each trigger on the relation item rel but a
-// partition's copy of its parent's.
+// addTriggers adds an item for each trigger on the relation item rel; for a
+// partition's copy of its parent's, only one setting a state of its own.
 func (b *dbScript) addTriggers(rel int, schema, table, relName string, triggers []*Trigger) {
 	o := b.sc.opts
 	for _, tr := range triggers {
+		tname := pgsql.QuoteIdent(tr.Name)
 		if tr.Inherited {
+			if state := inheritedTriggerState(tr, relName); state != "" {
+				b.part(rel, ObjectAddress{}, ScriptedTrigger, rankTrigger, schema, table, tr.Name,
+					"trigger "+tname+" on "+pgsql.QualifiedName(schema, table), statements(state))
+				if b.triggerStates == nil {
+					b.triggerStates = map[ObjectAddress]int{}
+				}
+				b.triggerStates[tr.Address()] = len(b.g.items) - 1
+			}
 			continue
 		}
-		tname := pgsql.QuoteIdent(tr.Name)
 		b.part(rel, tr.Address(), ScriptedTrigger, rankTrigger, schema, table, tr.Name,
 			"trigger "+tname+" on "+pgsql.QualifiedName(schema, table),
 			statements(append(b.sc.triggerStatements(tr, relName, false), o.comment("TRIGGER "+tname+" ON "+relName, tr.Comment))...))
@@ -1030,6 +1041,17 @@ func (b *dbScript) link(edges []orderEdgeRow) error {
 			e.to = shell
 		}
 		b.g.add(e.from, e.to, e.part)
+	}
+	// Setting a trigger's state sets it on every partition's copy too, so a
+	// copy's own state follows each of its parents'.
+	for copied, i := range b.triggerStates {
+		for a, ok := b.owner[copied]; ok; a, ok = b.owner[a] {
+			if p, ok := b.triggerStates[a]; ok {
+				b.g.add(i, p, nil)
+			} else if p, ok := b.byAddr[a]; ok {
+				b.g.add(i, p, nil)
+			}
+		}
 	}
 	return nil
 }

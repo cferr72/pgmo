@@ -1930,7 +1930,7 @@ triggers (`tgisinternal`, a foreign key's) are never read — by name either.
 | `UpdateColumns` | `tgattr` named in the order given (`UPDATE OF b, a` stays `b, a`) |
 | `Function` | `tgfoid`; a trigger function takes no arguments, so `FunctionByName(…, []OID{})` finds it |
 | `Arguments` | `tgargs`, split server-side (below) |
-| `Enabled`, constraint flags, `Inherited` | `tgenabled`, `tgconstraint`/`tgdeferrable`/`tginitdeferred`, `tgparentid <> 0` |
+| `Enabled`, constraint flags, `Inherited`, `ParentEnabled` | `tgenabled`, `tgconstraint`/`tgdeferrable`/`tginitdeferred`, `tgparentid <> 0`, the parent trigger's `tgenabled` |
 | `OldTable`, `NewTable` | `tgoldtable`, `tgnewtable` (REFERENCING) |
 | `HasCondition` | `tgqual IS NOT NULL`; the text is in `Definition` alone — `pg_get_expr(tgqual, tgrelid)` refuses it ("expression contains variables of more than one relation", pg15 and pg18) |
 | `Comment` | `pg_description` join |

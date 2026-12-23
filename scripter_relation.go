@@ -234,9 +234,11 @@ func (sc *Scripter) tableTail(p *tableParts, name string) []string {
 		stmts = append(stmts, policyCreate(pol, name))
 	}
 	for _, tr := range p.triggers {
-		if !tr.Inherited {
-			stmts = append(stmts, sc.triggerStatements(tr, name, false)...)
+		if tr.Inherited {
+			stmts = append(stmts, inheritedTriggerState(tr, name))
+			continue
 		}
+		stmts = append(stmts, sc.triggerStatements(tr, name, false)...)
 	}
 	for _, r := range p.rules {
 		stmts = append(stmts, ruleStatements(r, name, false)...)
@@ -492,20 +494,38 @@ func (sc *Scripter) triggerStatements(t *Trigger, rel string, orReplace bool) []
 		}
 	}
 	stmts := []string{def}
+	if t.Enabled != TriggerEnabledOrigin {
+		stmts = append(stmts, triggerState(t, rel))
+	}
+	return stmts
+}
+
+// inheritedTriggerState is the state of a partition's copy of its parent's
+// trigger where it is not the parent's, "" otherwise: the copy is created,
+// and enabled or disabled, with the parent's.
+func inheritedTriggerState(t *Trigger, rel string) string {
+	if !t.Inherited || t.Enabled == t.ParentEnabled {
+		return ""
+	}
+	return triggerState(t, rel)
+}
+
+// triggerState is the ALTER TABLE setting the trigger's state.
+func triggerState(t *Trigger, rel string) string {
 	alter := "ALTER TABLE "
 	if t.TableKind == RelationForeignTable {
 		alter = "ALTER FOREIGN TABLE "
 	}
-	tname := pgsql.QuoteIdent(t.Name)
+	action := "ENABLE"
 	switch t.Enabled {
 	case TriggerDisabled:
-		stmts = append(stmts, alter+rel+" DISABLE TRIGGER "+tname)
+		action = "DISABLE"
 	case TriggerEnabledReplica:
-		stmts = append(stmts, alter+rel+" ENABLE REPLICA TRIGGER "+tname)
+		action = "ENABLE REPLICA"
 	case TriggerEnabledAlways:
-		stmts = append(stmts, alter+rel+" ENABLE ALWAYS TRIGGER "+tname)
+		action = "ENABLE ALWAYS"
 	}
-	return stmts
+	return alter + rel + " " + action + " TRIGGER " + pgsql.QuoteIdent(t.Name)
 }
 
 // ScriptTrigger scripts the trigger name on the table, view or foreign

@@ -159,6 +159,30 @@ func TestColumnACLStatements(t *testing.T) {
 	}
 }
 
+// A partition's copy of a trigger is created and set with its parent's: only
+// a state that is not the parent's is restated.
+func TestInheritedTriggerState(t *testing.T) {
+	for _, tc := range []struct {
+		own, parent TriggerEnabled
+		kind        RelationKind
+		want        string
+	}{
+		{TriggerEnabledOrigin, TriggerEnabledOrigin, RelationTable, ""},
+		{TriggerDisabled, TriggerDisabled, RelationTable, ""},
+		{TriggerDisabled, TriggerEnabledOrigin, RelationTable, `ALTER TABLE p DISABLE TRIGGER "T t"`},
+		{TriggerEnabledOrigin, TriggerDisabled, RelationTable, `ALTER TABLE p ENABLE TRIGGER "T t"`},
+		{TriggerEnabledReplica, TriggerEnabledAlways, RelationForeignTable, `ALTER FOREIGN TABLE p ENABLE REPLICA TRIGGER "T t"`},
+	} {
+		tr := &Trigger{Name: "T t", TableKind: tc.kind, Inherited: true, Enabled: tc.own, ParentEnabled: tc.parent}
+		if got := inheritedTriggerState(tr, "p"); got != tc.want {
+			t.Errorf("%s under %s: %q, want %q", tc.own, tc.parent, got, tc.want)
+		}
+	}
+	if got := inheritedTriggerState(&Trigger{Name: "t", Enabled: TriggerDisabled}, "p"); got != "" {
+		t.Errorf("not inherited: %q", got)
+	}
+}
+
 func TestDefaultPrivilegeStatements(t *testing.T) {
 	got, err := defaultPrivilegeStatements([]DefaultPrivileges{
 		{Role: "own", Schema: "S s", ObjectType: DefaultPrivilegeTables, Grants: []PrivilegeGrant{
