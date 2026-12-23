@@ -56,7 +56,14 @@ func TestLiveCapabilities(t *testing.T) {
 
 	defined := map[string]bool{}
 	for _, name := range ProbedPredefinedRoles {
-		defined[name] = name != "pg_maintain" || s.Version() >= 170000
+		switch name {
+		case "pg_maintain":
+			defined[name] = s.Version() >= 170000
+		case "pg_signal_autovacuum_worker":
+			defined[name] = s.Version() >= 180000
+		default:
+			defined[name] = true
+		}
 	}
 	roles := func(held ...string) map[string]bool {
 		m := map[string]bool{}
