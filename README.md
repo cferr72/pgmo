@@ -9,7 +9,8 @@ Go). Pure Go, no CGO, over [pgx v5](https://github.com/jackc/pgx).
 go get github.com/radix29/pgmo
 ```
 
-> **Status: planning.** No code or release yet. The plan, shared with
+> **Status: in development.** No release yet, so the API may change. The plan,
+> shared with
 > [pgMS](https://github.com/radix29/pgms) (the terminal management tool built
 > on pgmo), is at
 > [pgms `docs/PLAN.md`](https://github.com/radix29/pgms/blob/main/docs/PLAN.md).
@@ -19,7 +20,7 @@ go get github.com/radix29/pgmo
 **PostgreSQL 15 and later.** Features added after 15 are version-gated, not
 assumed.
 
-## What it will cover
+## What it covers
 
 - **Server** — version and settings (`pg_settings`, `ALTER SYSTEM`), roles
   and their attributes and memberships, tablespaces, the connected role's

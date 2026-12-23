@@ -3,9 +3,8 @@
 The API map, feature map, errors and connection internals of pgmo, modelled on
 gosmo's `ARCHITECTURE.md` (`~/go/gosmo`, at the baseline in `CLAUDE.md`).
 
-**Status: planning.** Sections below state the target design from
-`~/go/pgms/docs/PLAN.md` (P1–P6). Each is rewritten as its code lands; until
-then, the plan is authoritative.
+Sections state why the code is shaped as it is. What is still to be written is
+in `~/go/pgms/docs/PLAN.md` and `OPEN-THREADS.md`.
 
 ## Version gating
 
@@ -77,8 +76,8 @@ github.com/radix29/pgmo
 ├── pgsql/      stdlib-only text layer: QuoteIdent, QualifiedName, QuoteLiteral, Spans (lexer), CommentSafe
 ├── pgmotest/   test kit for callers: a scripted fake of pgmo's Querier
 ├── version/    pgmo's version metadata
-├── diagram/    Mermaid class diagrams (00-map.mmd + one per group)
-├── examples/   runnable programs (see examples/README.md)
+├── diagram/    Mermaid class diagrams (00-map.mmd + one per group; none yet)
+├── examples/   runnable programs (see examples/README.md; none yet)
 └── testdata/   version_gates/, configurations/, replication/ fixtures
 ```
 
@@ -2447,6 +2446,13 @@ REASSIGN/DROP OWNED read back; green on pg15–pg18. Sweep:
 `sweepDependencies`. 30 mutations: 29 caught, 1 equivalent (a "root is not
 the object" guard `parts` already ensures; removed).
 
+### Completion snapshot and used names (`catalog.go`, `used_names.go`)
+
+`Database.Catalog` reads a database's schemas, relations, columns, routines and
+types in bulk, for a caller's completion. `Database.UsedNames` reads only the
+names taken in the user schemas, in the two namespaces a `CREATE` is refused
+for reusing (`pg_class`, `pg_type`), for a create dialog's check.
+
 ### Scripter (`scripter*.go`)
 
 Landed P5.1. **`NewScripter(db, ScriptOptions)`** writes the DDL of one
@@ -3548,8 +3554,8 @@ Result: 119 calls per role, 0 failed, on pg15–pg18.
 
 ## Feature map
 
-To be written per family as it lands: pgmo's name for each concept, the
-catalog it reads, the statements it writes. The disposition of every gosmo
+Each family's section above gives pgmo's names, the catalogs it reads and the
+statements it writes; there is no separate table. The disposition of every gosmo
 family (reuse / adapt / replace / drop) is in `PLAN.md` § Feature-parity
 analysis.
 
@@ -3622,6 +3628,5 @@ opts in (`WithScriptSecrets`) — § Secrets and passwords.
 
 ## Maintaining this document
 
-As gosmo: diagrams live in `diagram/*.mmd`; only `00-map.mmd` is inlined
-here. A new family adds its diagram, its feature-map section and its row in
-the map in the same change.
+A new family or mechanism adds its section here in the same change. Diagrams,
+when drawn, are as gosmo's: `diagram/*.mmd`, only `00-map.mmd` inlined here.
