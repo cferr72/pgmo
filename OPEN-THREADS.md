@@ -89,7 +89,9 @@ table access method other than heap). Known gaps of P5.1
   is lost (`pg_dump` creates it standalone and attaches it). An
   inheritance child writes its local columns only.
 - **Grantors** other than the owner are not restated (`pg_dump` uses SET
-  SESSION AUTHORIZATION); nor is a membership's `GRANTED BY`.
+  SESSION AUTHORIZATION); nor is a membership's `GRANTED BY`: several
+  grantors' grants of one role to one member are written as one, with the
+  union of their options.
 - **Database-wide default privileges** (`ALTER DEFAULT PRIVILEGES` without
   `IN SCHEMA`) are in no single-object script: P5.3's whole-database
   script writes them (`ScriptedDefaultPrivileges`).

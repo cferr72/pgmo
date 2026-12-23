@@ -425,6 +425,16 @@ func TestLiveScripterServerObjects(t *testing.T) {
 		"ALTER DATABASE "+q(l.db+"2")+" OWNER TO "+q(l.own),
 		"COMMENT ON DATABASE "+q(l.db+"2")+" IS 'second'",
 	)
+	if l.num >= 160000 {
+		// The same role again, from another grantor and without ADMIN: the
+		// member holds both grants' options.
+		l.exec(l.admin,
+			"GRANT "+q(l.own)+" TO "+q(l.own2)+" WITH ADMIN OPTION",
+			"SET ROLE "+q(l.own2),
+			"GRANT "+q(l.own)+" TO "+q(l.role)+" WITH ADMIN FALSE",
+			"RESET ROLE",
+		)
+	}
 	ssc := NewServerScripter(l.s, DefaultScriptOptions())
 	dsc := NewScripter(l.s.DatabaseRef(l.db+"2"), DefaultScriptOptions())
 	scriptRole := func() string {
@@ -467,6 +477,10 @@ func TestLiveScripterServerObjects(t *testing.T) {
 	run(tbsp)
 	l.exec(l.admin, "RESET allow_in_place_tablespaces")
 	run(db)
+	var admin bool
+	if err := l.admin.QueryRow(l.ctx, "SELECT pg_catalog.pg_has_role($1, $2, 'MEMBER WITH ADMIN OPTION')", l.role, l.own).Scan(&admin); err != nil || !admin {
+		t.Errorf("ADMIN OPTION after replay = %v, %v", admin, err)
+	}
 	if got := scriptRole(); got != role {
 		t.Errorf("role after replay:\n%s\nwant\n%s", got, role)
 	}

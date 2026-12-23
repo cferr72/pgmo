@@ -2,6 +2,7 @@ package pgmo
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/radix29/pgmo/pgsql"
@@ -73,8 +74,9 @@ func (sc *Scripter) ScriptDatabase(ctx context.Context) (string, error) {
 // ScriptRole scripts the role name: CREATE ROLE with every attribute
 // stated, its parameter defaults (ALTER ROLE … SET, and … IN DATABASE …
 // SET), the roles it is a member of and its own members (GRANT, with the
-// grant's options), and its comment. Its password is never readable, so
-// never scripted: a note says so for a role that can log in.
+// grant's options, or the union of several grantors'), and its comment. Its
+// password is never readable, so never scripted: a note says so for a role
+// that can log in.
 func (sc *ServerScripter) ScriptRole(ctx context.Context, name string) (string, error) {
 	s := sc.server
 	op := "script role " + pgsql.QuoteIdent(name)
@@ -106,7 +108,7 @@ func (sc *ServerScripter) ScriptRole(ctx context.Context, name string) (string, 
 					t.add("ALTER ROLE " + rname + " IN DATABASE " + pgsql.QuoteIdent(ds.Database) + " SET " + parameterAssignment(p.Name, p.Values()))
 				}
 			}
-			for _, m := range append(append([]RoleMembership(nil), r.MemberOf...), r.Members...) {
+			for _, m := range slices.Concat(mergedMemberships(r.MemberOf), mergedMemberships(r.Members)) {
 				stmt, err := grantMembershipStatement(int(s.version), m.Role, m.Member, membershipOptions(m, s.version))
 				if err != nil {
 					return wrapScript(op, err)
@@ -117,6 +119,27 @@ func (sc *ServerScripter) ScriptRole(ctx context.Context, name string) (string, 
 			return nil
 		})
 	})
+}
+
+// mergedMemberships are ms with the grants of one role to one member, by
+// different grantors (16+), made one holding the union of their options: the
+// script's GRANTs all have one grantor, so a second would replace the first's
+// options. A role made by a CREATEROLE user is such a case: the server grants
+// it to its maker WITH ADMIN alone, who then grants it to itself WITH INHERIT
+// and SET.
+func mergedMemberships(ms []RoleMembership) []RoleMembership {
+	var out []RoleMembership
+	for _, m := range ms {
+		i := slices.IndexFunc(out, func(o RoleMembership) bool { return o.Role == m.Role && o.Member == m.Member })
+		if i < 0 {
+			out = append(out, m)
+			continue
+		}
+		out[i].Admin = out[i].Admin || m.Admin
+		out[i].Inherit = out[i].Inherit || m.Inherit
+		out[i].Set = out[i].Set || m.Set
+	}
+	return out
 }
 
 // membershipOptions are a membership's options as its GRANT restates them:
