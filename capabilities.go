@@ -24,6 +24,8 @@ var ProbedPredefinedRoles = []string{
 	"pg_read_all_stats",
 	"pg_signal_backend",
 	"pg_read_server_files",
+	"pg_read_all_data", // USAGE on every schema, as pg_write_all_data
+	"pg_write_all_data",
 	"pg_checkpoint",
 	"pg_stat_scan_tables",         // pgstattuple's functions (TupleStats, BTreeIndexStats)
 	"pg_maintain",                 // 17
