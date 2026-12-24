@@ -17,7 +17,8 @@ import (
 // connection settings, its stored parameter defaults (ALTER DATABASE … SET),
 // owner, comment and privileges. It is read through the Server's own database, so a
 // database that takes no connections is scripted too. CREATE DATABASE runs outside a transaction block, on a
-// session of another database: the script says so in a note. The objects in
+// session of another database: the script says so in a note. The DROP of a
+// template clears the flag first, as DROP DATABASE refuses one. The objects in
 // it are scripted on their own.
 func (sc *Scripter) ScriptDatabase(ctx context.Context) (string, error) {
 	d := sc.db
@@ -32,7 +33,7 @@ func (sc *Scripter) ScriptDatabase(ctx context.Context) (string, error) {
 	}, func(db *Database) (string, error) {
 		o := sc.opts
 		dname := pgsql.QuoteIdent(db.Name)
-		return o.script(op, o.dropPlain("DATABASE", dname), func(s *scriptText) error {
+		return o.scriptDrops(op, o.dropDatabase(dname, db.IsTemplate), func(s *scriptText) error {
 			req := CreateDatabaseRequest{Name: db.Name, Template: "template0", Encoding: db.Encoding,
 				LocaleProvider: db.LocaleProvider, Collate: db.Collate, CType: db.CType, ICURules: db.ICURules,
 				Tablespace: db.Tablespace}
@@ -69,6 +70,22 @@ func (sc *Scripter) ScriptDatabase(ctx context.Context) (string, error) {
 			return nil
 		})
 	})
+}
+
+// dropDatabase is the DROP of the database written dname: DROP DATABASE, and
+// for a template, which the server refuses to drop, the ALTER DATABASE clearing
+// the flag before it. ALTER DATABASE has no IF EXISTS, so under IfExists a DO
+// block passes over a database that is not there.
+func (o ScriptOptions) dropDatabase(dname string, template bool) []string {
+	drop := o.dropPlain("DATABASE", dname)
+	if !template {
+		return []string{drop}
+	}
+	alter := "ALTER DATABASE " + dname + " IS_TEMPLATE false"
+	if o.IfExists {
+		alter = "DO " + pgsql.QuoteDollar("\nBEGIN\n    "+alter+";\nEXCEPTION WHEN invalid_catalog_name THEN NULL;\nEND\n")
+	}
+	return []string{alter, drop}
 }
 
 // ScriptRole scripts the role name: CREATE ROLE with every attribute

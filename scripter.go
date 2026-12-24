@@ -99,7 +99,8 @@ type ScriptOptions struct {
 	IncludePrivileges bool
 
 	// IfExists writes DROP … IF EXISTS, so the DROP of an object that is
-	// not there succeeds.
+	// not there succeeds. The ALTER DATABASE a template's DROP needs first
+	// has no such form and is written in a DO block that passes over it.
 	IfExists bool
 
 	// IfNotExists writes CREATE … IF NOT EXISTS where PostgreSQL's CREATE
@@ -223,14 +224,19 @@ func (s *scriptText) String() string {
 // error from create discards the DROP too: a script that drops the object
 // and cannot put it back is never returned.
 func (o ScriptOptions) script(op, drop string, create func(s *scriptText) error) (string, error) {
+	return o.scriptDrops(op, []string{drop}, create)
+}
+
+// scriptDrops is script for an object whose DROP takes several statements.
+func (o ScriptOptions) scriptDrops(op string, drops []string, create func(s *scriptText) error) (string, error) {
 	var s scriptText
 	switch o.Verb {
 	case ScriptCreate, ScriptAlter:
 	case ScriptDrop:
-		s.add(drop)
+		s.add(drops...)
 		return s.String(), nil
 	case ScriptDropAndCreate:
-		s.add(drop)
+		s.add(drops...)
 	default:
 		return "", invalidf("pgmo: %s: unknown verb %d", op, int(o.Verb))
 	}

@@ -194,3 +194,59 @@ func TestScriptDatabaseObjectsSnapshot(t *testing.T) {
 		}
 	}
 }
+
+// DROP DATABASE refuses a template, so a template's DROP is preceded by the
+// statement clearing the flag — under IfExists in a block passing over a
+// database that is not there, as ALTER DATABASE has no IF EXISTS. CREATE and
+// a database that is no template are written without it.
+func TestScriptDatabaseDrop(t *testing.T) {
+	template, plain := slices.Clone(rowDBICU), slices.Clone(rowDBBuiltin)
+	template[1], plain[1] = "T $$ 'x", "T $$ 'x"
+	const (
+		alter   = `ALTER DATABASE "T $$ 'x" IS_TEMPLATE false`
+		guarded = "DO $_$\nBEGIN\n    " + alter + ";\nEXCEPTION WHEN invalid_catalog_name THEN NULL;\nEND\n$_$;\n\n"
+		drop    = `DROP DATABASE "T $$ 'x";` + "\n"
+		dropIf  = `DROP DATABASE IF EXISTS "T $$ 'x";` + "\n"
+	)
+	for _, tc := range []struct {
+		name     string
+		row      []any
+		verb     pgmo.ScriptVerb
+		ifExists bool
+		want     string // what is written before the CREATE DATABASE half
+	}{
+		{"template", template, pgmo.ScriptDrop, false, alter + ";\n\n" + drop},
+		{"template, if exists", template, pgmo.ScriptDrop, true, guarded + dropIf},
+		{"template, and create", template, pgmo.ScriptDropAndCreate, false, alter + ";\n\n" + drop},
+		{"template, and create, if exists", template, pgmo.ScriptDropAndCreate, true, guarded + dropIf},
+		{"template, create", template, pgmo.ScriptCreate, false, ""},
+		{"plain", plain, pgmo.ScriptDrop, false, drop},
+		{"plain, if exists", plain, pgmo.ScriptDrop, true, dropIf},
+		{"plain, and create", plain, pgmo.ScriptDropAndCreate, false, drop},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := pgmotest.New(t)
+			f.On("FROM pg_catalog.pg_database d", databaseRows(tc.row))
+			o := pgmo.DefaultScriptOptions()
+			o.Verb, o.IfExists = tc.verb, tc.ifExists
+			script, err := pgmo.NewScripter(f.Server().DatabaseRef("T $$ 'x"), o).ScriptDatabase(t.Context())
+			if err != nil {
+				t.Fatal(err)
+			}
+			got, create, found := strings.Cut(script, "-- CREATE DATABASE cannot run")
+			got = strings.TrimSuffix(got, "\n")
+			if tc.verb == pgmo.ScriptDrop {
+				got = script
+			}
+			if got != tc.want {
+				t.Errorf("before the CREATE:\n%s\nwant\n%s", got, tc.want)
+			}
+			if found != (tc.verb != pgmo.ScriptDrop) {
+				t.Errorf("CREATE half written = %v:\n%s", found, script)
+			}
+			if found && strings.Contains(create, "IS_TEMPLATE = true") != (tc.row[10] == true) {
+				t.Errorf("CREATE half does not restate the template flag:\n%s", create)
+			}
+		})
+	}
+}

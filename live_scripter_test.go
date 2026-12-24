@@ -500,6 +500,71 @@ func TestLiveScripterServerObjects(t *testing.T) {
 	}
 }
 
+// TestLiveScripterTemplateDatabase runs a template's DROP and DROP AND CREATE
+// scripts, with and without IfExists, as the owner, who is no superuser. The
+// DROP written with IfExists runs again on the database already gone.
+func TestLiveScripterTemplateDatabase(t *testing.T) {
+	l := newLiveScripter(t)
+	q := pgsql.QuoteIdent
+	name := l.db + "2"
+	t.Cleanup(func() {
+		if _, err := l.admin.Exec(context.Background(), "RESET ROLE"); err != nil {
+			t.Error(err)
+		}
+		if _, err := l.admin.Exec(context.Background(), "ALTER DATABASE "+q(name)+" IS_TEMPLATE false"); err != nil && !IsUndefinedObject(err) {
+			t.Error(err)
+		}
+	})
+	l.exec(l.admin,
+		"ALTER ROLE "+q(l.own)+" CREATEDB",
+		"CREATE DATABASE "+q(name)+" TEMPLATE template0 OWNER "+q(l.own)+" IS_TEMPLATE true",
+		"SET ROLE "+q(l.own),
+	)
+	script := func(verb ScriptVerb, ifExists bool) string {
+		t.Helper()
+		o := DefaultScriptOptions()
+		o.Verb, o.IfExists = verb, ifExists
+		s, err := NewScripter(l.s.DatabaseRef(name), o).ScriptDatabase(l.ctx)
+		if err != nil {
+			t.Fatalf("ScriptDatabase: %v", err)
+		}
+		return s
+	}
+	run := func(script string) {
+		t.Helper()
+		for _, stmt := range splitScript(script) {
+			l.exec(l.admin, stmt)
+		}
+	}
+	oid := func() (oid uint32) {
+		t.Helper()
+		if err := l.admin.QueryRow(l.ctx, "SELECT coalesce(max(oid::int8), 0)::oid FROM pg_catalog.pg_database WHERE datname = $1", name).Scan(&oid); err != nil {
+			t.Fatal(err)
+		}
+		return oid
+	}
+	create := script(ScriptCreate, false)
+	for _, ifExists := range []bool{false, true} {
+		before := oid()
+		run(script(ScriptDropAndCreate, ifExists))
+		if after := oid(); after == 0 || after == before {
+			t.Errorf("IfExists %v: oid %d before DROP AND CREATE, %d after", ifExists, before, after)
+		}
+		if got := script(ScriptCreate, false); got != create {
+			t.Errorf("IfExists %v: after DROP AND CREATE:\n%s\nwant\n%s", ifExists, got, create)
+		}
+		drop := script(ScriptDrop, ifExists)
+		run(drop)
+		if left := oid(); left != 0 {
+			t.Errorf("IfExists %v: the DROP script left the database", ifExists)
+		}
+		if ifExists {
+			run(drop)
+		}
+		run(create)
+	}
+}
+
 // splitScript splits a Scripter's script into its statements, dropping
 // notes: each item is separated by a blank line and ends in ";".
 func splitScript(script string) []string {
