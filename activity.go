@@ -109,6 +109,9 @@ type Session struct {
 	// BlockedBy is pg_blocking_pids(PID) for a process waiting on a
 	// heavyweight lock — the processes holding or queued ahead for a lock it
 	// waits for, its parallel group's members left out — and nil otherwise.
+	// Each PID appears once, in the server's order: pg_blocking_pids repeats
+	// a parallel query's leader for every worker in the way, and 0 for every
+	// prepared transaction.
 	// A PID here may be one Sessions did not return (another scope, or ended
 	// since). Waits that are not lock waits (I/O, a latch, a client) are not
 	// blocking in this sense and leave it nil.
@@ -231,9 +234,20 @@ func scanSession(scan func(...any) error) (*Session, error) {
 		ss.Query = "" // the server's "<insufficient privilege>", which is no query
 	}
 	if len(blockedBy) > 0 {
-		ss.BlockedBy = blockedBy
+		ss.BlockedBy = distinctPIDs(blockedBy)
 	}
 	return &ss, nil
+}
+
+// distinctPIDs is pids without the repeats, in the order given. It reuses
+// pids' array.
+func distinctPIDs(pids []int) []int {
+	seen := make(map[int]bool, len(pids))
+	return slices.DeleteFunc(pids, func(pid int) bool {
+		repeated := seen[pid]
+		seen[pid] = true
+		return repeated
+	})
 }
 
 // Lock is one row of pg_locks: a lock a process holds (Granted) or waits for.

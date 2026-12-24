@@ -26,7 +26,8 @@ var sessionTypes = []uint32{
 }
 
 // Every Session field is filled from its own column; a NULL timestamp is the
-// zero time and NULL blockers a nil BlockedBy; the scope is sent as $1.
+// zero time and NULL blockers a nil BlockedBy, a blocker the server names
+// several times is kept once, in the server's order; the scope is sent as $1.
 func TestSessionsFillEveryField(t *testing.T) {
 	t0 := time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC)
 	f := pgmotest.New(t)
@@ -37,7 +38,7 @@ func TestSessionsFillEveryField(t *testing.T) {
 				t0, t0.Add(time.Second), t0.Add(2 * time.Second), t0.Add(3 * time.Second),
 				"Lock", "relation", "active",
 				int64(4000000000), int64(733), int64(-42), "UPDATE t SET a = 1", "client backend",
-				false, false, []int32{99, 100}, t0.Add(4 * time.Second)},
+				false, false, []int32{100, 100, 99, 0, 100, 0}, t0.Add(4 * time.Second)},
 			{int32(102), int32(0), uint32(0), "", uint32(0), "", "",
 				"", "", int32(0),
 				nil, nil, nil, nil,
@@ -62,7 +63,7 @@ func TestSessionsFillEveryField(t *testing.T) {
 		BackendStart: t0, XactStart: t0.Add(time.Second), QueryStart: t0.Add(2 * time.Second), StateChange: t0.Add(3 * time.Second),
 		WaitEventType: "Lock", WaitEvent: "relation", State: "active",
 		BackendXID: 4000000000, BackendXmin: 733, QueryID: -42, Query: "UPDATE t SET a = 1", BackendType: "client backend",
-		BlockedBy: []int{99, 100},
+		BlockedBy: []int{100, 99, 0},
 	}
 	if !a.BackendStart.Equal(want.BackendStart) || !a.StateChange.Equal(want.StateChange) || !a.SampledAt.Equal(t0.Add(4*time.Second)) {
 		t.Errorf("times = %v, %v, %v", a.BackendStart, a.StateChange, a.SampledAt)

@@ -2819,7 +2819,9 @@ Landed P6.1. gosmo's `ActiveSessions`/`SessionByID`/`KillSession` and
   manager's state exclusively per call — so it is called only for the PIDs
   one joined `pg_locks` read shows waiting (`NOT granted`), not per row.
   `pg_locks` is not privilege-filtered, so a hidden session's blockers are
-  found too.
+  found too. The function names a parallel query's leader once per worker in
+  the way, and 0 once per prepared transaction; `BlockedBy` keeps each PID
+  once, in the server's order.
 - **`Server.Locks(ctx)` / `Database.Locks(ctx)`** read `pg_locks` whole,
   one `Lock` per row (`PID` 0 for a prepared transaction's lock, `Page`/
   `Tuple` -1 when absent, `IsCurrent`). Relation names come from the
