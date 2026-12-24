@@ -100,7 +100,8 @@ func wrapScript(op string, err error) error {
 func (sc *Scripter) createTable(p *tableParts, name string) (string, error) {
 	o, t := sc.opts, p.table
 	partition := t.IsPartition && len(t.Parents) == 1
-	elems, err := columnElements(p.columns, p.constraints, t.Name, partition, int(sc.db.server.version),
+	typed := t.OfType.Name != ""
+	elems, err := columnElements(p.columns, p.constraints, t.Name, partition || typed, int(sc.db.server.version),
 		o.identitySequenceName(t.Persistence == PersistenceTemporary))
 	if err != nil {
 		return "", err
@@ -120,12 +121,18 @@ func (sc *Scripter) createTable(p *tableParts, name string) (string, error) {
 		name = pgsql.QuoteIdent(t.Name) // a temporary table is created in the session's own schema
 	}
 	b.WriteString("TABLE" + o.ifNotExists() + " " + name)
-	if partition {
-		b.WriteString(" PARTITION OF " + t.Parents[0].QualifiedName())
+	if partition || typed {
+		if partition {
+			b.WriteString(" PARTITION OF " + t.Parents[0].QualifiedName())
+		} else {
+			b.WriteString(" OF " + t.OfType.QualifiedName())
+		}
 		if len(elems) > 0 {
 			b.WriteString(" (\n    " + strings.Join(elems, ",\n    ") + "\n)")
 		}
-		b.WriteString("\n" + t.PartitionBound)
+		if partition {
+			b.WriteString("\n" + t.PartitionBound)
+		}
 	} else {
 		b.WriteString(" (")
 		if len(elems) > 0 {
@@ -143,6 +150,11 @@ func (sc *Scripter) createTable(p *tableParts, name string) (string, error) {
 	if t.PartitionKey != "" {
 		b.WriteString("\nPARTITION BY " + t.PartitionKey)
 	}
+	inherited := t.parentAccessMethod
+	if inherited == "" {
+		inherited = defaultAccessMethod
+	}
+	b.WriteString(usingClause("\n", t.AccessMethod, inherited))
 	opts, err := storageParameters(t.Options)
 	if err != nil {
 		return "", err
@@ -154,6 +166,19 @@ func (sc *Scripter) createTable(p *tableParts, name string) (string, error) {
 		b.WriteString("\nTABLESPACE " + pgsql.QuoteIdent(t.Tablespace))
 	}
 	return b.String(), nil
+}
+
+// defaultAccessMethod is the table access method a script leaves unsaid.
+const defaultAccessMethod = "heap"
+
+// usingClause is a CREATE's USING for the table access method am, after sep;
+// "" for def, what the relation gets without one, and for none (a partitioned
+// table's, before 17 or unset).
+func usingClause(sep, am, def string) string {
+	if am == "" || am == def {
+		return ""
+	}
+	return sep + "USING " + pgsql.QuoteIdent(am)
 }
 
 // inlineConstraint reports a constraint written inside CREATE TABLE: the
@@ -205,6 +230,12 @@ func (sc *Scripter) tableTail(p *tableParts, name string) []string {
 		}
 	}
 	seqName := o.identitySequenceName(t.Persistence == PersistenceTemporary)
+	if t.OfType.Name != "" {
+		// Its CREATE cannot make an identity column (0A000); ALTER TABLE can.
+		for _, c := range p.columns {
+			stmts = append(stmts, addIdentity(alter, c, t.Name, seqName)...)
+		}
+	}
 	stmts = append(stmts, inheritedColumnStatements(alter, p.columns, p.constraints, t.Name, t.IsPartition, seqName)...)
 	stmts = append(stmts, columnSettings(alter, p.columns, false)...)
 	// The catalogs' own default is NOTHING.
@@ -806,7 +837,7 @@ func (sc *Scripter) materializedViewScript(p *materializedViewParts) (string, er
 		if err != nil {
 			return wrapScript(op, err)
 		}
-		stmt := "CREATE MATERIALIZED VIEW" + o.ifNotExists() + " " + mname
+		stmt := "CREATE MATERIALIZED VIEW" + o.ifNotExists() + " " + mname + usingClause(" ", m.AccessMethod, defaultAccessMethod)
 		if opts != "" {
 			stmt += " WITH " + opts
 		}

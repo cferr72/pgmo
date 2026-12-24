@@ -64,16 +64,14 @@ reached through an ssh-forwarded socket). After the restart, run
 Measured against `pg_dump --schema-only` by `TestLiveScriptFidelity`
 (`PLAN.md` P5.4, `ARCHITECTURE.md` § Scripter › Fidelity oracle): its
 `fidelityGaps` are the differences it sees — operator classes and families
-(and an index on one), a typed table — on pg15–pg18 (2026-12-23, pg_dump
+(and an index on one) — on pg15–pg18 (2026-12-24, pg_dump
 18.7); nothing else
 in the fixture differs. Closing a gap: delete its `fidelityGaps` entry and
 its line here. The fixture cannot show what pgmo does not read and pg_dump
-writes only with options or providers the lab lacks (security labels, a
-table access method other than heap). Known gaps of P5.1
+writes only with options or providers the lab lacks (security labels). Known gaps of P5.1
 (`ARCHITECTURE.md` § Scripter):
 
-- **Not restated, because not read:** the table access method, typed tables
-  (`OF type`), a foreign table's extended statistics objects (read on
+- **Not restated, because not read:** a foreign table's extended statistics objects (read on
   tables and materialized views only), security labels, a database's ACL
   (`datacl`), view column options.
 - **A column's options** other than `n_distinct` and `n_distinct_inherited`
@@ -354,7 +352,7 @@ scripter (P5.1) writes a note for a member, never the member's DDL;
   partitions (`pg_partition_tree`) is left to the caller or P6.
 - **Not read yet:** `confdelsetcols` (`ON DELETE SET
   NULL (cols)` — in `Definition`), `conperiod` (18, `WITHOUT OVERLAPS` /
-  `PERIOD` — in `Definition`), the table access method (`relam`), typed tables (`reloftype`),
+  `PERIOD` — in `Definition`),
   `relallfrozen` (18), rules (`pg_rewrite`, shown on their table, P8.2) and
   extended statistics (`pg_statistic_ext`, P8.2), security labels.
 - **Effective privileges** on a table or column (`has_table_privilege`,
@@ -376,8 +374,7 @@ scripter (P5.1) writes a note for a member, never the member's DDL;
 - **Not read yet:** whether a view is automatically updatable
   (`pg_relation_is_updatable`, `pg_column_is_updatable`), the column list
   of `CREATE VIEW v (a, b)` beyond what `Columns` shows, recursive views
-  (stored as a plain query over a CTE — no flag), a materialized view's
-  table access method (`relam`), the query's dependencies (P4.14,
+  (stored as a plain query over a CTE — no flag), the query's dependencies (P4.14,
   `pg_depend` via `pg_rewrite`).
 - **One view at a time**, as § Tables: each part is a statement per view.
 

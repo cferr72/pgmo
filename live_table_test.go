@@ -196,7 +196,7 @@ func TestLiveTables(t *testing.T) {
 	}
 	got := *parent
 	got.db, got.OID = nil, 0
-	want := Table{Schema: "app", Name: "parent", Owner: connected, Kind: RelationTable, Persistence: PersistencePermanent, ReplicaIdentity: ReplicaIdentityDefault,
+	want := Table{Schema: "app", Name: "parent", Owner: connected, Kind: RelationTable, Persistence: PersistencePermanent, ReplicaIdentity: ReplicaIdentityDefault, AccessMethod: "heap",
 		RowEstimate: 50, Privileges: append(slices.Clone(ownerACL), grant("", connected, PrivilegeSelect)), Comment: "the parent"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("TableByName(parent) =\n%+v\nwant\n%+v", got, want)

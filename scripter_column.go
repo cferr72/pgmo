@@ -17,17 +17,17 @@ import (
 // from the type's.
 
 // columnElements are the columns as the CREATE of the relation named table
-// writes them: each of its own in full; of a partition, which has its
-// parent's, those with a default, a generation expression (16+) or a NOT
-// NULL of their own. seqName is an identity sequence's name as the script
+// writes them: each of its own in full; of one whose columns are given, a
+// partition (its parent's) or a typed table (its type's), those with a
+// default, a generation expression (16+) or a NOT NULL of their own. seqName is an identity sequence's name as the script
 // writes it (identitySequenceName).
-func columnElements(columns []*Column, constraints []*Constraint, table string, partition bool, num int,
+func columnElements(columns []*Column, constraints []*Constraint, table string, given bool, num int,
 	seqName func(*IdentitySequence) ObjectName) ([]string, error) {
 	var elems []string
 	for _, c := range columns {
 		nn := columnNotNull(c, constraints, table)
 		switch {
-		case partition:
+		case given:
 			def := ""
 			if nn.write {
 				def = notNullClause(nn.name, nn.noInherit)

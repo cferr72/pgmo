@@ -193,6 +193,19 @@ type Table struct {
 	// using inheritance. nil for none.
 	Parents []ObjectName
 
+	// OfType is the composite type of a typed table (CREATE TABLE … OF,
+	// reloftype), zero for any other: its columns are the type's.
+	OfType ObjectName
+
+	// AccessMethod is the table access method's name (relam: heap, or an
+	// extension's). A partitioned table's is what its new partitions take
+	// (17+), empty for none set.
+	AccessMethod string
+
+	// parentAccessMethod is a partition's parent's AccessMethod: what the
+	// partition takes when its CREATE names none.
+	parentAccessMethod string
+
 	// Tablespace is the table's own tablespace, empty for the database's
 	// default.
 	Tablespace string
@@ -287,11 +300,19 @@ var tableSelect = `SELECT c.oid, n.nspname::pg_catalog.text, c.relname::pg_catal
 	c.relrowsecurity, c.relforcerowsecurity, c.reltuples::bigint,
 	c.relacl IS NULL,
 	` + aclColumns("p") + `,
-	COALESCE(pg_catalog.obj_description(c.oid, 'pg_class'), ''), c.relreplident::pg_catalog.text
+	COALESCE(pg_catalog.obj_description(c.oid, 'pg_class'), ''), c.relreplident::pg_catalog.text,
+	COALESCE(otn.nspname::pg_catalog.text, ''), COALESCE(ot.typname::pg_catalog.text, ''),
+	COALESCE(am.amname::pg_catalog.text, ''), COALESCE(pam.amname::pg_catalog.text, '')
 FROM pg_catalog.pg_class c
 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
 LEFT JOIN pg_catalog.pg_class tc ON tc.oid = c.reltoastrelid
 LEFT JOIN pg_catalog.pg_tablespace ts ON ts.oid = c.reltablespace
+LEFT JOIN pg_catalog.pg_type ot ON ot.oid = c.reloftype
+LEFT JOIN pg_catalog.pg_namespace otn ON otn.oid = ot.typnamespace
+LEFT JOIN pg_catalog.pg_am am ON am.oid = c.relam
+LEFT JOIN pg_catalog.pg_inherits pi ON pi.inhrelid = c.oid AND c.relispartition
+LEFT JOIN pg_catalog.pg_class ptc ON ptc.oid = pi.inhparent
+LEFT JOIN pg_catalog.pg_am pam ON pam.oid = ptc.relam
 ` + aclLateral("COALESCE(c.relacl, pg_catalog.acldefault('r', c.relowner))", "p") + `
 WHERE c.relkind IN ('r', 'p')`
 
@@ -331,7 +352,8 @@ func scanTable(d *Database, scan func(...any) error) (*Table, error) {
 		&parentSchemas, &parentNames, &t.Tablespace, &options,
 		&t.RowSecurity, &t.ForceRowSecurity, &t.RowEstimate, &t.PrivilegesDefault)
 	dest = append(dest, acl.dest()...)
-	dest = append(dest, &t.Comment, &replicaIdentity)
+	dest = append(dest, &t.Comment, &replicaIdentity,
+		&t.OfType.Schema, &t.OfType.Name, &t.AccessMethod, &t.parentAccessMethod)
 	if err := scan(dest...); err != nil {
 		return nil, err
 	}

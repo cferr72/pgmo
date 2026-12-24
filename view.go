@@ -135,6 +135,10 @@ type MaterializedView struct {
 	// NO DATA, when reading it is an error until it is refreshed.
 	Populated bool
 
+	// AccessMethod is the table access method's name (relam: heap, or an
+	// extension's).
+	AccessMethod string
+
 	// Tablespace is its own tablespace, empty for the database's default.
 	Tablespace string
 
@@ -215,7 +219,8 @@ var materializedViewSelect = relationHead + `
 	c.relispopulated,
 	COALESCE(ts.spcname::pg_catalog.text, ''),
 	` + relationOptions + `,
-	c.reltuples::bigint,` + relationTail + `
+	c.reltuples::bigint, COALESCE(am.amname::pg_catalog.text, ''),` + relationTail + `
+LEFT JOIN pg_catalog.pg_am am ON am.oid = c.relam
 LEFT JOIN pg_catalog.pg_class tc ON tc.oid = c.reltoastrelid
 LEFT JOIN pg_catalog.pg_tablespace ts ON ts.oid = c.reltablespace
 ` + relationACL + `
@@ -250,7 +255,7 @@ func scanMaterializedView(d *Database, scan func(...any) error) (*MaterializedVi
 	var acl privilegeArrays
 	dest := []any{&m.OID, &m.Schema, &m.Name, &m.Owner}
 	dest = append(dest, scanOrigin(&m.Origin)...)
-	dest = append(dest, &m.Definition, &m.Populated, &m.Tablespace, &options, &m.RowEstimate, &m.PrivilegesDefault)
+	dest = append(dest, &m.Definition, &m.Populated, &m.Tablespace, &options, &m.RowEstimate, &m.AccessMethod, &m.PrivilegesDefault)
 	dest = append(dest, acl.dest()...)
 	dest = append(dest, &m.Comment)
 	if err := scan(dest...); err != nil {
