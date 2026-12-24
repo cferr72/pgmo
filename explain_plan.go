@@ -18,6 +18,7 @@ import (
 	"fmt"
 	"io"
 	"math"
+	"slices"
 	"time"
 )
 
@@ -187,16 +188,27 @@ func ParseExplainJSON(data []byte) ([]*QueryPlan, error) {
 	return plans, nil
 }
 
+// RepairExplainJSON returns the output of EXPLAIN (FORMAT JSON) as valid JSON
+// where the server's is not: an analyzed MERGE into a partitioned or inherited
+// table has the node's counts ("Tuples Inserted", …) inside its "Target Tables"
+// array on 15 to 18, and gets them after it. Any other text, valid or not, is
+// returned as it is. ParseExplainJSON does this itself; it is for a caller that
+// keeps the document.
+func RepairExplainJSON(data []byte) []byte {
+	if json.Valid(data) {
+		return data
+	}
+	if fixed, ok := closeTargetTables(data); ok && json.Valid(fixed) {
+		return fixed
+	}
+	return data
+}
+
 // parseExplain is ParseExplainJSON's work; its error carries no prefix.
 func parseExplain(data []byte) ([]*QueryPlan, error) {
-	dec := json.NewDecoder(bytes.NewReader(data))
-	dec.UseNumber()
-	v, err := decodeOrdered(dec)
+	v, err := decodeDocument(RepairExplainJSON(data))
 	if err != nil {
 		return nil, err
-	}
-	if _, err := dec.Token(); err != io.EOF {
-		return nil, newMalformedPlan("text after the document")
 	}
 	entries, ok := v.([]any)
 	if entry, one := v.(PlanProperties); one {
@@ -222,6 +234,98 @@ func parseExplain(data []byte) ([]*QueryPlan, error) {
 		plans = append(plans, p)
 	}
 	return plans, nil
+}
+
+// decodeDocument decodes the one JSON value data holds.
+func decodeDocument(data []byte) (any, error) {
+	dec := json.NewDecoder(bytes.NewReader(data))
+	dec.UseNumber()
+	v, err := decodeOrdered(dec)
+	if err != nil {
+		return nil, err
+	}
+	if _, err := dec.Token(); err != io.EOF {
+		return nil, newMalformedPlan("text after the document")
+	}
+	return v, nil
+}
+
+// closeTargetTables repairs what the server (15 to 18) writes for an analyzed
+// MERGE into a partitioned or inherited table, which is not JSON: the node's
+// "Tuples Inserted" and the other counts are inside its "Target Tables" array,
+// after the tables (show_modifytable_info closes the group too late). The array
+// is ended before the first of them, leaving them the node's own. ok is false
+// when there is nothing to repair.
+func closeTargetTables(data []byte) (fixed []byte, ok bool) {
+	const (
+		targets = 't' // in a "Target Tables" array
+		ended   = 'e' // in one ended early, whose own bracket is still to come
+	)
+	var (
+		stack []byte // the open brackets, or the two above
+		key   string // the last member's name
+		colon bool   // the last token was a colon
+		comma = -1   // where in fixed the last comma of a targets array is
+		top   = func() byte {
+			if len(stack) == 0 {
+				return 0
+			}
+			return stack[len(stack)-1]
+		}
+	)
+	for i := 0; i < len(data); i++ {
+		c := data[i]
+		switch c {
+		case ' ', '\t', '\n', '\r':
+			fixed = append(fixed, c)
+			continue
+		case '"':
+			end := i + 1
+			for end < len(data) && data[end] != '"' {
+				if data[end] == '\\' {
+					end++
+				}
+				end++
+			}
+			if end >= len(data) {
+				return nil, false
+			}
+			if rest := bytes.TrimLeft(data[end+1:], " \t\n\r"); len(rest) > 0 && rest[0] == ':' {
+				key = string(data[i+1 : end])
+				if top() == targets && comma >= 0 {
+					fixed = slices.Insert(fixed, comma, ']')
+					stack[len(stack)-1], ok = ended, true
+				}
+			}
+			fixed = append(fixed, data[i:end+1]...)
+			i, colon = end, false
+			continue
+		case '[':
+			if colon && key == "Target Tables" {
+				stack, comma = append(stack, targets), -1
+			} else {
+				stack = append(stack, c)
+			}
+		case '{':
+			stack = append(stack, c)
+		case ']', '}':
+			was := top()
+			if was == 0 {
+				return nil, false
+			}
+			stack = stack[:len(stack)-1]
+			if was == ended {
+				colon = false
+				continue
+			}
+		case ',':
+			if top() == targets {
+				comma = len(fixed)
+			}
+		}
+		fixed, colon = append(fixed, c), c == ':'
+	}
+	return fixed, ok
 }
 
 // queryPlan builds one statement's entry.
