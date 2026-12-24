@@ -248,3 +248,98 @@ func TestLiveActivity(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// TestLiveBlockedByParallelQuery blocks a session behind a parallel query,
+// whose leader and workers each hold the table's lock: pg_blocking_pids names
+// the leader once for every one of them, BlockedBy once.
+func TestLiveBlockedByParallelQuery(t *testing.T) {
+	admin, ctx, done := liveDB(t)
+	t.Cleanup(done)
+	schema := fmt.Sprintf("pgmo_live_parallel_%d", time.Now().UnixNano())
+	table := pgsql.QuoteIdent(schema) + ".t"
+	if _, err := admin.Exec(ctx, "CREATE SCHEMA "+pgsql.QuoteIdent(schema)+"; CREATE TABLE "+table+
+		" WITH (parallel_workers = 2) AS SELECT g FROM pg_catalog.generate_series(1, 5000) g"); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		if _, err := admin.Exec(context.Background(), "DROP SCHEMA "+pgsql.QuoteIdent(schema)+" CASCADE"); err != nil {
+			t.Errorf("drop schema: %v", err)
+		}
+	})
+	s, err := Connect(ctx, ConnectionOptions{ConnString: *liveConnString, ApplicationName: "pgmo - live parallel"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(s.Close)
+
+	// start runs sql on a session of its own until the test ends.
+	queries, stop := context.WithCancel(ctx)
+	var running []chan struct{}
+	t.Cleanup(func() {
+		stop()
+		for _, r := range running {
+			<-r
+		}
+	})
+	start := func(setup, sql string) int {
+		t.Helper()
+		c, err := pgx.Connect(ctx, *liveConnString)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := c.Exec(ctx, setup); err != nil {
+			t.Fatal(err)
+		}
+		pid, ended := int(c.PgConn().PID()), make(chan struct{})
+		running = append(running, ended)
+		go func() {
+			defer close(ended)
+			defer c.Close(context.Background())
+			_, _ = c.Exec(queries, sql) // ended by stop
+		}()
+		return pid
+	}
+	// wait polls until ok, for what the server does in its own time.
+	wait := func(what string, ok func() bool) {
+		t.Helper()
+		for deadline := time.Now().Add(10 * time.Second); !ok(); time.Sleep(50 * time.Millisecond) {
+			if time.Now().After(deadline) {
+				t.Fatalf("not seen in time: %s", what)
+			}
+		}
+	}
+
+	leader := start("SET min_parallel_table_scan_size = 0; SET parallel_setup_cost = 0; SET parallel_tuple_cost = 0; SET max_parallel_workers_per_gather = 2",
+		"SELECT pg_catalog.count(pg_catalog.pg_sleep(0.05)) FROM "+table)
+	wait("a parallel worker holding the table's lock", func() bool {
+		var n int
+		if err := admin.QueryRow(ctx, `SELECT pg_catalog.count(*) FROM pg_catalog.pg_locks l JOIN pg_catalog.pg_stat_activity a ON a.pid = l.pid
+WHERE a.leader_pid = $1 AND l.granted AND l.relation = $2::pg_catalog.text::pg_catalog.regclass`, leader, table).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n > 0
+	})
+	waiter := start("BEGIN", "LOCK TABLE "+table+" IN ACCESS EXCLUSIVE MODE")
+	wait("the waiter blocked", func() bool {
+		ss, err := s.SessionByPID(ctx, waiter)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return ss.IsBlocked()
+	})
+
+	var raw []int
+	if err := admin.QueryRow(ctx, "SELECT pg_catalog.pg_blocking_pids($1)", waiter).Scan(&raw); err != nil {
+		t.Fatal(err)
+	}
+	if len(raw) < 2 {
+		t.Errorf("pg_blocking_pids = %v: want the leader repeated, or this tests nothing", raw)
+	}
+	ss, err := s.SessionByPID(ctx, waiter)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []int{leader}; !slices.Equal(ss.BlockedBy, want) {
+		t.Errorf("BlockedBy = %v, want %v", ss.BlockedBy, want)
+	}
+}
