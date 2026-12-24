@@ -45,6 +45,16 @@ func TestLiveScriptFidelityColumns(t *testing.T) {
 		`CREATE TABLE s.gp (a integer, b integer GENERATED ALWAYS AS (a * 2) STORED)`,
 		`CREATE TABLE s.gc (a integer, b integer GENERATED ALWAYS AS (a * 2) STORED)`,
 		`ALTER TABLE s.gc INHERIT s.gp`,
+		// A foreign partition in another order.
+		`CREATE FOREIGN DATA WRAPPER w`, `CREATE SERVER srv FOREIGN DATA WRAPPER w`,
+		`CREATE TABLE s.fo (a integer NOT NULL, b text, g integer GENERATED ALWAYS AS (a * 2) STORED, CONSTRAINT fo_ck CHECK (a > 0)) PARTITION BY RANGE (a)`,
+		`CREATE TRIGGER fo_t AFTER INSERT ON s.fo FOR EACH ROW EXECUTE FUNCTION s.trg()`,
+		`CREATE FOREIGN TABLE s."fo 1" (g integer GENERATED ALWAYS AS (a * 2) STORED, b text OPTIONS (column_name 'B') DEFAULT 'own', a integer NOT NULL,
+			CONSTRAINT fo_ck CHECK (a > 0), CONSTRAINT mine CHECK (b <> '')) SERVER srv OPTIONS (t 'x')`,
+		`ALTER TABLE s.fo ATTACH PARTITION s."fo 1" FOR VALUES FROM (1) TO (10)`,
+		`ALTER FOREIGN TABLE s."fo 1" DISABLE TRIGGER fo_t`,
+		`COMMENT ON COLUMN s."fo 1".b IS 'own'`,
+		`ALTER TABLE s.fo ADD CONSTRAINT fo_nv CHECK (a < 1000) NOT VALID`,
 		// Two keys on the same columns.
 		`CREATE TABLE s.dup (a integer, b integer, CONSTRAINT dup_pk PRIMARY KEY (a), CONSTRAINT dup_x EXCLUDE USING btree (b WITH =))`,
 		`ALTER TABLE s.dup ADD CONSTRAINT dup_u UNIQUE (a) WITH (fillfactor = 50)`,
