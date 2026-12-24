@@ -680,6 +680,28 @@ func (l *liveObjectWrites) routines() {
 		t.Errorf("procedure after the alters %+v, %v", got, err)
 	}
 	l.ok("procedure drop", p.Drop(ctx, DropOptions{}))
+
+	// Named by its inputs alone, the first would be ambiguous with the second.
+	out, err := d.CreateProcedure(ctx, CreateProcedureRequest{Schema: liveObjSchema, Name: "ov", Language: "plpgsql", Body: "BEGIN a := b; END",
+		Arguments: []RoutineArgumentSpec{{Mode: ArgumentOut, Name: "a", Type: "integer"}, {Name: "b", Type: "integer"}}})
+	l.ok("create procedure with OUT", err)
+	in, err := d.CreateProcedure(ctx, CreateProcedureRequest{Schema: liveObjSchema, Name: "ov", Language: "plpgsql", Body: "BEGIN END",
+		Arguments: []RoutineArgumentSpec{{Name: "a", Type: "integer"}, {Name: "b", Type: "integer"}}})
+	l.ok("create its overload", err)
+	id, err := d.RoutineByName(ctx, liveObjSchema, "ov", out.ArgumentTypes)
+	l.ok("read the overload", err)
+	if id.Signature() != out.Signature() {
+		t.Errorf("RoutineByName signs %s, ProcedureByName %s", id.Signature(), out.Signature())
+	}
+	l.ok("overload comment", out.SetComment(ctx, "out"))
+	l.ok("overload grant", d.ApplyPrivileges(ctx, out.Securable(), PrivilegeChange{Action: ActionGrant, Privileges: []Privilege{PrivilegeExecute}, Grantees: []string{l.own}}))
+	handle := d.ProcedureRef(liveObjSchema, "ov", out.SignatureArguments())
+	l.ok("overload owner by handle", handle.SetOwner(ctx, l.own))
+	l.ok("overload drop by handle", handle.Drop(ctx, DropOptions{}))
+	if left, err := d.ProcedureByName(ctx, liveObjSchema, "ov", nil); err != nil || left.Signature() != in.Signature() || len(left.ArgumentTypes) != 2 {
+		t.Errorf("after the drop %+v, %v; want the overload without OUT", left, err)
+	}
+	l.ok("overload drop", in.Drop(ctx, DropOptions{}))
 }
 
 func (l *liveObjectWrites) triggers() {

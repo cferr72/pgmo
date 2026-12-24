@@ -21,7 +21,7 @@ import (
 // signature is a routine's name with its argument types as the script
 // writes it: qualified or bare by SchemaQualify.
 func (o ScriptOptions) signature(r *RoutineIdentity) string {
-	return o.name(r.Schema, r.Name) + "(" + strings.Join(r.ArgumentTypeNames, ", ") + ")"
+	return o.name(r.Schema, r.Name) + "(" + strings.Join(r.SignatureArguments(), ", ") + ")"
 }
 
 // aggregateSignature is signature as AGGREGATE takes it: "ag(*)" for one

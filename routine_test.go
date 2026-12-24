@@ -169,6 +169,7 @@ func TestRoutineFamiliesByNameFillEveryField(t *testing.T) {
 		Privileges:        []pgmo.PrivilegeGrant{{Grantee: "own", Grantor: "own", Privilege: pgmo.PrivilegeExecute}},
 		PrivilegesDefault: true, Comment: "the p",
 	}
+	wantProcedure.SetSignatureArguments([]string{"integer", "OUT text"})
 	gp := *p
 	gp.SetDatabase(nil)
 	if !reflect.DeepEqual(gp, wantProcedure) {
@@ -260,7 +261,7 @@ func TestRoutineFamiliesByNameFillEveryField(t *testing.T) {
 	for what, sig := range map[string]string{
 		"function": fn.Signature(), "procedure": p.Signature(), "aggregate": a.Signature(),
 	} {
-		want := map[string]string{"function": "app.f(integer, app.mood[])", "procedure": "app.p(integer)",
+		want := map[string]string{"function": "app.f(integer, app.mood[])", "procedure": "app.p(integer, OUT text)",
 			"aggregate": "app.ag(double precision, anyelement)"}[what]
 		if sig != want {
 			t.Errorf("%s Signature() = %q, want %q", what, sig, want)

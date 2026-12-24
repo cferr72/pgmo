@@ -182,8 +182,8 @@ type Securable struct {
 	// parameter's name as SHOW takes it ("work_mem", "plpgsql.extra_errors").
 	Name string
 
-	// Arguments are a routine's input argument types as SQL, written as
-	// given — RoutineIdentity.ArgumentTypeNames. Required (empty for none)
+	// Arguments are a routine's argument types as SQL, written as given —
+	// RoutineIdentity.SignatureArguments. Required (empty for none)
 	// for the routine kinds, which are always named by their signature, and
 	// refused on the others.
 	Arguments []string
@@ -553,7 +553,7 @@ func (q *Sequence) Securable() Securable {
 // routineSecurable is a routine's Securable by its Signature's parts; the
 // argument list is never nil, so a routine without arguments is named f().
 func routineSecurable(kind SecurableKind, id RoutineIdentity) Securable {
-	args := id.ArgumentTypeNames
+	args := id.SignatureArguments()
 	if args == nil {
 		args = []string{}
 	}

@@ -472,7 +472,7 @@ the routine families embed `RoutineIdentity`:
 |---|---|---|
 | `OID`, `Schema`, `Name`, `Kind` | `pg_proc.oid`, `nspname`, `proname`, `prokind` | identity; `Kind.Keyword()` is `FUNCTION`/`PROCEDURE`/`AGGREGATE` (window → `FUNCTION`) |
 | `ArgumentTypes []OID` | `proargtypes` (IN, INOUT, VARIADIC; an ordered-set aggregate's direct then aggregated) | exact match of one overload (`SameArguments`), the catalog's unique key with schema and name |
-| `ArgumentTypeNames` | built in SQL from `proargtypes` | what `Signature()` writes |
+| `ArgumentTypeNames` | built in SQL from `proargtypes` | what `Signature()` writes, but for a procedure with `OUT` arguments (`SignatureArguments()` has those too, as `OUT integer`: a list of the inputs alone can name two procedures, and is refused) |
 | `IdentityArguments` | `pg_get_function_identity_arguments` | display only (modes, names, `ORDER BY`) |
 | `Signature()` | | `schema.name(t1, t2)`, the DDL key |
 

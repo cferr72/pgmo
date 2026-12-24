@@ -35,6 +35,9 @@ func (s *Server) AlterRolePassword(ctx context.Context, role, password string) e
 	return s.alterRolePassword(ctx, role, password)
 }
 
+// SetSignatureArguments sets what SignatureArguments answers.
+func (r *RoutineIdentity) SetSignatureArguments(args []string) { r.signatureArguments = args }
+
 // RoutineByName is routineByName.
 func RoutineByName(ctx context.Context, q Querier, schema, name string, args []OID) (*RoutineIdentity, error) {
 	return routineByName(ctx, q, schema, name, args)

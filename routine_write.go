@@ -95,6 +95,8 @@ func routineParameters(args []RoutineArgumentSpec, procedure bool) (params, tabl
 		params = append(params, a.definition())
 		if a.isInput() {
 			inputs = append(inputs, a.Type)
+		} else if procedure {
+			inputs = append(inputs, outArgument(a.Type))
 		}
 	}
 	return params, table, inputs, nil

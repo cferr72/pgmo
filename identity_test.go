@@ -3,6 +3,7 @@ package pgmo_test
 import (
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -18,7 +19,7 @@ func routineRows(rows ...[]any) pgmotest.Responder {
 	return func(pgmotest.Query) pgmotest.Result {
 		return pgmotest.Result{
 			Types: []uint32{pgtype.OIDOID, pgtype.NameOID, pgtype.NameOID, pgtype.TextOID,
-				pgtype.OIDArrayOID, pgtype.TextArrayOID, pgtype.TextOID},
+				pgtype.OIDArrayOID, pgtype.TextArrayOID, pgtype.TextArrayOID, pgtype.TextOID},
 			Rows: rows,
 		}
 	}
@@ -27,10 +28,10 @@ func routineRows(rows ...[]any) pgmotest.Responder {
 // Two overloads of idt.f and an ordered-set aggregate, as pg18 answered for
 // the live test's fixture.
 var (
-	rowFInt = []any{uint32(17271), "idt", "f", "f", []uint32{23}, []string{"integer"}, "x integer"}
-	rowFTy  = []any{uint32(17272), "idt", "f", "f", []uint32{17268, 1009}, []string{"idt.ty", "text[]"},
+	rowFInt = []any{uint32(17271), "idt", "f", "f", []uint32{23}, []string{"integer"}, nil, "x integer"}
+	rowFTy  = []any{uint32(17272), "idt", "f", "f", []uint32{17268, 1009}, []string{"idt.ty", "text[]"}, nil,
 		"x ty, VARIADIC y text[], OUT z integer"}
-	rowOS = []any{uint32(17276), "idt", "os", "a", []uint32{701, 2283}, []string{"double precision", "anyelement"},
+	rowOS = []any{uint32(17276), "idt", "os", "a", []uint32{701, 2283}, []string{"double precision", "anyelement"}, nil,
 		"double precision ORDER BY anyelement"}
 )
 
@@ -54,8 +55,8 @@ func TestRoutineByNameFillsEveryField(t *testing.T) {
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("RoutineByName =\n%+v\nwant\n%+v", got, want)
 	}
-	if n := reflect.TypeFor[pgmo.RoutineIdentity]().NumField(); n != 7 {
-		t.Errorf("RoutineIdentity has %d fields; this test checks 7 — add the new one", n)
+	if n := reflect.TypeFor[pgmo.RoutineIdentity]().NumField(); n != 8 {
+		t.Errorf("RoutineIdentity has %d fields; this test and TestProcedureSignature check 8 — add the new one", n)
 	}
 	q := f.Queries()
 	last := q[len(q)-1]
@@ -64,6 +65,20 @@ func TestRoutineByNameFillsEveryField(t *testing.T) {
 	}
 	if strings.Contains(last.Text, "'idt'") || strings.Contains(last.Text, "'os'") {
 		t.Errorf("the name is written into the SQL:\n%s", last.Text)
+	}
+}
+
+// A procedure's OUT arguments are in its Signature, in their places.
+func TestProcedureSignature(t *testing.T) {
+	f := pgmotest.New(t)
+	f.On("FROM pg_catalog.pg_proc", routineRows([]any{uint32(17280), "idt", "p", "p", []uint32{23, 1009}, []string{"integer", "text[]"},
+		[]string{"integer", "OUT text", "text[]"}, "a integer, OUT b text, c text[]"}))
+	got, err := pgmo.RoutineByName(t.Context(), f.Server().Querier(), "idt", "p", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sig := got.Signature(); sig != "idt.p(integer, OUT text, text[])" || !slices.Equal(got.ArgumentTypeNames, []string{"integer", "text[]"}) {
+		t.Errorf("Signature %q, ArgumentTypeNames %q", sig, got.ArgumentTypeNames)
 	}
 }
 
