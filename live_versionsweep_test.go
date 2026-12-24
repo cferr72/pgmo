@@ -116,6 +116,9 @@ var sweepSchema = []string{
 	`COMMENT ON OPERATOR app.=== (integer, app.mood) IS 'sweep'`,
 	`CREATE FUNCTION app.touch() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END'`,
 	`CREATE TRIGGER child_touch BEFORE INSERT ON app.child FOR EACH ROW EXECUTE FUNCTION app.touch()`,
+	// A partitioned table's, with a partition's copy in a state of its own.
+	`CREATE TRIGGER part_touch BEFORE INSERT ON app.part FOR EACH ROW EXECUTE FUNCTION app.touch()`,
+	`ALTER TABLE app.part_2026 DISABLE TRIGGER part_touch`,
 	// A view's INSTEAD OF trigger with arguments, and a commented event
 	// trigger narrowed to one command tag.
 	`CREATE TRIGGER names_update INSTEAD OF UPDATE ON app.parent_names FOR EACH ROW EXECUTE FUNCTION app.touch('a', '')`,
@@ -1176,7 +1179,7 @@ func sweepSequences(sw *sweep, db *Database) {
 
 // sweepTriggers drives the trigger and event trigger reads with an
 // assertion on their rows: the database's triggers narrowed to app — the
-// table's and the view's — the by-name read of the view's, the view's own
+// tables' and the view's — the by-name read of the view's, the view's own
 // listing, and the event trigger listed and read by name.
 func sweepTriggers(sw *sweep, db *Database) {
 	checkView := func(tr *Trigger) error {
@@ -1194,8 +1197,8 @@ func sweepTriggers(sw *sweep, db *Database) {
 		if err != nil {
 			return err
 		}
-		if len(ts) != 2 || ts[0].Name != "child_touch" || ts[0].Table != "child" || ts[0].Arguments != nil {
-			return fmt.Errorf("%d triggers: want app.child's child_touch, then app.parent_names' names_update", len(ts))
+		if len(ts) != 4 || ts[0].Name != "child_touch" || ts[0].Table != "child" || ts[0].Arguments != nil {
+			return fmt.Errorf("%d triggers: want app.child's child_touch, app.parent_names' names_update, then app.part's and its partition's part_touch", len(ts))
 		}
 		return checkView(ts[1])
 	})
@@ -2436,6 +2439,13 @@ func sweepScripter(sw *sweep, db *Database) {
 		o.Verb = ScriptDropAndCreate
 		s, err := NewScripter(db, o).ScriptTable(ctx, "app", "parent")
 		if err == nil && !strings.HasPrefix(s, "DROP TABLE app.parent;\n") {
+			err = fmt.Errorf("script:\n%s", s)
+		}
+		return err
+	})
+	sw.call("Scripter.ScriptTrigger(app.part)", func(ctx context.Context) error {
+		s, err := NewScripter(db, DefaultScriptOptions()).ScriptTrigger(ctx, "app", "part", "part_touch")
+		if err == nil && !strings.HasSuffix(s, "\nALTER TABLE app.part_2026 DISABLE TRIGGER part_touch;\n") {
 			err = fmt.Errorf("script:\n%s", s)
 		}
 		return err

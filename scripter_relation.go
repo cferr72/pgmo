@@ -832,15 +832,25 @@ func triggerState(t *Trigger, rel string) string {
 
 // ScriptTrigger scripts the trigger name on the table, view or foreign
 // table schema.table: the server's CREATE TRIGGER (OR REPLACE under
-// ScriptAlter, but for a constraint trigger), its enabled state and its
-// comment. A partition's copy of its parent's trigger is the parent's:
-// ErrInvalidRequest.
+// ScriptAlter, but for a constraint trigger), its enabled state, that of each
+// partition's copy of it whose state is not its parent's, and its comment. A
+// partition's copy of its parent's trigger is the parent's: ErrInvalidRequest.
 func (sc *Scripter) ScriptTrigger(ctx context.Context, schema, table, name string) (string, error) {
 	op := "script trigger " + pgsql.QuoteIdent(name) + " on " + pgsql.QualifiedName(schema, table)
-	return scriptOf(ctx, sc.in(schema), func(ctx context.Context) (*Trigger, error) {
-		return sc.db.TriggerByName(ctx, schema, table, name)
-	}, func(t *Trigger) (string, error) {
-		o := sc.opts
+	type parts struct {
+		trigger *Trigger
+		copies  []*Trigger
+	}
+	return scriptOf(ctx, sc.in(schema), func(ctx context.Context) (p parts, err error) {
+		if p.trigger, err = sc.db.TriggerByName(ctx, schema, table, name); err != nil {
+			return p, err
+		}
+		if sc.opts.Verb != ScriptDrop && p.trigger.TableKind == RelationPartitionedTable {
+			p.copies, err = p.trigger.copyStates(ctx)
+		}
+		return p, err
+	}, func(p parts) (string, error) {
+		o, t := sc.opts, p.trigger
 		rel := o.name(t.Schema, t.Table)
 		if s, ok := o.member("trigger "+pgsql.QuoteIdent(t.Name)+" on "+rel, t.Origin); ok {
 			return s, nil
@@ -850,6 +860,10 @@ func (sc *Scripter) ScriptTrigger(ctx context.Context, schema, table, name strin
 		}
 		return o.script(op, o.dropOn("TRIGGER", pgsql.QuoteIdent(t.Name), rel), func(s *scriptText) error {
 			s.add(sc.triggerStatements(t, rel, o.Verb == ScriptAlter)...)
+			// The copies are made, or replaced, in the trigger's state.
+			for _, c := range p.copies {
+				s.add(inheritedTriggerState(c, o.nameIn(t.Schema, c.Schema, c.Table)))
+			}
 			s.add(o.comment("TRIGGER "+pgsql.QuoteIdent(t.Name)+" ON "+rel, t.Comment))
 			return nil
 		})

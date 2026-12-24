@@ -261,3 +261,59 @@ func TestTriggerRef(t *testing.T) {
 		t.Errorf("TriggerRef sent a statement")
 	}
 }
+
+// A partitioned table's trigger: its script sets the partitions' copies the
+// read gives, in its order, after the trigger's own state and before its
+// comment; a copy in another schema is qualified whatever SchemaQualify. A
+// DROP, and another table's trigger, do not read them.
+func TestScriptTriggerCopyStates(t *testing.T) {
+	const copiesMatch = "WITH RECURSIVE up"
+	copyTypes := []uint32{pgtype.OIDOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID}
+	row := func(kind string) []any {
+		return []any{uint32(60010), "app", "p", kind, false, "",
+			"tr", "CREATE TRIGGER tr AFTER INSERT ON app.p …", int32(5), nil, "app", "touch", nil,
+			"D", false, false, false, false, "", "", "", false, "c"}
+	}
+	const create = "CREATE TRIGGER tr AFTER INSERT ON app.p …;\n\n"
+	for _, tc := range []struct {
+		name string
+		kind string
+		o    pgmo.ScriptOptions
+		want string
+		read bool
+	}{
+		{"create", "p", pgmo.ScriptOptions{SchemaQualify: true, IncludeComments: true}, create +
+			"ALTER TABLE app.p DISABLE TRIGGER tr;\n\nALTER TABLE app.z ENABLE TRIGGER tr;\n\n" +
+			"ALTER FOREIGN TABLE \"O o\".a ENABLE ALWAYS TRIGGER tr;\n\nCOMMENT ON TRIGGER tr ON app.p IS 'c';\n", true},
+		{"unqualified", "p", pgmo.ScriptOptions{}, create +
+			"ALTER TABLE p DISABLE TRIGGER tr;\n\nALTER TABLE z ENABLE TRIGGER tr;\n\n" +
+			"ALTER FOREIGN TABLE \"O o\".a ENABLE ALWAYS TRIGGER tr;\n", true},
+		{"drop", "p", pgmo.ScriptOptions{Verb: pgmo.ScriptDrop}, "DROP TRIGGER tr ON p;\n", false},
+		{"ordinary table", "r", pgmo.ScriptOptions{}, create + "ALTER TABLE p DISABLE TRIGGER tr;\n", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := pgmotest.New(t)
+			other := f.Database("appdb")
+			other.On(copiesMatch, rowsOf(copyTypes,
+				[]any{uint32(60011), "app", "z", "p", "tr", "O", "D"},
+				[]any{uint32(60012), "O o", "a", "f", "tr", "A", "D"}))
+			other.On(triggerMatch+"\nJOIN", rowsOf(triggerTypes, row(tc.kind)))
+			got, err := pgmo.NewScripter(f.Server().DatabaseRef("appdb"), tc.o).ScriptTrigger(t.Context(), "app", "p", "tr")
+			if err != nil || got != tc.want {
+				t.Errorf("err %v, script\n%s\nwant\n%s", err, got, tc.want)
+			}
+			read := false
+			for _, q := range other.Queries() {
+				if strings.Contains(q.Text, copiesMatch) {
+					read = true
+					if len(q.Args) != 1 || q.Arg(0) != pgmo.OID(60010) && q.Arg(0) != uint32(60010) {
+						t.Errorf("copies not keyed by the trigger's OID: %v", q.Args)
+					}
+				}
+			}
+			if read != tc.read {
+				t.Errorf("copies read: %v, want %v", read, tc.read)
+			}
+		})
+	}
+}
