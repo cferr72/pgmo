@@ -93,6 +93,8 @@ const (
 	catalogTSDict       catalogTable = "pg_catalog.pg_ts_dict"     // text search dictionaries
 	catalogTSParser     catalogTable = "pg_catalog.pg_ts_parser"   // text search parsers
 	catalogTSTemplate   catalogTable = "pg_catalog.pg_ts_template" // text search templates
+	catalogConversion   catalogTable = "pg_catalog.pg_conversion"  // conversions
+	catalogTransform    catalogTable = "pg_catalog.pg_transform"   // transforms
 
 	catalogForeignDataWrapper catalogTable = "pg_catalog.pg_foreign_data_wrapper" // foreign data wrappers
 	catalogForeignServer      catalogTable = "pg_catalog.pg_foreign_server"       // foreign servers

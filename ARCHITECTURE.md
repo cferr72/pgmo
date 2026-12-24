@@ -2164,6 +2164,16 @@ below `jit_above_cost`.
   (left, right)`, `NONE` for a prefix operator's left. A shell operator (a
   COMMUTATOR/NEGATOR named before its definition) has no function and
   result type 0.
+- **Conversions** (`conversion.go`): `Database.Conversions`,
+  `ConversionByName`, `ConversionRef`. In a schema, with an owner; the function's
+  arguments are fixed, so only its name is read.
+- **Transforms** (`transform.go`): `Database.Transforms`,
+  `TransformByType(ctx, type OID, language)`, `TransformRef(type, language)`,
+  `Transform.Signature()` → `FOR type LANGUAGE language`. No name, schema or
+  owner, as a cast.
+- **Scripting them and publications** (`scripter_publication.go`): a
+  publication's tables are written `TABLE ONLY`, as pg_dump does, and only the
+  options that are not the server's defaults.
 - **Access methods** (`access_method.go`): `Database.AccessMethods`,
   `AccessMethodByName(ctx, name)`, `AccessMethodRef(name)`; no schema, owner or
   ACL. `IsSystem` is by OID.
@@ -2686,7 +2696,7 @@ only (`ErrInvalidRequest` for another verb, nothing sent).
 - **Edges** (`readOrderGraph`): every `pg_depend` row between objects ≥
   16384, plus each part's relation or domain (`pg_attrdef`,
   `pg_constraint`, `pg_index`, `pg_trigger`, `pg_rewrite`, `pg_policy`,
-  `pg_statistic_ext`). `fold`: an `i`, `P` or `e` edge makes its object part
+  `pg_statistic_ext`) and each publication entry's publication. `fold`: an `i`, `P` or `e` edge makes its object part
   of the other (array → element type, rowtype → relation, constraint index
   → constraint, FK triggers → key, constraint → its constraint trigger,
   partition index/trigger → parent's, member → extension); such objects are
@@ -2698,7 +2708,7 @@ only (`ErrInvalidRequest` for another verb, nothing sent).
   (`viewQueryPart`) carried as a detachable `orderPart`. Edges the other way: a sequence's `a` edge
   goes to its `OWNED BY` item; a base type's I/O function (a function the
   type also needs) needs the shell. An edge to an object no item creates
-  (OID ≥ 16384: a conversion, a transform …) is the item's
+  (OID ≥ 16384) is the item's
   `unscripted`, described by `describeObjects` (`pg_describe_object`).
 - **Sort** (`orderGraph.sort`): Kahn's, ties by rank (pg_dump's type
   order), schema, name with arguments, label. Stuck: `repair` walks from the
@@ -2744,8 +2754,8 @@ other verbs refused sending nothing). `TestLiveScriptDatabaseObjects`:
 through SQL-body functions, a view's and a domain's loops, two tables' foreign keys naming each other, a
 base type with internal I/O functions, a serial, a string-bodied function
 naming a later table, a function reading a view a view reads, a changed
-`public`, an index on an operator class) scripted whole, no Warning, a
-transform, the function using it and a view calling that notes, the pairs that must be ordered checked; replayed as one
+`public`, an index on an operator class, a transform, the function using it and
+a view calling that) scripted whole, no Warning and no note, the pairs that must be ordered checked; replayed as one
 multi-statement string into the database emptied and scripted again — same
 objects, order and SQL; `Kinds`; the same with `SchemaQualify` off. Green
 on pg15–pg18; sweep (`sweepScripter`, both roles) green on pg15 and pg18.

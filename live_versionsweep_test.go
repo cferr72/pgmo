@@ -133,6 +133,10 @@ var sweepSchema = []string{
 	`COMMENT ON OPERATOR FAMILY app.mood_f USING btree IS 'sweep'`,
 	`CREATE OPERATOR CLASS app.mood_c FOR TYPE integer USING btree FAMILY app.mood_f AS OPERATOR 1 <, FUNCTION 1 btint4cmp(integer, integer)`,
 	`CREATE PUBLICATION sweep_pub FOR TABLE app.parent`,
+	`CREATE CONVERSION app.conv FOR 'LATIN1' TO 'UTF8' FROM iso8859_1_to_utf8`,
+	`COMMENT ON CONVERSION app.conv IS 'sweep'`,
+	`CREATE TRANSFORM FOR app.mood LANGUAGE sql (FROM SQL WITH FUNCTION prsd_lextype(internal))`,
+	`COMMENT ON TRANSFORM FOR app.mood LANGUAGE sql IS 'sweep'`,
 	`CREATE RULE parent_names_insert AS ON INSERT TO app.parent_names DO INSTEAD NOTHING`,
 	`COMMENT ON TABLE app.parent IS 'sweep'`,
 	// A schema ACL, a comment and default privileges — in app and
@@ -1515,6 +1519,55 @@ func sweepCatalogObjects(sw *sweep, db *Database, mood OID) {
 		}
 		return nil
 	}
+	checkConversion := func(c *Conversion) error {
+		if c.OID == 0 || c.Schema != "app" || c.Name != "conv" || c.Owner == "" || c.Origin != (Origin{}) || c.Source != "LATIN1" || c.Destination != "UTF8" ||
+			c.Function != (ObjectName{"pg_catalog", "iso8859_1_to_utf8"}) || c.Default || c.Comment != "sweep" || c.Database() != db {
+			return fmt.Errorf("%+v: want app.conv", c)
+		}
+		return nil
+	}
+	sw.call("Database.Conversions(app)", func(ctx context.Context) error {
+		cs, err := db.Conversions(ctx, ObjectFilter{Schema: []TextCriterion{{TextEquals, "app"}}})
+		if err != nil {
+			return err
+		}
+		if len(cs) != 1 {
+			return fmt.Errorf("%d conversions", len(cs))
+		}
+		return checkConversion(cs[0])
+	})
+	sw.call("Database.ConversionByName(app.conv)", func(ctx context.Context) error {
+		c, err := db.ConversionByName(ctx, "app", "conv")
+		if err != nil {
+			return err
+		}
+		return checkConversion(c)
+	})
+	checkTransform := func(t *Transform) error {
+		if t.OID == 0 || t.TypeOID != mood || t.Origin != (Origin{}) || t.Signature() != "FOR app.mood LANGUAGE sql" ||
+			t.FromSQL != (ObjectName{"pg_catalog", "prsd_lextype"}) || t.ToSQL != (ObjectName{}) || t.Comment != "sweep" || t.Database() != db {
+			return fmt.Errorf("%+v: want app.mood's transform for sql", t)
+		}
+		return nil
+	}
+	sw.call("Database.Transforms(user)", func(ctx context.Context) error {
+		no := false
+		ts, err := db.Transforms(ctx, ObjectFilter{System: &no, ExtensionMember: &no})
+		if err != nil {
+			return err
+		}
+		if len(ts) != 1 {
+			return fmt.Errorf("%d user transforms", len(ts))
+		}
+		return checkTransform(ts[0])
+	})
+	sw.call("Database.TransformByType(app.mood, sql)", func(ctx context.Context) error {
+		t, err := db.TransformByType(ctx, mood, "sql")
+		if err != nil {
+			return err
+		}
+		return checkTransform(t)
+	})
 	sw.call("Database.AccessMethods(user)", func(ctx context.Context) error {
 		no := false
 		as, err := db.AccessMethods(ctx, ObjectFilter{System: &no, ExtensionMember: &no})
@@ -2331,8 +2384,11 @@ func sweepScripter(sw *sweep, db *Database) {
 		if parent < 0 || child < 0 || key < max(parent, child) {
 			return fmt.Errorf("app.parent at %d, app.child at %d, its foreign key at %d: want both tables before the key", parent, child, key)
 		}
-		if at(ScriptedUnsupported, "publication sweep_pub") < 0 {
-			return errors.New("no note for the publication")
+		if at(ScriptedUnsupported, "subscription sweep_sub") < 0 {
+			return errors.New("no note for the subscription")
+		}
+		if pub := at(ScriptedPublication, "publication sweep_pub"); pub < parent {
+			return fmt.Errorf("sweep_pub at %d, want it after app.parent", pub)
 		}
 		for _, o := range r.Objects {
 			if o.Note != "" && o.Kind != ScriptedUnsupported {

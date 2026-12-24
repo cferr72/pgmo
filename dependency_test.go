@@ -268,6 +268,8 @@ func TestObjectAddresses(t *testing.T) {
 		{d.CastRef("a", "b").Address(), "pg_cast"},
 		{d.OperatorRef("s", "+", "a", "b").Address(), "pg_operator"},
 		{d.AccessMethodRef("m").Address(), "pg_am"},
+		{d.ConversionRef("s", "c").Address(), "pg_conversion"},
+		{d.TransformRef("t", "l").Address(), "pg_transform"},
 		{d.OperatorFamilyRef("s", "f", "btree").Address(), "pg_opfamily"},
 		{d.OperatorClassRef("s", "c", "btree").Address(), "pg_opclass"},
 		{d.ForeignDataWrapperRef("w").Address(), "pg_foreign_data_wrapper"},

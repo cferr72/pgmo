@@ -128,8 +128,9 @@ at the object named:
   its maker, and the transaction is what tells an extension's own
   (`addedFamilyMembers`). One an extension added in another transaction is
   scripted, in a block that passes over it where it is already there.
-- **Not scripted**: conversions, transforms, publications, subscriptions (each a note, as is an
-  object needing one and everything needing that), security labels; the
+- **Not scripted**: subscriptions (each a note: the connection string may hold
+  a password, and a copy on the same publisher slot would take the original's
+  changes), security labels; the
   database's own comment, ACL and settings (`ScriptDatabase`), roles and
   tablespaces (`ServerScripter`). A dropped `public` schema is not
   restated: the replay's database has one.
@@ -478,7 +479,7 @@ scripter (P5.1) writes a note for a member, never the member's DDL;
 - **A cast has no name filter.** `ObjectFilter.Name` takes one column; a
   cast is two type names. pgMS's Casts folder filters in Go, or a later
   filter field takes either type's name.
-- **Conversions, statistics objects, publications and subscriptions** have no family
+- **Statistics objects** have no family of their own and publications and subscriptions no writes
   yet; extension members of those kinds are named by `Extension.Members`
   alone.
 - **Writes:** tablespaces only (P4.13.3); collations, text search

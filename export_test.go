@@ -164,6 +164,12 @@ func (o *Operator) SetDatabase(d *Database) { o.db = d }
 // SetDatabase sets the access method's Database, as Operator.SetDatabase does.
 func (a *AccessMethod) SetDatabase(d *Database) { a.db = d }
 
+// SetDatabase sets the conversion's Database, as Operator.SetDatabase does.
+func (c *Conversion) SetDatabase(d *Database) { c.db = d }
+
+// SetDatabase sets the transform's Database, as Operator.SetDatabase does.
+func (t *Transform) SetDatabase(d *Database) { t.db = d }
+
 // SetDatabase sets the family's Database, as Operator.SetDatabase does.
 func (f *OperatorFamily) SetDatabase(d *Database) { f.db = d }
 

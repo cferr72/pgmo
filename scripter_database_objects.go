@@ -35,6 +35,8 @@ const (
 	ScriptedOperatorFamilyMembers   ScriptedKind = "operator family members" // ALTER OPERATOR FAMILY … ADD, on a family of initdb's or an extension's or to break a loop
 	ScriptedOperatorClass           ScriptedKind = "operator class"
 	ScriptedCast                    ScriptedKind = "cast"
+	ScriptedConversion              ScriptedKind = "conversion"
+	ScriptedTransform               ScriptedKind = "transform"
 	ScriptedTextSearchParser        ScriptedKind = "text search parser"
 	ScriptedTextSearchTemplate      ScriptedKind = "text search template"
 	ScriptedTextSearchDictionary    ScriptedKind = "text search dictionary"
@@ -57,6 +59,7 @@ const (
 	ScriptedTrigger                 ScriptedKind = "trigger"
 	ScriptedForeignKey              ScriptedKind = "foreign key"
 	ScriptedPolicy                  ScriptedKind = "policy"
+	ScriptedPublication             ScriptedKind = "publication"
 	ScriptedDefaultPrivileges       ScriptedKind = "default privileges" // ALTER DEFAULT PRIVILEGES, the database's and the schemas'
 	ScriptedSystemPrivileges        ScriptedKind = "system privileges"  // GRANT and REVOKE run on what initdb created
 	ScriptedEventTrigger            ScriptedKind = "event trigger"
@@ -79,6 +82,8 @@ const (
 	rankOperatorFamily
 	rankOperatorClass
 	rankCast
+	rankConversion
+	rankTransform
 	rankTextSearch
 	rankForeignData
 	rankSequence
@@ -94,6 +99,7 @@ const (
 	rankTrigger
 	rankForeignKey
 	rankPolicy
+	rankPublication
 	rankDefaultPrivileges
 	rankSystemPrivileges
 	rankEventTrigger
@@ -105,7 +111,7 @@ type ScriptedObject struct {
 	Kind ScriptedKind
 	// Schema and Name name the object: Name is the routine's signature's
 	// name alone, the user's for a user mapping ("" for PUBLIC), "" for a
-	// cast; Schema is "" for an object that has none.
+	// cast or a transform; Schema is "" for an object that has none.
 	Schema string
 	Name   string
 	// Table is the relation a constraint, default, index, statistics
@@ -225,8 +231,8 @@ func (sc *Scripter) ScriptDatabaseObjects(ctx context.Context, o ObjectScriptOpt
 //
 // An object that cannot be scripted (ErrUnsupported) is a comment with its
 // Note set, and so is everything needing it, transitively, as is an object
-// needing one pgmo does not script — a conversion, a transform, a
-// publication — and each of those itself (ScriptedUnsupported). Not scripted: the database itself (ScriptDatabase), roles
+// needing one pgmo does not script, and each subscription itself
+// (ScriptedUnsupported). Not scripted: the database itself (ScriptDatabase), roles
 // and tablespaces (ServerScripter: the script names them as owners and
 // grantees), system objects and extension members (CREATE EXTENSION makes
 // them), data, a sequence's current value, a dropped public schema. The
@@ -296,7 +302,7 @@ type dbItem struct {
 	// an exclusion constraint needs its operator to be in the family.
 	awaited bool
 	// unscripted are objects after initdb the item needs which no item
-	// creates (conversions, transforms …): it is a note.
+	// creates (a subscription): it is a note.
 	unscripted []ObjectAddress
 }
 
@@ -563,6 +569,28 @@ func (b *dbScript) collectCatalogObjects() error {
 		}
 		b.put(c.Address(), item(ScriptedCast, rankCast, "", "", c.Signature(), "cast "+c.Signature(),
 			func() (string, error) { return sc.ScriptCast(ctx, c.SourceType, c.TargetType) }))
+	}
+	convs, err := d.Conversions(ctx, userObjects())
+	if err != nil {
+		return err
+	}
+	for _, c := range convs {
+		if b.skip(c.Address(), c.Origin) {
+			continue
+		}
+		b.put(c.Address(), item(ScriptedConversion, rankConversion, c.Schema, c.Name, c.Name, "conversion "+c.QualifiedName(),
+			func() (string, error) { return sc.ScriptConversion(ctx, c.Schema, c.Name) }))
+	}
+	transforms, err := d.Transforms(ctx, userObjects())
+	if err != nil {
+		return err
+	}
+	for _, t := range transforms {
+		if b.skip(t.Address(), t.Origin) {
+			continue
+		}
+		b.put(t.Address(), item(ScriptedTransform, rankTransform, "", "", t.Signature(), "transform "+t.Signature(),
+			func() (string, error) { return sc.ScriptTransform(ctx, t.TypeOID, t.Language) }))
 	}
 	return b.collectTextSearch()
 }
@@ -1147,11 +1175,19 @@ func (b *dbScript) collectForeignData() error {
 	return nil
 }
 
-// collectLate: the default privileges, the privileges changed on initdb's
+// collectLate: the publications, the default privileges, the privileges changed on initdb's
 // objects, event triggers, and a note for each object of a kind pgmo does not
 // script.
 func (b *dbScript) collectLate() error {
 	ctx, d, sc := b.ctx, b.sc.db, b.sc
+	pubs, err := d.Publications(ctx, ObjectFilter{})
+	if err != nil {
+		return err
+	}
+	for _, p := range pubs {
+		b.put(p.Address(), item(ScriptedPublication, rankPublication, "", p.Name, p.Name, "publication "+p.QualifiedName(),
+			func() (string, error) { return sc.ScriptPublication(ctx, p.Name) }))
+	}
 	if sc.opts.IncludePrivileges {
 		all, err := d.DefaultPrivileges(ctx)
 		if err != nil {

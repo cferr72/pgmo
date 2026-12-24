@@ -743,9 +743,8 @@ func byLabel(t *testing.T, r *DatabaseObjectScript) (map[string]string, []string
 // (PLAN.md P5.3), replays the script into the database emptied — one
 // multi-statement string, so every object must come after what it needs —
 // and scripts it again: the same objects, in the same order, with the same
-// SQL. The loops are repaired (no Warning), a transform is a note, with the
-// function using it and a view calling that, and the script written with SchemaQualify off
-// replays to the same database too.
+// SQL. The loops are repaired (no Warning), nothing is a note, and the
+// script written with SchemaQualify off replays to the same database too.
 func TestLiveScriptDatabaseObjects(t *testing.T) {
 	l := newLiveScripter(t)
 	l.fixture()
@@ -782,21 +781,18 @@ func TestLiveScriptDatabaseObjects(t *testing.T) {
 	}
 	var notes []string
 	for _, o := range before.Objects {
-		if o.Note != "" && o.Kind != ScriptedUnsupported {
+		if o.Note != "" {
 			notes = append(notes, o.Label+": "+o.Note)
 		}
 	}
-	if len(notes) != 2 || !strings.HasPrefix(notes[0], `function "S s".trf(integer): `) || !strings.HasPrefix(notes[1], `view "S s".trv: `) {
-		t.Errorf("notes = %q, want the function using the transform and the view calling it", notes)
-	}
-	// The transform itself too.
-	if i := idx(`transform for integer language sql`); i < 0 || before.Objects[i].Kind != ScriptedUnsupported || before.Objects[i].Note == "" {
-		t.Error("no note for the transform")
+	if len(notes) != 0 {
+		t.Errorf("notes = %q", notes)
 	}
 	for _, c := range []struct{ first, then string }{
 		{"shell type \"S s\".bt", "function \"S s\".bt_in(cstring)"},
 		{"function \"S s\".bt_out(\"S s\".bt)", "type \"S s\".bt"},
 		{"type \"S s\".bt", "table \"S s\".uses_bt"},
+		{"transform FOR integer LANGUAGE sql", "function \"S s\".trf(integer)"},
 		{"table \"S s\".u", "function \"S s\".next_a()"},
 		{"function \"S s\".next_a()", "default of \"S s\".u.a"},
 		{"table \"S s\".base", "function \"S s\".k_ok(integer)"},

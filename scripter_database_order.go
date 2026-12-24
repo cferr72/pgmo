@@ -31,8 +31,10 @@ import (
 //     in its CREATE TABLE, a materialized view's indexes in its script;
 //   - an operator or function of an operator class or family is that class's
 //     or family's part, as operator_class.go tells them apart;
-//   - an edge to anything else after initdb — a conversion, a
-//     transform, a publication, which pgmo does not script — makes the item
+//   - a publication's table or schema entry is the publication's part, so the
+//     publication follows what it names;
+//   - an edge to anything else after initdb, of a kind pgmo does not script,
+//     makes the item
 //     needing it a note (scriptQueue), and everything needing that item in
 //     turn.
 //
@@ -104,6 +106,10 @@ UNION ALL
 SELECT 'pg_policy', p.oid, 'pg_class', p.polrelid, '', '' FROM pg_catalog.pg_policy p WHERE p.oid >= 16384
 UNION ALL
 SELECT 'pg_statistic_ext', s.oid, 'pg_class', s.stxrelid, '', '' FROM pg_catalog.pg_statistic_ext s WHERE s.oid >= 16384
+UNION ALL
+SELECT 'pg_publication_rel', pr.oid, 'pg_publication', pr.prpubid, '', '' FROM pg_catalog.pg_publication_rel pr
+UNION ALL
+SELECT 'pg_publication_namespace', pn.oid, 'pg_publication', pn.pnpubid, '', '' FROM pg_catalog.pg_publication_namespace pn
 ORDER BY 1, 2`
 
 // readOrderGraph reads the database's edges and parts, on the render
@@ -189,18 +195,13 @@ func (d *Database) extensionDependencies(ctx context.Context) ([]extensionDepend
 }
 
 // unscriptedObjectsQuery describes the user objects of the kinds pgmo reads
-// and scripts none of, but an extension's members. A publication's and a
-// subscription's are the ones of this database.
+// and scripts none of: the subscriptions of this database.
 const unscriptedObjectsQuery = `SELECT o.description
-FROM (SELECT u.cls, u.obj, pg_catalog.pg_describe_object(u.cls, u.obj, 0) AS description
-	FROM (SELECT 'pg_catalog.pg_conversion'::pg_catalog.regclass::pg_catalog.oid AS cls, cv.oid AS obj FROM pg_catalog.pg_conversion cv
-		UNION ALL SELECT 'pg_catalog.pg_publication'::pg_catalog.regclass, p.oid FROM pg_catalog.pg_publication p
-		UNION ALL SELECT 'pg_catalog.pg_subscription'::pg_catalog.regclass, s.oid FROM pg_catalog.pg_subscription s
-			JOIN pg_catalog.pg_database db ON db.oid = s.subdbid WHERE db.datname = pg_catalog.current_database()
-		UNION ALL SELECT 'pg_catalog.pg_transform'::pg_catalog.regclass, t.oid FROM pg_catalog.pg_transform t) AS u
-	WHERE u.obj >= 16384) AS o
-WHERE o.description IS NOT NULL AND NOT EXISTS (SELECT FROM pg_catalog.pg_depend d
-	WHERE d.classid = o.cls AND d.objid = o.obj AND d.objsubid = 0 AND d.deptype = 'e')
+FROM (SELECT pg_catalog.pg_describe_object('pg_catalog.pg_subscription'::pg_catalog.regclass, s.oid, 0) AS description
+	FROM pg_catalog.pg_subscription s
+	JOIN pg_catalog.pg_database db ON db.oid = s.subdbid
+	WHERE db.datname = pg_catalog.current_database()) AS o
+WHERE o.description IS NOT NULL
 ORDER BY o.description COLLATE pg_catalog."C"`
 
 // unscriptedObjects reads unscriptedObjectsQuery, on the render transaction
