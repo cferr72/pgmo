@@ -23,7 +23,7 @@ const (
 	ScriptedExtension               ScriptedKind = "extension"
 	ScriptedLanguage                ScriptedKind = "language"
 	ScriptedCollation               ScriptedKind = "collation"
-	ScriptedShellType               ScriptedKind = "shell type" // CREATE TYPE name, before a base type's I/O functions
+	ScriptedShellType               ScriptedKind = "shell type" // CREATE TYPE name, before a base type's I/O functions or a range's CANONICAL
 	ScriptedType                    ScriptedKind = "type"
 	ScriptedDomain                  ScriptedKind = "domain"
 	ScriptedFunction                ScriptedKind = "function"
@@ -581,9 +581,9 @@ func (b *dbScript) collectTypes() error {
 		label := "type " + pgsql.QualifiedName(t.Schema, t.Name)
 		i := b.put(t.Address(), item(ScriptedType, rankType, t.Schema, t.Name, t.Name, label,
 			func() (string, error) { return sc.ScriptType(ctx, t.Schema, t.Name) }))
-		if t.Kind == TypeBase && !t.Shell {
-			// Its I/O functions take or return it: they are created on a
-			// shell, which CREATE TYPE then fills in.
+		if (t.Kind == TypeBase || t.Kind == TypeRange && t.Canonical.Name != "") && !t.Shell {
+			// Its I/O functions, or a range's CANONICAL, take or return it:
+			// they are created on a shell, which CREATE TYPE then fills in.
 			shell := b.put(ObjectAddress{}, item(ScriptedShellType, rankShellType, t.Schema, t.Name, t.Name, "shell "+label,
 				statements("CREATE TYPE "+sc.opts.name(t.Schema, t.Name))))
 			b.shells[i] = shell
@@ -1145,7 +1145,7 @@ func (b *dbScript) link(edges []orderEdgeRow) error {
 		has[[2]int{from, to}] = true
 	}
 	for _, e := range out {
-		// A base type's I/O function needs only its shell.
+		// A base type's I/O function, or a range's CANONICAL, needs only its shell.
 		if shell, ok := b.shells[e.to]; ok && has[[2]int{e.to, e.from}] {
 			e.to = shell
 		}

@@ -31,6 +31,11 @@ func TestLiveScriptFidelityMore(t *testing.T) {
 		`ALTER TABLE s.fp1 DISABLE TRIGGER ft_t`,
 		`CREATE TRIGGER own AFTER INSERT ON s.fp1 FOR EACH ROW EXECUTE FUNCTION s.trg()`,
 		`ALTER TABLE s.fp1 ENABLE REPLICA TRIGGER own`,
+		// A range type over its own shell.
+		`CREATE TYPE s.canon_r`,
+		`CREATE FUNCTION s.canon(s.canon_r) RETURNS s.canon_r LANGUAGE internal IMMUTABLE STRICT AS 'int4range_canonical'`,
+		`CREATE TYPE s.canon_r AS RANGE (SUBTYPE = integer, CANONICAL = s.canon)`,
+		`CREATE TABLE s.canon_t (x s.canon_r)`,
 		// Triggers.
 		`CREATE TABLE s.t (a integer, b integer, c text)`,
 		`CREATE TRIGGER tt AFTER UPDATE ON s.t REFERENCING OLD TABLE AS o NEW TABLE AS "N" FOR EACH STATEMENT EXECUTE FUNCTION s.trg()`,

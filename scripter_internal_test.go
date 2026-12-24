@@ -218,6 +218,10 @@ func TestIndexStatistics(t *testing.T) {
 	if got := indexStatistics(x, "s.i"); got != nil {
 		t.Errorf("a partition's index: %q", got)
 	}
+	ex := &Index{Name: "i", Exclusion: true, Tablespace: "T s"}
+	if got := indexStatistics(ex, "s.i"); !slices.Equal(got, []string{`ALTER INDEX s.i SET TABLESPACE "T s"`}) {
+		t.Errorf("exclusion constraint's index: %q", got)
+	}
 }
 
 // topLevelKeyword finds a keyword in code at depth zero only: never inside

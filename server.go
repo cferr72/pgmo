@@ -2,11 +2,14 @@ package pgmo
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"sync"
 
+	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/radix29/pgmo/internal/scram"
 )
 
 // ============================================================
@@ -73,6 +76,10 @@ type Server struct {
 //
 // When opts names several hosts, Connect first makes a connection to learn
 // which one accepts it, then opens the pool on that one alone (see Endpoint).
+//
+// A password the server refuses is tried once more as PostgreSQL's SASLprep
+// prepares it, when that differs: pgx prepares one otherwise, so without it a
+// password with full-width letters or ligatures logs in with psql alone.
 func Connect(ctx context.Context, opts ConnectionOptions, sopts ...ServerOption) (*Server, error) {
 	so, err := applyServerOptions(sopts)
 	if err != nil {
@@ -82,6 +89,24 @@ func Connect(ctx context.Context, opts ConnectionOptions, sopts ...ServerOption)
 	if err != nil {
 		return nil, err
 	}
+	password := cfg.ConnConfig.Password // before connect: a pool takes cfg over
+	s, err := connect(ctx, opts, cfg, so)
+	if pge, ok := errors.AsType[*pgconn.PgError](err); ok && pge.Code == "28P01" {
+		if p := scram.Normalize(password); p != password {
+			opts.Password = p
+			if cfg, err := opts.poolConfig(); err == nil {
+				if s, err := connect(ctx, opts, cfg, so); err == nil {
+					return s, nil
+				}
+			}
+		}
+	}
+	return s, err
+}
+
+// connect is one attempt of Connect, on cfg, opts' configuration.
+func connect(ctx context.Context, opts ConnectionOptions, cfg *pgxpool.Config, so serverOptions) (*Server, error) {
+	var err error
 	ep, ok := onlyEndpoint(&cfg.ConnConfig.Config)
 	if !ok {
 		ep, err = withRetry(ctx, func() (Endpoint, error) { return answeringEndpoint(ctx, cfg.ConnConfig) })

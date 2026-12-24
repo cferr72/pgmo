@@ -397,7 +397,9 @@ func dropFailedIndexes(s *scriptText, indexes []*Index, partitioned bool, name f
 	})
 }
 
-// indexStatistics are the statistics targets of the index's expressions.
+// indexStatistics are the statistics targets of the index's expressions, and
+// an exclusion constraint's index's tablespace, which its definition leaves
+// out.
 // iname is its name as the script writes it. A partition's index created with
 // its parent's gets a name of the server's choosing: none for it.
 func indexStatistics(i *Index, iname string) []string {
@@ -405,6 +407,10 @@ func indexStatistics(i *Index, iname string) []string {
 		return nil
 	}
 	var stmts []string
+	if i.Exclusion && i.Tablespace != "" {
+		// Its place in the constraint's definition is before WHERE: moved here.
+		stmts = append(stmts, "ALTER INDEX "+iname+" SET TABLESPACE "+pgsql.QuoteIdent(i.Tablespace))
+	}
 	for _, c := range i.ColumnStatistics {
 		stmts = append(stmts, "ALTER INDEX "+iname+" ALTER COLUMN "+strconv.Itoa(c.Column)+" SET STATISTICS "+strconv.Itoa(c.Target))
 	}

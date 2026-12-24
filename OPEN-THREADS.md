@@ -73,8 +73,6 @@ writes only with options or providers the lab lacks (security labels). Known gap
 (`ARCHITECTURE.md` § Scripter):
 
 - **Not restated, because not read:** security labels, view column options.
-- **An exclusion constraint's index tablespace** is not restated: the server's
-  definition has the index's parameters but not that.
 - **A column's options** other than `n_distinct` and `n_distinct_inherited`
   are read (`Column.Options`) and not scripted: PostgreSQL has no others, and
   the lab's servers stamp every column with a `pg_attver` of their own.
@@ -110,15 +108,14 @@ writes only with options or providers the lab lacks (security labels). Known gap
 ## Whole-database script: what P5.3 left
 
 `Scripter.ScriptDatabaseObjectList` (`ARCHITECTURE.md` § Scripter). Loops
-repaired: a base type and its I/O functions (shell first), a table's
+repaired: a base type and its I/O functions, or a range type and its
+CANONICAL function (shell first), a table's
 default or CHECK constraint and a function reading the table (detached to
 an ALTER TABLE), a domain's CHECK constraint and a function taking the domain
 (an ALTER DOMAIN), a view and a function reading each other (a dummy view
 first). Left, each broken with a Warning — the replay then fails
 at the object named:
 
-- **A range type with a `CANONICAL` function** (C only): no shell is
-  written for it, as for a base type.
 - **Only CREATE.** No DROP (reverse order) or DROP AND CREATE form.
 - **Not scripted**: operator classes and families, access methods,
   conversions, transforms, publications, subscriptions, security labels —
@@ -209,9 +206,9 @@ pgx (v5.13) prepares a SCRAM login password with PRECIS OpaqueString (NFC);
 PostgreSQL and libpq use RFC 4013 SASLprep (NFKC). pgmo's verifiers follow
 the server, so a password NFKC changes (full-width letters, ligatures,
 superscripts) logs in with psql but not with pgx — the same as one the
-server hashed from cleartext. Worth reporting upstream to pgx; pgMS could
-warn in the password dialog when `scram.Normalize(p)` differs from NFC(p)
-(P4.13.2).
+server hashed from cleartext. `Connect` tries such a password again prepared
+(28P01, then `scram.Normalize`); a pool the caller opens for `NewServer` does
+not. Worth reporting upstream to pgx.
 - **`scriptLiteral` covers plain Go values only**: no `pgtype` values that
   are not `driver.Valuer`s, no slices but `[]string`, no `time.Duration`,
   no years outside 1–9999. A write binding one fails under `WithScript`
@@ -317,9 +314,6 @@ scripter (P5.1) writes a note for a member, never the member's DDL;
 - **Memberships are not mirrored** by `AddMember`/`RemoveMember`: the
   server records the grantor (from 16 a superuser's grant as the bootstrap
   superuser's) and may merge with an existing grant; read the role again.
-- **pgx login vs SASLprep** (§ Passwords): pgMS's password dialog could
-  warn when NFKC changes the password; pgmo exposes no helper yet
-  (`internal/scram.Normalize` is internal) — add one when P8's dialog asks.
 
 ## Schemas: what P4.3 left
 
