@@ -532,7 +532,8 @@ func (s *Server) WaitEvents(ctx context.Context) ([]*WaitEvent, error) {
 // longer a server process — it ended in the meantime.
 //
 // A role may signal the processes of a role whose privileges it holds; a
-// holder of pg_signal_backend any but a superuser's; a superuser any
+// holder of pg_signal_backend any but a superuser's; a holder of
+// pg_signal_autovacuum_worker (18) an autovacuum worker; a superuser any
 // (Capabilities.InRole). Anything else fails with a permission error
 // (IsPermissionDenied). Under WithScript the statement is captured and it
 // reports false: nothing was signalled.

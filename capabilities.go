@@ -25,8 +25,9 @@ var ProbedPredefinedRoles = []string{
 	"pg_signal_backend",
 	"pg_read_server_files",
 	"pg_checkpoint",
-	"pg_stat_scan_tables", // pgstattuple's functions (TupleStats, BTreeIndexStats)
-	"pg_maintain",         // 17
+	"pg_stat_scan_tables",         // pgstattuple's functions (TupleStats, BTreeIndexStats)
+	"pg_maintain",                 // 17
+	"pg_signal_autovacuum_worker", // 18
 }
 
 // Capabilities is what the connected role may do at the cluster scope: the
@@ -85,7 +86,8 @@ type RoleAccess struct {
 
 	// Superuser is that role's own rolsuper: a superuser role's sessions
 	// are signalled (CancelBackend, TerminateBackend) by a superuser alone,
-	// pg_signal_backend and its privileges notwithstanding.
+	// pg_signal_backend and its privileges notwithstanding (an autovacuum
+	// worker by pg_signal_autovacuum_worker too, from 18).
 	Superuser bool
 }
 

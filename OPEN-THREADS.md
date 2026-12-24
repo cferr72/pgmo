@@ -79,13 +79,9 @@ table access method other than heap). Known gaps of P5.1
 - **A column's options** other than `n_distinct` and `n_distinct_inherited`
   are read (`Column.Options`) and not scripted: PostgreSQL has no others, and
   the lab's servers stamp every column with a `pg_attver` of their own.
-- **An inheritance child's** generation expression set by `ALTER COLUMN … SET
-  EXPRESSION` (17+) on a column it does not define itself is lost: the child
-  gets its parent's.
-- **A partition** is `CREATE TABLE … PARTITION OF … FOR VALUES`: an identity
-  or foreign column options of its own are lost, and so
-  is an index its parent's created as its replica identity or CLUSTER ON
-  index (the server names the index anew). When a dependency loop detaches
+- **A partition** is `CREATE TABLE … PARTITION OF … FOR VALUES`: an index its
+  parent's created is lost as its replica identity or CLUSTER ON index (the
+  server names the index anew). When a dependency loop detaches
   its parent's default (`ScriptedDefault`), that `ALTER TABLE`, run after the
   partition is created, sets the partition's too.
 - **Grantors** other than the owner are not restated (`pg_dump` uses SET
@@ -132,12 +128,6 @@ at the object named:
   restated: the replay's database has one.
 
 ## Per-database pools: accepted limits
-
-- **`TestDatabasePoolsUnderConcurrency` (pgmotest) is flaky**: about one
-  run in five fails with "closed pool" reads and "2 databases open when the
-  readers finished (cap 2, soft)" — on `HEAD` before P5.1 as well (found
-  2026-11-28, 2 of 10 runs on a clean export). An eviction racing a lease,
-  in the fake or in `database_pools.go`; not investigated yet.
 
 - **The cap is soft** (`ARCHITECTURE.md` § Per-database pools): only idle
   entries are evicted, so a caller holding rows open in many databases keeps
@@ -192,23 +182,6 @@ that needs it, and is added to `pgmotest` in the same change:
   EXPLAIN is faked like any read.
 - **pgx.Tx extras.** `SendBatch` and `Prepare` fail the test;
   `LargeObjects` returns pgx's zero value, which panics if used.
-
-## Flaky: `TestDatabasePoolsUnderConcurrency` under `-race`
-
-Also seen without `-race` on 2026-11-28 (1 of 10 runs of `go test -count=10
-./pgmotest`, `b: closed pool`), on a tree that touches neither pgmotest nor
-the pools.
-
-Seen 2026-11-21 while landing P2.2.6, present before it (2 of 15 runs on
-the P2.2.5 tree, 3 of 15 with P2.2.6): under `go test -race`, some readers
-of database `e` get `closed pool` and the test ends with 2 databases open.
-A statement reached a `Fake` that eviction had already closed — either the
-fake's `Idle()` reports idle while a lease's statement is about to run, or
-the lease window misses a step. A race between lease and eviction, which
-the soft-cap design says cannot happen; not yet diagnosed.
-Seen again 2026-11-21 during P3.6 **without** `-race` (1 of 7 runs of
-`go test ./pgmotest/`), so it is not only a race-detector timing artefact.
-Seen again 2026-11-21 during P3.7 (1 of 10 runs, without `-race`).
 
 ## Script mode: not ported from gosmo yet
 
@@ -564,17 +537,6 @@ scripter (P5.1) writes a note for a member, never the member's DDL;
 - **The JIT finding** (ARCHITECTURE.md § Routines) applies to every listing
   that can be long: tables, types and operators of a large database. Not
   re-measured for P4.4/P4.5 (their system listings are a few hundred rows).
-
-## Flaky: `TestDatabasePoolsUnderConcurrency`
-
-`pgmotest`'s concurrency test fails about one run in three (seen 2026-11-21,
-during P3.8, with no change to pools or `pgmotest`): a reader's
-`DatabaseQuerier(db).Query` fails `closed pool` (`pgmotest_test.go:537`) —
-its database's Fake was evicted and closed between the lease and the
-statement, or the Fake reopens late. Either the soft cap evicts an entry a
-statement is about to use (a pgmo bug, `database_pools.go` `lease`/`evict`)
-or the Fake's reopen races its close. Not investigated yet.
-Seen again 2026-11-21 during P4.1 (2 of 8 runs under `-race`).
 
 ## Object writes: what P4.13.3 left
 
