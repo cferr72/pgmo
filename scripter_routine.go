@@ -172,7 +172,13 @@ func (o ScriptOptions) aggregateCreate(a *Aggregate) string {
 		if list != "" {
 			list += " "
 		}
-		list += "ORDER BY " + strings.Join(args[a.DirectArguments:], ", ")
+		aggregated := args[a.DirectArguments:]
+		if len(aggregated) == 0 && len(args) > 0 {
+			// One VARIADIC argument, direct and aggregated both, is stored once
+			// and written twice.
+			aggregated = args[len(args)-1:]
+		}
+		list += "ORDER BY " + strings.Join(aggregated, ", ")
 	case len(args) == 0:
 		list = "*"
 	default:

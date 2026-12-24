@@ -61,7 +61,8 @@ reached through an ssh-forwarded socket). After the restart, run
 
 ## Scripter fidelity
 
-Measured against `pg_dump --schema-only` by `TestLiveScriptFidelity`
+Measured against `pg_dump --schema-only` by `TestLiveScriptFidelity` and
+`TestLiveScriptFidelityMore` (a second fixture, no gap allowed)
 (`PLAN.md` P5.4, `ARCHITECTURE.md` § Scripter › Fidelity oracle): its
 `fidelityGaps` are the differences it sees — operator classes and families
 (and an index on one) — on pg15–pg18 (2026-12-24, pg_dump
@@ -71,8 +72,9 @@ its line here. The fixture cannot show what pgmo does not read and pg_dump
 writes only with options or providers the lab lacks (security labels). Known gaps of P5.1
 (`ARCHITECTURE.md` § Scripter):
 
-- **Not restated, because not read:** a foreign table's extended statistics objects (read on
-  tables and materialized views only), security labels, view column options.
+- **Not restated, because not read:** security labels, view column options.
+- **An exclusion constraint's index tablespace** is not restated: the server's
+  definition has the index's parameters but not that.
 - **A column's options** other than `n_distinct` and `n_distinct_inherited`
   are read (`Column.Options`) and not scripted: PostgreSQL has no others, and
   the lab's servers stamp every column with a `pg_attver` of their own.
@@ -87,7 +89,8 @@ writes only with options or providers the lab lacks (security labels). Known gap
   union of their options.
 - **Database-wide default privileges** (`ALTER DEFAULT PRIVILEGES` without
   `IN SCHEMA`) are in no single-object script: P5.3's whole-database
-  script writes them (`ScriptedDefaultPrivileges`).
+  script writes them (`ScriptedDefaultPrivileges`),
+  the schemas' own among them, which `ScriptSchema` writes too.
 - **Not DDL**: role passwords (a note), a user mapping's `password` option
   (`PasswordPlaceholder`), a sequence's current value, extension
   configuration tables' rows.

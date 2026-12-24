@@ -296,6 +296,25 @@ func lineDiff(a, b []string) []string {
 	return out
 }
 
+// fidelityDiff restores pg_dump's dump of the throwaway database and pgmo's
+// script of it, and is the lines pg_dump of the two restores differ by.
+func (l *liveScripter) fidelityDiff(bin string) []string {
+	l.t.Helper()
+	dump := l.pgDump(bin, l.db)
+	r := l.scriptDatabase(DefaultScriptOptions(), ObjectScriptOptions{})
+	if len(r.Warnings) != 0 {
+		l.t.Errorf("warnings: %q", r.Warnings)
+	}
+	fromDump, fromPgmo := l.db+" dump", l.db+" pgmo"
+	l.restore(fromDump, dump)
+	l.restore(fromPgmo, r.String())
+	a := strings.Split(l.pgDump(bin, fromDump), "\n")
+	b := strings.Split(l.pgDump(bin, fromPgmo), "\n")
+	diff := lineDiff(a, b)
+	l.t.Logf("%d lines, %d differ:\n%s", len(a), len(diff), strings.Join(diff, "\n"))
+	return diff
+}
+
 // TestLiveScriptFidelity is the fidelity oracle (PLAN.md P5.4) over
 // TestLiveScriptDatabaseObjects's fixture and fidelityFixture.
 func TestLiveScriptFidelity(t *testing.T) {
@@ -318,18 +337,7 @@ func TestLiveScriptFidelity(t *testing.T) {
 	// refuses.
 	l.exec(l.conn, `DROP LANGUAGE plx`, `DROP TABLE "S s".ald`)
 
-	dump := l.pgDump(bin, l.db)
-	r := l.scriptDatabase(DefaultScriptOptions(), ObjectScriptOptions{})
-	if len(r.Warnings) != 0 {
-		t.Errorf("warnings: %q", r.Warnings)
-	}
-	fromDump, fromPgmo := l.db+" dump", l.db+" pgmo"
-	l.restore(fromDump, dump)
-	l.restore(fromPgmo, r.String())
-	a := strings.Split(l.pgDump(bin, fromDump), "\n")
-	b := strings.Split(l.pgDump(bin, fromPgmo), "\n")
-	diff := lineDiff(a, b)
-	t.Logf("%d lines, %d differ:\n%s", len(a), len(diff), strings.Join(diff, "\n"))
+	diff := l.fidelityDiff(bin)
 
 	used := make([]bool, len(fidelityGaps))
 	for _, d := range diff {

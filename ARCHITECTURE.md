@@ -2486,7 +2486,7 @@ operator's operand types, a table's part by table and name.
 | Method | Writes |
 |---|---|
 | `ScriptSchema` | `CREATE SCHEMA`; default privileges `IN SCHEMA` |
-| `ScriptTable` | `CREATE TABLE` (columns through `ColumnSpec.definition`, validated non-FK constraints inline, `INHERITS` / `PARTITION OF … FOR VALUES`, `PARTITION BY`, `WITH`, `TABLESPACE`); then FKs and `NOT VALID` constraints as `ALTER TABLE [ONLY] … ADD CONSTRAINT`, `SET STATISTICS`, indexes, `CLUSTER ON`, statistics objects, RLS and policies, triggers and their state, rules and their state, column ACLs |
+| `ScriptTable` | `CREATE TABLE` (columns through `ColumnSpec.definition`, validated non-FK constraints inline, a key's index parameters and tablespace added (`withIndexParameters`), `INHERITS` / `PARTITION OF … FOR VALUES`, `PARTITION BY`, `WITH`, `TABLESPACE`); then FKs and `NOT VALID` constraints as `ALTER TABLE [ONLY] … ADD CONSTRAINT`, `SET STATISTICS`, indexes, `CLUSTER ON`, statistics objects, RLS and policies, triggers and their state, rules and their state, column ACLs |
 | `ScriptView`, `ScriptMaterializedView`, `ScriptForeignTable` | `CREATE [OR REPLACE] VIEW … AS` `pg_get_viewdef`; column defaults; a view's triggers and rules; `WITH [NO] DATA` by `Populated`, a materialized view's indexes and statistics objects; FDW `OPTIONS` per column and table |
 | `ScriptViewDefinition`, `ScriptMaterializedViewDefinition` | the `CREATE` statement of `ScriptView`/`ScriptMaterializedView` alone (then owner, comment, privileges as the options ask), without the parts that follow it — a view's definition to read, as `pg_get_functiondef` is a routine's (pgMS's Object Explorer Details) |
 | `ScriptIndex`, `ScriptConstraint`, `ScriptTrigger`, `ScriptPolicy`, `ScriptRule` | one part of a table (`ErrInvalidRequest` for a constraint's or an attached index, an inherited constraint, a partition's copy of a trigger); a rule on a table or view (`scripter_rule.go`): `pg_get_ruledef` without its `;`, `OR REPLACE` under `ScriptAlter`, `ENABLE`/`DISABLE RULE` |
@@ -2612,8 +2612,10 @@ only (`ErrInvalidRequest` for another verb, nothing sent).
   each of which is an item of its own (`addTable`, `addView`); a sequence's
   `OWNED BY` is an item after it (`sequenceScript(q, false)` +
   `sequenceOwnedBy`); a base type has a `CREATE TYPE name` shell item.
-  Database-wide default privileges (with `IncludePrivileges`) and event
-  triggers come last. `public` (OID 2200) only when changed
+  Default privileges, the schemas' too (with `IncludePrivileges`), and event
+  triggers come last: set earlier they would add to the ACLs of the objects
+  the script creates after them. An invalid index a failed `CREATE INDEX
+  CONCURRENTLY` left is a note. `public` (OID 2200) only when changed
   (`publicUnchanged`), always with `IF NOT EXISTS`.
 - **Edges** (`readOrderGraph`): every `pg_depend` row between objects ≥
   16384, plus each part's relation or domain (`pg_attrdef`,
@@ -2622,7 +2624,9 @@ only (`ErrInvalidRequest` for another verb, nothing sent).
   of the other (array → element type, rowtype → relation, constraint index
   → constraint, FK triggers → key, constraint → its constraint trigger,
   partition index/trigger → parent's, member → extension); such objects are
-  never items. `node` maps an end to its item, else through its parts row
+  never items. An edge from a partition's copy of a key back to the partition
+  is dropped (`link`): the key is folded into the partitioned table, which
+  would wait for its own partition. `node` maps an end to its item, else through its parts row
   to its relation's or domain's — a table's default (`d`), a table's or
   domain's CHECK (`c`) and a view's query and column defaults
   (`viewQueryPart`) carried as a detachable `orderPart`. Edges the other way: a sequence's `a` edge

@@ -479,7 +479,6 @@ func TestPublicUnchanged(t *testing.T) {
 		"more": func(s *Schema) {
 			s.Privileges = append(s.Privileges, PrivilegeGrant{Grantee: "x", Privilege: PrivilegeUsage})
 		},
-		"default acl": func(s *Schema) { s.DefaultPrivileges = []DefaultPrivileges{{Role: "x"}} },
 	} {
 		s := std()
 		change(s)
@@ -544,9 +543,10 @@ func TestAddTableParts(t *testing.T) {
 			{OID: 30004, Name: "inh", Kind: ConstraintForeignKey, Validated: true},
 		},
 		indexes: []*Index{
-			{OID: 30005, Name: "own", Definition: "CREATE INDEX own ON s.t USING btree (a)"},
-			{OID: 30006, Name: "pk", Constraint: "pk"},
-			{OID: 30007, Name: "attached", Parent: ObjectName{Schema: "s", Name: "p_i"}},
+			{OID: 30005, Name: "own", Valid: true, Definition: "CREATE INDEX own ON s.t USING btree (a)"},
+			{OID: 30006, Name: "pk", Valid: true, Constraint: "pk"},
+			{OID: 30014, Name: "failed", Definition: "CREATE INDEX failed ON s.t USING btree (a)"},
+			{OID: 30007, Name: "attached", Valid: true, Parent: ObjectName{Schema: "s", Name: "p_i"}},
 		},
 		statistics: []*StatisticsObject{member, {OID: 30009, Schema: "s", Name: "st", Definition: "CREATE STATISTICS s.st ON a, b FROM s.t", StatisticsTarget: -1}},
 		rules:      []*Rule{{OID: 30010, Name: "r", Definition: "CREATE RULE r AS ON DELETE TO s.t DO INSTEAD NOTHING;"}},
@@ -561,10 +561,13 @@ func TestAddTableParts(t *testing.T) {
 		}
 	}
 	want := []string{"table table s.t", "foreign key foreign key fk on s.t", "constraint constraint nv on s.t",
-		"index index s.own", "statistics object statistics object s.st", "rule rule r on s.t", "trigger trigger tr on s.t",
+		"index index s.own", "index index s.failed", "statistics object statistics object s.st", "rule rule r on s.t", "trigger trigger tr on s.t",
 		"policy policy pol on s.t"}
 	if !slices.Equal(got, want) {
 		t.Errorf("items\n%q\nwant\n%q", got, want)
+	}
+	if _, err := b.g.items[b.byAddr[addr("pg_class", 30014)]].gen(); !errors.Is(err, ErrUnsupported) {
+		t.Errorf("the invalid index: %v, want a note", err)
 	}
 	if i, ok := b.byAddr[addr("pg_class", 30007)]; ok {
 		t.Errorf("the attached index is item %d", i)

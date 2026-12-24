@@ -53,7 +53,7 @@ const (
 	ScriptedTrigger                 ScriptedKind = "trigger"
 	ScriptedForeignKey              ScriptedKind = "foreign key"
 	ScriptedPolicy                  ScriptedKind = "policy"
-	ScriptedDefaultPrivileges       ScriptedKind = "default privileges" // database-wide ALTER DEFAULT PRIVILEGES
+	ScriptedDefaultPrivileges       ScriptedKind = "default privileges" // ALTER DEFAULT PRIVILEGES, the database's and the schemas'
 	ScriptedEventTrigger            ScriptedKind = "event trigger"
 )
 
@@ -197,7 +197,7 @@ func (sc *Scripter) ScriptDatabaseObjects(ctx context.Context, o ObjectScriptOpt
 //     table's too), foreign keys and policies, each its own object, so a
 //     loop through them (two tables' keys naming each other, a trigger's
 //     function reading another table) needs no repair;
-//  3. with IncludePrivileges, the database-wide default privileges; last,
+//  3. with IncludePrivileges, the default privileges; last,
 //     event triggers, which would otherwise fire on the script's own DDL.
 //
 // A loop pg_depend records is repaired as pg_dump repairs it (base types
@@ -439,7 +439,7 @@ func (b *dbScript) collectSchemas() error {
 			continue
 		}
 		b.put(s.Address(), item(ScriptedSchema, rankSchema, "", s.Name, s.Name, "schema "+pgsql.QuoteIdent(s.Name),
-			func() (string, error) { return scr.ScriptSchema(ctx, s.Name) }))
+			func() (string, error) { return scr.scriptSchema(ctx, s.Name, false) }))
 	}
 	return nil
 }
@@ -448,7 +448,7 @@ func (b *dbScript) collectSchemas() error {
 // template1 since PostgreSQL 15: owned by pg_database_owner, which alone
 // has CREATE, USAGE for PUBLIC, the standard comment.
 func publicUnchanged(s *Schema) bool {
-	if s.Owner != "pg_database_owner" || s.Comment != "standard public schema" || len(s.DefaultPrivileges) > 0 {
+	if s.Owner != "pg_database_owner" || s.Comment != "standard public schema" {
 		return false
 	}
 	want := []PrivilegeGrant{
@@ -752,6 +752,13 @@ func (b *dbScript) addTable(p *tableParts) {
 		if x.Parent.Name != "" {
 			continue
 		}
+		if failedIndex(x, t.Kind == RelationPartitionedTable) {
+			b.part(i, x.Address(), ScriptedIndex, rankIndex, t.Schema, t.Name, x.Name, "index "+pgsql.QualifiedName(t.Schema, x.Name),
+				func() (string, error) {
+					return "", unsupportedf("pgmo: script index %s: it is invalid, left by a CREATE INDEX CONCURRENTLY that failed", pgsql.QualifiedName(t.Schema, x.Name))
+				})
+			continue
+		}
 		stmts := sc.indexStatements([]*Index{x}, rel, t.Kind == RelationPartitionedTable)
 		stmts = append(stmts, indexStatistics(x, o.name(t.Schema, x.Name))...)
 		if c := o.comment("INDEX "+o.name(t.Schema, x.Name), x.Comment); c != "" {
@@ -763,17 +770,7 @@ func (b *dbScript) addTable(p *tableParts) {
 		b.part(i, x.Address(), ScriptedIndex, rankIndex, t.Schema, t.Name, x.Name,
 			"index "+pgsql.QualifiedName(t.Schema, x.Name), statements(stmts...))
 	}
-	for _, s := range p.statistics {
-		if s.IsExtensionMember() {
-			continue
-		}
-		one := []*StatisticsObject{s}
-		it := item(ScriptedStatisticsObject, rankStatistics, s.Schema, s.Name, s.Name,
-			"statistics object "+pgsql.QualifiedName(s.Schema, s.Name),
-			statements(append(o.relationStatistics(one, t.Schema), o.relationStatisticsTail(one, t.Schema)...)...))
-		it.obj.Table, it.path = t.Name, t.Schema
-		b.g.add(b.put(ObjectAddress{Catalog: "pg_statistic_ext", OID: s.OID}, it), i, nil)
-	}
+	b.addStatistics(i, t.Schema, t.Name, p.statistics)
 	for _, r := range p.rules {
 		rname := pgsql.QuoteIdent(r.Name)
 		b.part(i, ObjectAddress{Catalog: "pg_rewrite", OID: r.OID}, ScriptedRule, rankRule, t.Schema, t.Name, r.Name,
@@ -785,6 +782,23 @@ func (b *dbScript) addTable(p *tableParts) {
 		pname := pgsql.QuoteIdent(pol.Name)
 		b.part(i, pol.Address(), ScriptedPolicy, rankPolicy, t.Schema, t.Name, pol.Name, "policy "+pname+" on "+qrel,
 			statements(policyCreate(pol, rel), o.comment("POLICY "+pname+" ON "+rel, pol.Comment)))
+	}
+}
+
+// addStatistics adds an item for each statistics object on the relation item
+// rel but an extension's members.
+func (b *dbScript) addStatistics(rel int, schema, table string, stats []*StatisticsObject) {
+	o := b.sc.opts
+	for _, s := range stats {
+		if s.IsExtensionMember() {
+			continue
+		}
+		one := []*StatisticsObject{s}
+		it := item(ScriptedStatisticsObject, rankStatistics, s.Schema, s.Name, s.Name,
+			"statistics object "+pgsql.QualifiedName(s.Schema, s.Name),
+			statements(append(o.relationStatistics(one, schema), o.relationStatisticsTail(one, schema)...)...))
+		it.obj.Table, it.path = table, schema
+		b.g.add(b.put(ObjectAddress{Catalog: "pg_statistic_ext", OID: s.OID}, it), rel, nil)
 	}
 }
 
@@ -952,7 +966,8 @@ func (b *dbScript) addView(p *viewParts) {
 }
 
 // collectForeignData: foreign data wrappers, servers, user mappings and
-// foreign tables (a foreign table's triggers items of their own).
+// foreign tables (a foreign table's triggers and statistics objects items of
+// their own).
 func (b *dbScript) collectForeignData() error {
 	ctx, d, sc := b.ctx, b.sc.db, b.sc
 	fdws, err := d.ForeignDataWrappers(ctx, userObjects())
@@ -1011,16 +1026,17 @@ func (b *dbScript) collectForeignData() error {
 			return err
 		}
 		own := *p
-		own.triggers = nil
+		own.triggers, own.statistics = nil, nil
 		i := b.put(f.Address(), item(ScriptedForeignTable, rankTable+1, f.Schema, f.Name, f.Name,
 			"foreign table "+pgsql.QualifiedName(f.Schema, f.Name),
 			func() (string, error) { return sc.foreignTableScript(&own) }))
+		b.addStatistics(i, f.Schema, f.Name, p.statistics)
 		b.addTriggers(i, f.Schema, f.Name, sc.opts.name(f.Schema, f.Name), p.triggers)
 	}
 	return nil
 }
 
-// collectLate: the database-wide default privileges and event triggers.
+// collectLate: the default privileges and event triggers.
 func (b *dbScript) collectLate() error {
 	ctx, d, sc := b.ctx, b.sc.db, b.sc
 	if sc.opts.IncludePrivileges {
@@ -1028,14 +1044,9 @@ func (b *dbScript) collectLate() error {
 		if err != nil {
 			return err
 		}
-		var global []DefaultPrivileges
-		for _, e := range all {
-			if e.Schema == "" {
-				global = append(global, e)
-			}
-		}
-		if len(global) > 0 {
-			stmts, err := defaultPrivilegeStatements(global, d.server.version)
+		all = slices.DeleteFunc(all, func(e DefaultPrivileges) bool { return IsSystemSchema(e.Schema) })
+		if len(all) > 0 {
+			stmts, err := defaultPrivilegeStatements(all, d.server.version)
 			if err != nil {
 				return fmt.Errorf("pgmo: script the default privileges of database %q: %w", d.Name, err)
 			}
@@ -1122,6 +1133,13 @@ func (b *dbScript) link(edges []orderEdgeRow) error {
 				it.unscripted = append(it.unscripted, b.root(e.ref))
 			}
 			continue
+		}
+		// A partition's copy of a key is made with the partition, so the
+		// partitioned table whose CREATE writes the key needs no partition.
+		if p, ok := b.parts[e.obj]; ok && b.g.items[from].table != nil {
+			if own, ok := b.byAddr[p.owner]; ok && own == to {
+				continue
+			}
 		}
 		out = append(out, edge{from, to, part})
 		has[[2]int{from, to}] = true
