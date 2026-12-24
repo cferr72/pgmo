@@ -397,8 +397,9 @@ func TestTableConstraints(t *testing.T) {
 			t.Errorf("%s: Constraints =\n%+v\n%+v\nwant\n%+v", c.version, cons[0], cons[1], want)
 		}
 		last := lastQuery(other)
-		if !strings.Contains(last.Text, c.want) || !strings.Contains(last.Text, "WHERE co.conrelid = $1 AND co.contype <> 't'\nORDER BY co.conname") {
-			t.Errorf("%s: no %q, or constraint triggers read:\n%s", c.version, c.want, last.Text)
+		if !strings.Contains(last.Text, c.want) || !strings.Contains(last.Text, "WHERE co.conrelid = $1 AND co.contype <> 't'\n") ||
+			!strings.Contains(last.Text, "pco.oid = co.conparentid AND pco.conrelid = co.conrelid)\nORDER BY co.conname") {
+			t.Errorf("%s: no %q, or constraint triggers or a key's copies read:\n%s", c.version, c.want, last.Text)
 		}
 	}
 	if n := reflect.TypeFor[pgmo.Constraint]().NumField(); n != 20 {

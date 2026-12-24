@@ -175,10 +175,15 @@ func constraintColumns(keys, rel string) string {
 }
 
 // constraintsQuery reads the constraints of the table $1 but its
-// constraint triggers, by name, for a server at num.
+// constraint triggers, by name, for a server at num. A key to a partitioned
+// table has a copy on the same table for each partition of the one it
+// references (conparentid), which the server keeps for itself and refuses to
+// drop: it is left out. A partition's copy of its parent's key, whose parent
+// is on another table, is kept.
 func constraintsQuery(num int) string {
 	return constraintSelect(num) + `
 WHERE co.conrelid = $1 AND co.contype <> 't'
+	AND NOT EXISTS (SELECT FROM pg_catalog.pg_constraint pco WHERE pco.oid = co.conparentid AND pco.conrelid = co.conrelid)
 ORDER BY co.conname`
 }
 
@@ -244,8 +249,10 @@ func scanConstraint(scan func(...any) error) (*Constraint, error) {
 }
 
 // Constraints reads the table's constraints by name: keys, checks,
-// exclusions and, from 18, NOT NULL constraints. Constraint triggers are on
-// Table.Triggers. A TableRef is refused (ErrHandleNotLoaded).
+// exclusions and, from 18, NOT NULL constraints. A foreign key to a
+// partitioned table is one constraint, without the server's copies for that
+// table's partitions. Constraint triggers are on Table.Triggers. A TableRef
+// is refused (ErrHandleNotLoaded).
 func (t *Table) Constraints(ctx context.Context) ([]*Constraint, error) {
 	if err := t.requireLoaded("list constraints of table"); err != nil {
 		return nil, err
