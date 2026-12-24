@@ -354,8 +354,10 @@ func TestParameterSettingValues(t *testing.T) {
 		// Not list-quoted: one value, whatever it holds.
 		{"DateStyle", "ISO, MDY", []string{"ISO, MDY"}},
 		{"work_mem", "64MB", []string{"64MB"}},
-		{"Search_Path", `"a", b`, []string{`"a", b`}},
+		{"myext.Opt", `"a", b`, []string{`"a", b`}},
 		{"myext.opt", `"a", b`, []string{`"a", b`}},
+		// As typed, before the server folds the name.
+		{"Search_Path", `"a", b`, []string{"a", "b"}},
 		// List-quoted, but not splitting: the stored text as one value.
 		{"search_path", "", []string{""}},
 		{"search_path", "   ", []string{"   "}},

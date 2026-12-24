@@ -468,9 +468,10 @@ var listQuoteParameters = map[string]bool{
 // is split into its elements, unquoted, as pg_dump splits it (SplitGUCList).
 // Any other parameter is its one Value: the server parses a list such as
 // DateStyle's 'ISO, MDY' from the one literal. A list-quoted value that does
-// not split — malformed, or empty — is its one Value too.
+// not split — malformed, or empty — is its one Value too. The name is matched as
+// the server matches it, whatever its case.
 func (p ParameterSetting) Values() []string {
-	if listQuoteParameters[p.Name] {
+	if listQuoteParameters[foldSettingName(p.Name)] {
 		if elems, ok := splitGUCList(p.Value); ok && len(elems) > 0 {
 			return elems
 		}
