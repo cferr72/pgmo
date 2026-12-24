@@ -2242,8 +2242,11 @@ func sweepScripter(sw *sweep, db *Database) {
 		if parent < 0 || child < 0 || key < max(parent, child) {
 			return fmt.Errorf("app.parent at %d, app.child at %d, its foreign key at %d: want both tables before the key", parent, child, key)
 		}
+		if at(ScriptedUnsupported, "publication sweep_pub") < 0 {
+			return errors.New("no note for the publication")
+		}
 		for _, o := range r.Objects {
-			if o.Note != "" {
+			if o.Note != "" && o.Kind != ScriptedUnsupported {
 				return fmt.Errorf("%s not scripted: %s", o.Label, o.Note)
 			}
 		}

@@ -2,6 +2,7 @@ package pgmo
 
 import (
 	"context"
+	"slices"
 	"strings"
 
 	"github.com/radix29/pgmo/pgsql"
@@ -39,6 +40,13 @@ func (sc *Scripter) scriptSchema(ctx context.Context, name string, defaults bool
 			t.add("CREATE SCHEMA" + o.ifNotExists() + " " + sname)
 			t.add(o.owner("SCHEMA", sname, s.Owner))
 			t.add(o.comment("SCHEMA "+sname, s.Comment))
+			if s.Name == "public" && o.IncludePrivileges && !slices.ContainsFunc(s.Privileges, func(g PrivilegeGrant) bool {
+				return g.IsPublic() && g.Privilege == PrivilegeUsage
+			}) {
+				// CREATE DATABASE's public schema grants PUBLIC USAGE, which no
+				// other schema starts with.
+				t.add("REVOKE ALL ON SCHEMA " + sname + " FROM " + roleSpec(""))
+			}
 			t.add(o.privileges("SCHEMA "+sname, SecurableSchema, s.Owner, s.Privileges, s.PrivilegesDefault, sc.db.server.version)...)
 			if o.IncludePrivileges && defaults {
 				stmts, err := defaultPrivilegeStatements(s.DefaultPrivileges, sc.db.server.version)
@@ -53,13 +61,22 @@ func (sc *Scripter) scriptSchema(ctx context.Context, name string, defaults bool
 }
 
 // ScriptExtension scripts the extension name: CREATE EXTENSION with the
-// schema and version it is installed at, and its comment. Its members are
-// the extension's script's, and their DDL is never written. An extension
+// schema and version it is installed at, its comment, and what was granted and
+// revoked on its members since (scripter_init_privs.go). The members are the
+// extension's script's, and their DDL is never written. An extension
 // has no OWNER TO: the role running CREATE EXTENSION owns it.
 func (sc *Scripter) ScriptExtension(ctx context.Context, name string) (string, error) {
 	op := "script extension " + pgsql.QuoteIdent(name)
+	var privileges []string
 	return scriptOf(ctx, sc.in(""), func(ctx context.Context) (*Extension, error) {
-		return sc.db.ExtensionByName(ctx, name)
+		e, err := sc.db.ExtensionByName(ctx, name)
+		if err != nil {
+			return nil, err
+		}
+		if sc.opts.Verb != ScriptDrop {
+			privileges, err = sc.changedPrivileges(ctx, e.OID)
+		}
+		return e, err
 	}, func(e *Extension) (string, error) {
 		o := sc.opts
 		ename := pgsql.QuoteIdent(e.Name)
@@ -73,6 +90,7 @@ func (sc *Scripter) ScriptExtension(ctx context.Context, name string) (string, e
 			}
 			s.add(stmt)
 			s.add(o.comment("EXTENSION "+ename, e.Comment))
+			s.add(privileges...)
 			return nil
 		})
 	})

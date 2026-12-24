@@ -85,6 +85,12 @@ writes only with options or providers the lab lacks (security labels). Known gap
   SESSION AUTHORIZATION); nor is a membership's `GRANTED BY`: several
   grantors' grants of one role to one member are written as one, with the
   union of their options.
+- **`DEPENDS ON EXTENSION`** and what was granted or revoked on initdb's
+  objects are in the whole-database script alone, not in an object's own.
+- **An attached partition whose columns are in another order** than its
+  parent's comes back in the parent's order: `PARTITION OF` has no other.
+- **An invalid partitioned index** (`CREATE INDEX … ON ONLY` with partitions
+  not attached) comes back valid, built on every partition.
 - **Database-wide default privileges** (`ALTER DEFAULT PRIVILEGES` without
   `IN SCHEMA`) are in no single-object script: P5.3's whole-database
   script writes them (`ScriptedDefaultPrivileges`),
@@ -118,8 +124,8 @@ at the object named:
 
 - **Only CREATE.** No DROP (reverse order) or DROP AND CREATE form.
 - **Not scripted**: operator classes and families, access methods,
-  conversions, transforms, publications, subscriptions, security labels —
-  an object needing one is a note, as is everything needing that; the
+  conversions, transforms, publications, subscriptions (each a note, as is an
+  object needing one and everything needing that), security labels; the
   database's own comment, ACL and settings (`ScriptDatabase`), roles and
   tablespaces (`ServerScripter`). A dropped `public` schema is not
   restated: the replay's database has one.

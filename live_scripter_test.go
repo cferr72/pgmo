@@ -771,12 +771,18 @@ func TestLiveScriptDatabaseObjects(t *testing.T) {
 	}
 	var notes []string
 	for _, o := range before.Objects {
-		if o.Note != "" {
+		if o.Note != "" && o.Kind != ScriptedUnsupported {
 			notes = append(notes, o.Label+": "+o.Note)
 		}
 	}
 	if len(notes) != 1 || !strings.Contains(notes[0], `index "S s".oc_a: `) || !strings.Contains(notes[0], "int_hash") {
 		t.Errorf("notes = %q, want the index on the operator class alone", notes)
+	}
+	// The class itself too, and the family made with it: a note each.
+	for _, label := range []string{`operator class "S s".int_hash for access method hash`, `operator family "S s".int_hash for access method hash`} {
+		if i := idx(label); i < 0 || before.Objects[i].Kind != ScriptedUnsupported || before.Objects[i].Note == "" {
+			t.Errorf("no note for %s", label)
+		}
 	}
 	for _, c := range []struct{ first, then string }{
 		{"shell type \"S s\".bt", "function \"S s\".bt_in(cstring)"},

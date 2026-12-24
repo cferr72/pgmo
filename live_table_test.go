@@ -259,7 +259,7 @@ func TestLiveTables(t *testing.T) {
 		wantCols[i].DefaultStorage = wantCols[i].Storage
 	}
 	wantCols[0].IdentitySequence = &IdentitySequence{ObjectName: ObjectName{"app", "parent_id_seq"}, DataType: "integer",
-		Start: 1, Increment: 1, MinValue: 1, MaxValue: 2147483647, Cache: 1,
+		Start: 1, Increment: 1, MinValue: 1, MaxValue: 2147483647, Cache: 1, Persistence: PersistencePermanent,
 		Privileges: []PrivilegeGrant{grant(connected, connected, PrivilegeSelect), grant(connected, connected, PrivilegeUpdate), grant(connected, connected, PrivilegeUsage)}, PrivilegesDefault: true}
 	wantCols[5].DefaultStorage, wantCols[5].Compression = StorageExtended, CompressionPGLZ
 	wantCols[5].Options = []ParameterSetting{{"n_distinct", "7"}}

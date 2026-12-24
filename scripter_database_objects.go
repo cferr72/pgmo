@@ -54,7 +54,9 @@ const (
 	ScriptedForeignKey              ScriptedKind = "foreign key"
 	ScriptedPolicy                  ScriptedKind = "policy"
 	ScriptedDefaultPrivileges       ScriptedKind = "default privileges" // ALTER DEFAULT PRIVILEGES, the database's and the schemas'
+	ScriptedSystemPrivileges        ScriptedKind = "system privileges"  // GRANT and REVOKE run on what initdb created
 	ScriptedEventTrigger            ScriptedKind = "event trigger"
+	ScriptedUnsupported             ScriptedKind = "unsupported object" // a Note alone: an object of a kind pgmo does not script
 )
 
 // The ranks break ties between items ready together, in pg_dump's order of
@@ -86,7 +88,9 @@ const (
 	rankForeignKey
 	rankPolicy
 	rankDefaultPrivileges
+	rankSystemPrivileges
 	rankEventTrigger
+	rankUnsupported
 )
 
 // ScriptedObject is one object's script within a database script.
@@ -197,7 +201,9 @@ func (sc *Scripter) ScriptDatabaseObjects(ctx context.Context, o ObjectScriptOpt
 //     table's too), foreign keys and policies, each its own object, so a
 //     loop through them (two tables' keys naming each other, a trigger's
 //     function reading another table) needs no repair;
-//  3. with IncludePrivileges, the default privileges; last,
+//  3. with IncludePrivileges, the default privileges and what was granted
+//     and revoked on initdb's objects (an extension's members' is with its
+//     CREATE EXTENSION); last,
 //     event triggers, which would otherwise fire on the script's own DDL.
 //
 // A loop pg_depend records is repaired as pg_dump repairs it (base types
@@ -213,7 +219,7 @@ func (sc *Scripter) ScriptDatabaseObjects(ctx context.Context, o ObjectScriptOpt
 // An object that cannot be scripted (ErrUnsupported) is a comment with its
 // Note set, and so is everything needing it, transitively, as is an object
 // needing one pgmo does not script — an operator class, an access method, a
-// publication. Not scripted: the database itself (ScriptDatabase), roles
+// publication — and each of those itself (ScriptedUnsupported). Not scripted: the database itself (ScriptDatabase), roles
 // and tablespaces (ServerScripter: the script names them as owners and
 // grantees), system objects and extension members (CREATE EXTENSION makes
 // them), data, a sequence's current value, a dropped public schema. The
@@ -238,6 +244,11 @@ func (sc *Scripter) ScriptDatabaseObjectList(ctx context.Context, o ObjectScript
 		if err := b.collect(); err != nil {
 			return err
 		}
+		onExtensions, err := sc.db.extensionDependencies(ctx)
+		if err != nil {
+			return err
+		}
+		b.dependOnExtensions(onExtensions)
 		if err := b.link(edges); err != nil {
 			return err
 		}
@@ -261,6 +272,9 @@ type dbItem struct {
 	// rendered under: its own, but a statistics object's is its table's.
 	path string
 	gen  func() (string, error)
+	// after is written after gen's SQL: DEPENDS ON EXTENSION, which only a
+	// whole-database script restates.
+	after []string
 	// table, domain and view are a table's, a domain's and a view's own
 	// item's: what a loop can detach from it, and has. An item with none of
 	// them has no detachable part.
@@ -1036,7 +1050,9 @@ func (b *dbScript) collectForeignData() error {
 	return nil
 }
 
-// collectLate: the default privileges and event triggers.
+// collectLate: the default privileges, the privileges changed on initdb's
+// objects, event triggers, and a note for each object of a kind pgmo does not
+// script.
 func (b *dbScript) collectLate() error {
 	ctx, d, sc := b.ctx, b.sc.db, b.sc
 	if sc.opts.IncludePrivileges {
@@ -1054,6 +1070,14 @@ func (b *dbScript) collectLate() error {
 				"default privileges", statements(stmts...)))
 		}
 	}
+	changed, err := sc.changedPrivileges(ctx, 0)
+	if err != nil {
+		return err
+	}
+	if len(changed) > 0 {
+		b.put(ObjectAddress{}, item(ScriptedSystemPrivileges, rankSystemPrivileges, "", "", "",
+			"system privileges", statements(changed...)))
+	}
 	evts, err := d.EventTriggers(ctx, userObjects())
 	if err != nil {
 		return err
@@ -1065,7 +1089,53 @@ func (b *dbScript) collectLate() error {
 		b.put(e.Address(), item(ScriptedEventTrigger, rankEventTrigger, "", e.Name, e.Name, "event trigger "+pgsql.QuoteIdent(e.Name),
 			func() (string, error) { return sc.ScriptEventTrigger(ctx, e.Name) }))
 	}
+	others, err := d.unscriptedObjects(ctx)
+	if err != nil {
+		return err
+	}
+	for _, what := range others {
+		b.put(ObjectAddress{}, item(ScriptedUnsupported, rankUnsupported, "", what, what, what, func() (string, error) {
+			return "", unsupportedf("pgmo: script %s: pgmo does not script its kind", what)
+		}))
+	}
 	return nil
+}
+
+// dependOnExtensions restates each ALTER … DEPENDS ON EXTENSION with the item
+// creating its object. An index or trigger no item of its own creates (a
+// constraint's index, a partition's copy) gets one, after what makes it.
+func (b *dbScript) dependOnExtensions(deps []extensionDependency) {
+	for _, x := range deps {
+		if i, ok := b.byAddr[x.obj]; ok {
+			b.g.items[i].after = append(b.g.items[i].after, x.statement)
+			continue
+		}
+		part, ok := b.parts[x.obj]
+		if !ok {
+			continue
+		}
+		rel, ok := b.byAddr[part.owner]
+		if !ok {
+			continue
+		}
+		kind, rank := ScriptedIndex, rankIndex
+		if x.obj.Catalog == "pg_trigger" {
+			kind, rank = ScriptedTrigger, rankTrigger
+		}
+		table := b.g.items[rel].obj
+		it := item(kind, rank, table.Schema, x.name, table.Name+"\x00"+x.name,
+			string(kind)+" "+pgsql.QuoteIdent(x.name)+" on "+pgsql.QualifiedName(table.Schema, table.Name), statements(x.statement))
+		it.obj.Table = table.Name
+		maker, _, made := b.node(x.obj)
+		i := b.put(ObjectAddress{}, it)
+		b.g.add(i, rel, nil)
+		if made && maker != rel {
+			b.g.add(i, maker, nil)
+		}
+		if ext, ok := b.byAddr[x.extension]; ok {
+			b.g.add(i, ext, nil)
+		}
+	}
 }
 
 // ------------------------------------------------------------
@@ -1235,6 +1305,10 @@ func (b *dbScript) script(order []int) ([]ScriptedObject, error) {
 		var sql string
 		if err == nil {
 			sql, err = it.gen()
+		}
+		if err == nil && len(it.after) > 0 {
+			more, _ := statements(it.after...)()
+			sql = strings.TrimSuffix(sql, "\n") + "\n\n" + more
 		}
 		if err != nil {
 			if !errors.Is(err, ErrUnsupported) {

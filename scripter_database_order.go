@@ -131,6 +131,93 @@ func (d *Database) readOrderGraph(ctx context.Context) ([]orderEdgeRow, []orderP
 	return edges, parts, nil
 }
 
+// extensionDependency is one ALTER … DEPENDS ON EXTENSION: obj is dropped with
+// the extension, though not its member.
+type extensionDependency struct {
+	obj, extension ObjectAddress
+	name           string // the object's own name, "" for one with none
+	statement      string
+}
+
+// extensionDependenciesQuery reads the 'x' edges of pg_depend, each with the
+// type and identity pg_identify_object gives its object: the latter names a
+// function, a materialized view, an index and a trigger ("t on s.r") as ALTER
+// does.
+const extensionDependenciesQuery = `SELECT oc.relname::pg_catalog.text, d.objid, d.refobjid, COALESCE(i.name, ''),
+	i.type, i.identity, e.extname::pg_catalog.text
+FROM pg_catalog.pg_depend d
+JOIN pg_catalog.pg_class oc ON oc.oid = d.classid
+JOIN pg_catalog.pg_extension e ON e.oid = d.refobjid
+CROSS JOIN LATERAL pg_catalog.pg_identify_object(d.classid, d.objid, 0) AS i
+WHERE d.deptype = 'x' AND d.refclassid = 'pg_catalog.pg_extension'::pg_catalog.regclass AND d.objid >= 16384
+ORDER BY 1, i.identity COLLATE pg_catalog."C"`
+
+// extensionDependents are the keywords ALTER takes for the types of object
+// that may depend on an extension, by pg_identify_object's name.
+var extensionDependents = map[string]string{
+	"function":          "FUNCTION",
+	"procedure":         "PROCEDURE",
+	"materialized view": "MATERIALIZED VIEW",
+	"index":             "INDEX",
+	"trigger":           "TRIGGER",
+}
+
+// extensionDependencies reads extensionDependenciesQuery, on the render
+// transaction ctx carries.
+func (d *Database) extensionDependencies(ctx context.Context) ([]extensionDependency, error) {
+	q, err := d.server.onDatabase(ctx, d.Name)
+	if err != nil {
+		return nil, err
+	}
+	return scanRows(ctx, q, fmt.Sprintf("read what depends on the extensions of database %q", d.Name),
+		func(scan func(...any) error) (extensionDependency, error) {
+			x := extensionDependency{extension: ObjectAddress{Catalog: "pg_extension"}}
+			var typ, identity, extension string
+			if err := scan(&x.obj.Catalog, &x.obj.OID, &x.extension.OID, &x.name, &typ, &identity, &extension); err != nil {
+				return x, err
+			}
+			keyword, ok := extensionDependents[typ]
+			if !ok {
+				return x, unsupportedf("pgmo: a %s that depends on extension %s", typ, pgsql.QuoteIdent(extension))
+			}
+			x.statement = "ALTER " + keyword + " " + identity + " DEPENDS ON EXTENSION " + pgsql.QuoteIdent(extension)
+			return x, nil
+		}, extensionDependenciesQuery)
+}
+
+// unscriptedObjectsQuery describes the user objects of the kinds pgmo reads
+// and scripts none of, but an extension's members. A publication's and a
+// subscription's are the ones of this database.
+const unscriptedObjectsQuery = `SELECT o.description
+FROM (SELECT u.cls, u.obj, pg_catalog.pg_describe_object(u.cls, u.obj, 0) AS description
+	FROM (SELECT 'pg_catalog.pg_am'::pg_catalog.regclass::pg_catalog.oid AS cls, am.oid AS obj FROM pg_catalog.pg_am am
+		UNION ALL SELECT 'pg_catalog.pg_conversion'::pg_catalog.regclass, cv.oid FROM pg_catalog.pg_conversion cv
+		UNION ALL SELECT 'pg_catalog.pg_opclass'::pg_catalog.regclass, oc.oid FROM pg_catalog.pg_opclass oc
+		UNION ALL SELECT 'pg_catalog.pg_opfamily'::pg_catalog.regclass, f.oid FROM pg_catalog.pg_opfamily f
+		UNION ALL SELECT 'pg_catalog.pg_publication'::pg_catalog.regclass, p.oid FROM pg_catalog.pg_publication p
+		UNION ALL SELECT 'pg_catalog.pg_subscription'::pg_catalog.regclass, s.oid FROM pg_catalog.pg_subscription s
+			JOIN pg_catalog.pg_database db ON db.oid = s.subdbid WHERE db.datname = pg_catalog.current_database()
+		UNION ALL SELECT 'pg_catalog.pg_transform'::pg_catalog.regclass, t.oid FROM pg_catalog.pg_transform t) AS u
+	WHERE u.obj >= 16384) AS o
+WHERE o.description IS NOT NULL AND NOT EXISTS (SELECT FROM pg_catalog.pg_depend d
+	WHERE d.classid = o.cls AND d.objid = o.obj AND d.objsubid = 0 AND d.deptype = 'e')
+ORDER BY o.description COLLATE pg_catalog."C"`
+
+// unscriptedObjects reads unscriptedObjectsQuery, on the render transaction
+// ctx carries.
+func (d *Database) unscriptedObjects(ctx context.Context) ([]string, error) {
+	q, err := d.server.onDatabase(ctx, d.Name)
+	if err != nil {
+		return nil, err
+	}
+	return scanRows(ctx, q, fmt.Sprintf("read what is not scripted of database %q", d.Name),
+		func(scan func(...any) error) (string, error) {
+			var s string
+			err := scan(&s)
+			return s, err
+		}, unscriptedObjectsQuery)
+}
+
 // describeObjectsQuery describes objects by catalog name and OID, in the
 // order given: what a note names an object pgmo does not script by.
 const describeObjectsQuery = `SELECT pg_catalog.pg_describe_object(c.oid, a.obj, 0)

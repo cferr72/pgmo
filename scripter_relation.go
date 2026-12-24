@@ -317,7 +317,7 @@ func (sc *Scripter) tableTail(p *tableParts, name string) []string {
 	for _, c := range p.columns {
 		stmts = append(stmts, o.comment("COLUMN "+name+"."+pgsql.QuoteIdent(c.Name), c.Comment))
 	}
-	seqComments, seqPrivileges := sc.identityStatements(p.columns, t.Owner, seqName)
+	seqComments, seqPrivileges := sc.identityStatements(p.columns, t.Persistence, t.Owner, seqName)
 	stmts = append(stmts, seqComments...)
 	for _, c := range p.constraints {
 		if c.IsLocal {
@@ -1073,7 +1073,7 @@ func (sc *Scripter) foreignTableScript(p *foreignTableParts) (string, error) {
 		for _, c := range p.columns {
 			s.add(o.comment("COLUMN "+fname+"."+pgsql.QuoteIdent(c.Name), c.Comment))
 		}
-		seqComments, seqPrivileges := sc.identityStatements(p.columns, f.Owner, seqName)
+		seqComments, seqPrivileges := sc.identityStatements(p.columns, PersistencePermanent, f.Owner, seqName)
 		s.add(seqComments...)
 		for _, c := range p.constraints {
 			if c.IsLocal {

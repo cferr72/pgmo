@@ -98,6 +98,10 @@ type IdentitySequence struct {
 	Cache     int64
 	Cycle     bool
 
+	// Persistence is the table's unless ALTER SEQUENCE … SET LOGGED or
+	// UNLOGGED changed it.
+	Persistence Persistence
+
 	// Privileges are the sequence's ACL, per grantee, in stored order; its
 	// owner is always the table's. One never set reads as the hard-wired
 	// default, the owner's every privilege (PrivilegesDefault).
@@ -224,7 +228,7 @@ var columnsQuery = `SELECT a.attnum::integer, a.attname::pg_catalog.text, a.attt
 	t.typstorage::pg_catalog.text, a.attcompression::pg_catalog.text, COALESCE(a.attoptions, '{}'),
 	sq.name IS NOT NULL, COALESCE(sq.schema, ''), COALESCE(sq.name, ''), COALESCE(sq.type, ''),
 	COALESCE(sq.seqstart, 0), COALESCE(sq.seqincrement, 0), COALESCE(sq.seqmin, 0), COALESCE(sq.seqmax, 0),
-	COALESCE(sq.seqcache, 0), COALESCE(sq.seqcycle, false),
+	COALESCE(sq.seqcache, 0), COALESCE(sq.seqcycle, false), COALESCE(sq.persistence, ''),
 	par.storage IS NOT NULL, COALESCE(par.def, ''), COALESCE(par.attnotnull, false),
 	COALESCE(par.storage, ''), COALESCE(par.compression, ''), COALESCE(par.generation, ''),
 	` + aclColumns("sp") + `, COALESCE(sq.acldefault, false), COALESCE(sq.comment, '')
@@ -237,7 +241,7 @@ LEFT JOIN pg_catalog.pg_collation co ON co.oid = a.attcollation
 LEFT JOIN pg_catalog.pg_namespace cn ON cn.oid = co.collnamespace
 LEFT JOIN LATERAL (SELECT sn.nspname::pg_catalog.text AS schema, sc.relname::pg_catalog.text AS name,
 		pg_catalog.format_type(s.seqtypid, NULL) AS type,
-		s.seqstart, s.seqincrement, s.seqmin, s.seqmax, s.seqcache, s.seqcycle,
+		s.seqstart, s.seqincrement, s.seqmin, s.seqmax, s.seqcache, s.seqcycle, sc.relpersistence::pg_catalog.text AS persistence,
 		COALESCE(sc.relacl, pg_catalog.acldefault('s', sc.relowner)) AS acl, sc.relacl IS NULL AS acldefault,
 		sd.description AS comment
 	FROM pg_catalog.pg_depend d
@@ -266,7 +270,7 @@ ORDER BY a.attnum`
 // scanColumn builds a *Column from one columnsQuery row.
 func scanColumn(scan func(...any) error) (*Column, error) {
 	c := &Column{}
-	var identity, generated, storage string
+	var identity, generated, storage, persistence string
 	var acl, seqACL privilegeArrays
 	var fdwOptions, options []string
 	var defaultStorage, compression, parStorage, parCompression string
@@ -278,7 +282,7 @@ func scanColumn(scan func(...any) error) (*Column, error) {
 		&storage, &c.StatisticsTarget, &c.IsLocal, &c.InheritCount}
 	dest = append(dest, acl.dest()...)
 	dest = append(dest, &fdwOptions, &c.Comment, &defaultStorage, &compression, &options,
-		&hasSequence, &seq.Schema, &seq.Name, &seq.DataType, &seq.Start, &seq.Increment, &seq.MinValue, &seq.MaxValue, &seq.Cache, &seq.Cycle,
+		&hasSequence, &seq.Schema, &seq.Name, &seq.DataType, &seq.Start, &seq.Increment, &seq.MinValue, &seq.MaxValue, &seq.Cache, &seq.Cycle, &persistence,
 		&hasParent, &par.Default, &par.NotNull, &parStorage, &parCompression, &par.GenerationExpression)
 	dest = append(dest, seqACL.dest()...)
 	dest = append(dest, &seq.PrivilegesDefault, &seq.Comment)
@@ -290,6 +294,7 @@ func scanColumn(scan func(...any) error) (*Column, error) {
 	c.FDWOptions, c.Options = parseSettings(fdwOptions), parseSettings(options)
 	var err error
 	if hasSequence {
+		seq.Persistence = Persistence(persistence)
 		if seq.Privileges, err = seqACL.all(); err != nil {
 			return nil, err
 		}

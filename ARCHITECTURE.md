@@ -2628,8 +2628,20 @@ only (`ErrInvalidRequest` for another verb, nothing sent).
   Default privileges, the schemas' too (with `IncludePrivileges`), and event
   triggers come last: set earlier they would add to the ACLs of the objects
   the script creates after them. An invalid index a failed `CREATE INDEX
-  CONCURRENTLY` left is a note. `public` (OID 2200) only when changed
+  CONCURRENTLY` left is a note, and so is every object of a kind pgmo does not
+  script (`unscriptedObjects`, `ScriptedUnsupported`). `public` (OID 2200) only when changed
   (`publicUnchanged`), always with `IF NOT EXISTS`.
+- **What initdb or an extension made** (`scripter_init_privs.go`): no DDL of it
+  is written, but a GRANT or REVOKE run on it since is, as pg_dump does: the
+  difference between its ACL and its starting one (`pg_init_privs`, else
+  `acldefault`; `startingACLs`). A member's follows its CREATE EXTENSION, in
+  `ScriptExtension` too; the rest is the `ScriptedSystemPrivileges` item.
+  `information_schema` is left out: initdb records no starting ACL of it.
+  `public` starts with USAGE for PUBLIC, so `scriptSchema` revokes it where
+  PUBLIC does not hold it.
+- **DEPENDS ON EXTENSION** (`extensionDependencies`, deptype `x`) follows the
+  item creating its object (`dbItem.after`); a constraint's index and a
+  partition's copy of a trigger get an item (`dependOnExtensions`).
 - **Edges** (`readOrderGraph`): every `pg_depend` row between objects ≥
   16384, plus each part's relation or domain (`pg_attrdef`,
   `pg_constraint`, `pg_index`, `pg_trigger`, `pg_rewrite`, `pg_policy`,
