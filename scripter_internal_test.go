@@ -453,6 +453,36 @@ func TestTriggerStatements(t *testing.T) {
 	}
 }
 
+// A view's triggers and rules are replaced with it under ScriptAlter: they
+// are there already, so a plain CREATE of one is refused.
+func TestViewScriptTriggersAndRules(t *testing.T) {
+	p := &viewParts{
+		view: &View{Schema: "s", Name: "v", Definition: " SELECT 1 AS a;"},
+		triggers: []*Trigger{{Name: "tr", Definition: "CREATE TRIGGER tr INSTEAD OF INSERT ON s.v FOR EACH ROW EXECUTE FUNCTION s.f()",
+			Enabled: TriggerEnabledOrigin}},
+		rules: []*Rule{{Name: "r", Definition: "CREATE RULE r AS ON DELETE TO s.v DO INSTEAD NOTHING;", Enabled: TriggerEnabledOrigin}},
+	}
+	for _, tc := range []struct {
+		verb   ScriptVerb
+		create string
+	}{
+		{ScriptCreate, "CREATE "},
+		{ScriptAlter, "CREATE OR REPLACE "},
+	} {
+		sc := &Scripter{db: &Database{server: &Server{}}, opts: ScriptOptions{Verb: tc.verb, SchemaQualify: true}}
+		got, err := sc.viewScript(p)
+		if err != nil {
+			t.Fatal(err)
+		}
+		want := tc.create + "VIEW s.v AS\nSELECT 1 AS a;\n\n" +
+			tc.create + "TRIGGER tr INSTEAD OF INSERT ON s.v FOR EACH ROW EXECUTE FUNCTION s.f();\n\n" +
+			tc.create + "RULE r AS ON DELETE TO s.v DO INSTEAD NOTHING;\n"
+		if got != want {
+			t.Errorf("verb %d: got\n%s\nwant\n%s", int(tc.verb), got, want)
+		}
+	}
+}
+
 // A table's own constraints are written inside CREATE TABLE but foreign
 // keys, NOT VALID ones and 18's NOT NULL rows; an inherited one never.
 func TestInlineConstraint(t *testing.T) {
