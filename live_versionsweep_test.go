@@ -2024,7 +2024,7 @@ func sweepRoutineFamilies(sw *sweep, db *Database) {
 	})
 	sw.call("Database.ProcedureByName(app.p)", func(ctx context.Context) error {
 		p, err := db.ProcedureByName(ctx, "app", "p", nil)
-		if err == nil && (p.Signature() != "app.p(integer)" || len(p.Arguments) != 1 || p.Arguments[0].Mode != ArgumentInOut) {
+		if err == nil && (p.Signature() != "app.p(INOUT integer)" || len(p.Arguments) != 1 || p.Arguments[0].Mode != ArgumentInOut) {
 			err = fmt.Errorf("%+v: want app.p(INOUT a integer)", p)
 		}
 		return err
@@ -2087,7 +2087,7 @@ func sweepRoutines(sw *sweep) {
 		kind RoutineKind
 		sig  string
 	}{
-		{"p", RoutineProcedure, "app.p(integer)"},
+		{"p", RoutineProcedure, "app.p(INOUT integer)"},
 		{"ag", RoutineAggregate, "app.ag()"}, // ag(*): Signature is the ROUTINE form (identity.go)
 	} {
 		sw.call("routineByName(app."+c.name+")", func(ctx context.Context) error {

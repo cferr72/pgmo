@@ -68,16 +68,16 @@ func TestRoutineByNameFillsEveryField(t *testing.T) {
 	}
 }
 
-// A procedure's OUT arguments are in its Signature, in their places.
+// A procedure's Signature has every argument with its mode.
 func TestProcedureSignature(t *testing.T) {
 	f := pgmotest.New(t)
 	f.On("FROM pg_catalog.pg_proc", routineRows([]any{uint32(17280), "idt", "p", "p", []uint32{23, 1009}, []string{"integer", "text[]"},
-		[]string{"integer", "OUT text", "text[]"}, "a integer, OUT b text, c text[]"}))
+		[]string{"IN integer", "OUT text", "IN text[]"}, "a integer, OUT b text, c text[]"}))
 	got, err := pgmo.RoutineByName(t.Context(), f.Server().Querier(), "idt", "p", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if sig := got.Signature(); sig != "idt.p(integer, OUT text, text[])" || !slices.Equal(got.ArgumentTypeNames, []string{"integer", "text[]"}) {
+	if sig := got.Signature(); sig != "idt.p(IN integer, OUT text, IN text[])" || !slices.Equal(got.ArgumentTypeNames, []string{"integer", "text[]"}) {
 		t.Errorf("Signature %q, ArgumentTypeNames %q", sig, got.ArgumentTypeNames)
 	}
 }

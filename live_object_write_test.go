@@ -695,6 +695,8 @@ func (l *liveObjectWrites) routines() {
 	}
 	l.ok("overload comment", out.SetComment(ctx, "out"))
 	l.ok("overload grant", d.ApplyPrivileges(ctx, out.Securable(), PrivilegeChange{Action: ActionGrant, Privileges: []Privilege{PrivilegeExecute}, Grantees: []string{l.own}}))
+	l.ok("the other's comment", in.SetComment(ctx, "in"))
+	l.ok("the other's owner", in.SetOwner(ctx, l.own))
 	handle := d.ProcedureRef(liveObjSchema, "ov", out.SignatureArguments())
 	l.ok("overload owner by handle", handle.SetOwner(ctx, l.own))
 	l.ok("overload drop by handle", handle.Drop(ctx, DropOptions{}))

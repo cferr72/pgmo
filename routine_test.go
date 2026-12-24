@@ -169,7 +169,7 @@ func TestRoutineFamiliesByNameFillEveryField(t *testing.T) {
 		Privileges:        []pgmo.PrivilegeGrant{{Grantee: "own", Grantor: "own", Privilege: pgmo.PrivilegeExecute}},
 		PrivilegesDefault: true, Comment: "the p",
 	}
-	wantProcedure.SetSignatureArguments([]string{"integer", "OUT text"})
+	wantProcedure.SetSignatureArguments([]string{"INOUT integer", "OUT text"})
 	gp := *p
 	gp.SetDatabase(nil)
 	if !reflect.DeepEqual(gp, wantProcedure) {
@@ -261,7 +261,7 @@ func TestRoutineFamiliesByNameFillEveryField(t *testing.T) {
 	for what, sig := range map[string]string{
 		"function": fn.Signature(), "procedure": p.Signature(), "aggregate": a.Signature(),
 	} {
-		want := map[string]string{"function": "app.f(integer, app.mood[])", "procedure": "app.p(integer, OUT text)",
+		want := map[string]string{"function": "app.f(integer, app.mood[])", "procedure": "app.p(INOUT integer, OUT text)",
 			"aggregate": "app.ag(double precision, anyelement)"}[what]
 		if sig != want {
 			t.Errorf("%s Signature() = %q, want %q", what, sig, want)
@@ -413,7 +413,7 @@ func TestRoutineFamilyOverloads(t *testing.T) {
 		name := c.row[2].(string)
 		err := c.read(t.Context(), d, "app", name, nil)
 		if !errors.Is(err, pgmo.ErrAmbiguous) || !strings.HasPrefix(err.Error(), "pgmo: read "+c.what+" app."+name+" of database ") ||
-			!strings.Contains(err.Error(), "2 overloads (app."+name+"(") || !strings.Contains(err.Error(), "; app."+name+"(text") ||
+			!strings.Contains(err.Error(), "2 overloads (app."+name+"(") || !strings.Contains(strings.ReplaceAll(err.Error(), "INOUT ", ""), "; app."+name+"(text") ||
 			strings.Count(err.Error(), "pgmo: ") != 1 {
 			t.Errorf("%s, overloaded: err = %v, want ErrAmbiguous naming both", c.what, err)
 		}
