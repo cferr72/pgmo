@@ -1,7 +1,9 @@
 package pgmo_test
 
 import (
+	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -339,6 +341,41 @@ func TestParseExplainUtility(t *testing.T) {
 	plans, err = pgmo.ParseExplainJSON([]byte(`["CREATE TABLE AS"]`))
 	if err != nil || len(plans) != 1 || plans[0].Utility != "CREATE TABLE AS" || plans[0].Plan != nil {
 		t.Errorf("a utility alone: %v %v", plans, err)
+	}
+}
+
+// An analyzed MERGE into a partitioned table: the server writes the node's
+// counts inside its "Target Tables" array (pg15 to pg18), which is not JSON.
+// They are read as the node's own, and the nodes below and after are kept.
+func TestParseExplainMergeTargets(t *testing.T) {
+	doc := `[{"Plan": {"Node Type": "ModifyTable", "Operation": "Merge", "Alias": "a \"[],: ",
+		"Target Tables": [{"Relation Name": "p1", "Alias": "p_1"}, {"Relation Name": "p2", "Alias": "p_2"},
+			"Tuples Inserted": 0, "Tuples Updated": 1, "Tuples Deleted": 2, "Tuples Skipped": 0],
+		"Plans": [{"Node Type": "Seq Scan", "Output": ["a", "b"]}]}, "Execution Time": 1.5}]`
+	plans, err := pgmo.ParseExplainJSON([]byte(doc))
+	if err != nil {
+		t.Fatal(err)
+	}
+	n := plans[0].Plan
+	targets, _ := n.Properties.Get("Target Tables")
+	if list, _ := targets.([]any); len(list) != 2 {
+		t.Errorf("target tables %v", targets)
+	}
+	if got, _ := n.Properties.Get("Tuples Deleted"); fmt.Sprint(got) != "2" {
+		t.Errorf("tuples deleted %v", got)
+	}
+	if len(n.Plans) != 1 || n.Plans[0].NodeType != "Seq Scan" || plans[0].ExecutionTime != 1500*time.Microsecond {
+		t.Errorf("the rest of the plan: %+v", plans[0])
+	}
+	if fixed := pgmo.RepairExplainJSON([]byte(doc)); !json.Valid(fixed) || len(fixed) != len(doc) {
+		t.Errorf("repaired: %s", fixed)
+	}
+	// Nothing else is made up for: a member in another array stays an error.
+	other := strings.Replace(doc, "Target Tables", "Other Tables", 1)
+	for _, bad := range []string{other, doc + "]", doc[:len(doc)-1]} {
+		if _, err := pgmo.ParseExplainJSON([]byte(bad)); !errors.Is(err, pgmo.ErrInvalidRequest) {
+			t.Errorf("%q: %v", bad, err)
+		}
 	}
 }
 
