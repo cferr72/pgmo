@@ -2286,6 +2286,15 @@ func sweepScripter(sw *sweep, db *Database) {
 		}
 		return nil
 	})
+	sw.call("Scripter.ScriptTable(app.parent)", func(ctx context.Context) error {
+		o := DefaultScriptOptions()
+		o.Verb = ScriptDropAndCreate
+		s, err := NewScripter(db, o).ScriptTable(ctx, "app", "parent")
+		if err == nil && !strings.HasPrefix(s, "DROP TABLE app.parent;\n") {
+			err = fmt.Errorf("script:\n%s", s)
+		}
+		return err
+	})
 	sw.call("Scripter.ScriptDatabaseObjects(describe)", func(ctx context.Context) error {
 		s, err := db.SchemaByName(ctx, "app")
 		if err != nil {

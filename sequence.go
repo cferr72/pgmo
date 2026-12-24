@@ -3,6 +3,7 @@ package pgmo
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/radix29/pgmo/pgsql"
 )
@@ -180,6 +181,22 @@ func (d *Database) Sequences(ctx context.Context, f ObjectFilter) ([]*Sequence, 
 		return scanSequence(d, scan)
 	}, sequenceSelect+where+`
 ORDER BY n.nspname, c.relname`, args...)
+}
+
+// ownedSequences reads the sequences the columns of the relation oid own by OWNED
+// BY, a serial column's among them, but no identity column's nor an
+// extension's member. name is the relation's, for an error.
+func (d *Database) ownedSequences(ctx context.Context, oid OID, name string) ([]*Sequence, error) {
+	q, err := d.server.onDatabase(ctx, d.Name)
+	if err != nil {
+		return nil, err
+	}
+	all, err := scanRows(ctx, q, "list the sequences "+name+" owns", func(scan func(...any) error) (*Sequence, error) {
+		return scanSequence(d, scan)
+	}, sequenceSelect+`
+	AND od.refobjid = $1 AND od.deptype = 'a'
+ORDER BY n.nspname, c.relname`, oid)
+	return slices.DeleteFunc(all, func(q *Sequence) bool { return q.IsExtensionMember() }), err
 }
 
 // SequenceByName reads the sequence schema.name — stored names, matched

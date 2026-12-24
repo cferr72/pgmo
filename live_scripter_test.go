@@ -380,8 +380,8 @@ func TestLiveScripter(t *testing.T) {
 	drop.Verb = ScriptDrop
 	drops := l.scriptAll(objs, drop)
 	for i := len(drops) - 1; i >= 0; i-- {
-		if strings.HasPrefix(drops[i], "-- ") {
-			continue // an extension member or an identity sequence: a note
+		if !strings.HasPrefix(drops[i], "DROP ") && !strings.Contains(drops[i], "\nDROP ") {
+			continue // an extension member or an identity sequence: a note alone
 		}
 		l.exec(l.conn, drops[i])
 	}

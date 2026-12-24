@@ -33,7 +33,7 @@ func (sc *Scripter) ScriptSequence(ctx context.Context, schema, name string) (st
 func (sc *Scripter) sequenceScript(q *Sequence, ownedBy bool) (string, error) {
 	o := sc.opts
 	op := "script sequence " + pgsql.QualifiedName(q.Schema, q.Name)
-	qname := o.name(q.Schema, q.Name)
+	qname := o.sequenceName(q.Schema, q)
 	if s, ok := o.member("sequence "+qname, q.Origin); ok {
 		return s, nil
 	}
@@ -44,38 +44,59 @@ func (sc *Scripter) sequenceScript(q *Sequence, ownedBy bool) (string, error) {
 		return s.String(), nil
 	}
 	return o.script(op, o.drop("SEQUENCE", qname), func(s *scriptText) error {
-		var b strings.Builder
-		b.WriteString("CREATE ")
-		switch q.Persistence {
-		case PersistenceUnlogged:
-			b.WriteString("UNLOGGED ")
-		case PersistenceTemporary:
-			b.WriteString("TEMPORARY ")
-			qname = pgsql.QuoteIdent(q.Name)
-		}
-		b.WriteString("SEQUENCE" + o.ifNotExists() + " " + qname)
-		if q.DataType != "" {
-			b.WriteString("\n    AS " + q.DataType)
-		}
-		b.WriteString("\n    START WITH " + strconv.FormatInt(q.Start, 10))
-		b.WriteString("\n    INCREMENT BY " + strconv.FormatInt(q.Increment, 10))
-		b.WriteString("\n    MINVALUE " + strconv.FormatInt(q.MinValue, 10))
-		b.WriteString("\n    MAXVALUE " + strconv.FormatInt(q.MaxValue, 10))
-		b.WriteString("\n    CACHE " + strconv.FormatInt(q.Cache, 10))
-		if q.Cycle {
-			b.WriteString("\n    CYCLE")
-		} else {
-			b.WriteString("\n    NO CYCLE")
-		}
-		s.add(b.String())
-		if ownedBy {
-			s.add(sequenceOwnedBy(qname, q))
-		}
-		s.add(o.owner("SEQUENCE", qname, q.Owner))
-		s.add(o.comment("SEQUENCE "+qname, q.Comment))
-		s.add(o.privileges("SEQUENCE "+qname, SecurableSequence, q.Owner, q.Privileges, q.PrivilegesDefault, sc.db.server.version)...)
+		s.add(sc.sequenceCreate(q, qname))
+		s.add(sc.sequenceTail(q, qname, ownedBy)...)
 		return nil
 	})
+}
+
+// sequenceName is q's name as a script of an object of schema path writes it:
+// bare for a temporary one, created in the session's own schema.
+func (o ScriptOptions) sequenceName(path string, q *Sequence) string {
+	if q.Persistence == PersistenceTemporary {
+		return pgsql.QuoteIdent(q.Name)
+	}
+	return o.nameIn(path, q.Schema, q.Name)
+}
+
+// sequenceCreate is CREATE SEQUENCE qname with every option of q stated.
+func (sc *Scripter) sequenceCreate(q *Sequence, qname string) string {
+	var b strings.Builder
+	b.WriteString("CREATE ")
+	switch q.Persistence {
+	case PersistenceUnlogged:
+		b.WriteString("UNLOGGED ")
+	case PersistenceTemporary:
+		b.WriteString("TEMPORARY ")
+	}
+	b.WriteString("SEQUENCE" + sc.opts.ifNotExists() + " " + qname)
+	if q.DataType != "" {
+		b.WriteString("\n    AS " + q.DataType)
+	}
+	b.WriteString("\n    START WITH " + strconv.FormatInt(q.Start, 10))
+	b.WriteString("\n    INCREMENT BY " + strconv.FormatInt(q.Increment, 10))
+	b.WriteString("\n    MINVALUE " + strconv.FormatInt(q.MinValue, 10))
+	b.WriteString("\n    MAXVALUE " + strconv.FormatInt(q.MaxValue, 10))
+	b.WriteString("\n    CACHE " + strconv.FormatInt(q.Cache, 10))
+	if q.Cycle {
+		b.WriteString("\n    CYCLE")
+	} else {
+		b.WriteString("\n    NO CYCLE")
+	}
+	return b.String()
+}
+
+// sequenceTail is every statement after q's CREATE. Its owner comes before OWNED
+// BY: the server takes a table and a sequence of one owner only, and changes
+// neither's alone after.
+func (sc *Scripter) sequenceTail(q *Sequence, qname string, ownedBy bool) []string {
+	o := sc.opts
+	stmts := []string{o.owner("SEQUENCE", qname, q.Owner)}
+	if ownedBy {
+		stmts = append(stmts, sequenceOwnedBy(qname, q))
+	}
+	stmts = append(stmts, o.comment("SEQUENCE "+qname, q.Comment))
+	return append(stmts, o.privileges("SEQUENCE "+qname, SecurableSequence, q.Owner, q.Privileges, q.PrivilegesDefault, sc.db.server.version)...)
 }
 
 // sequenceOwnedBy is ALTER SEQUENCE … OWNED BY restating the column q is
