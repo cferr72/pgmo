@@ -684,6 +684,21 @@ func TestLiveReferencingForeignKeys(t *testing.T) {
 			t.Errorf("ReferencingForeignKeys(%s) = %q, want %q", name, got, want)
 		}
 	}
+	// Constraints has each key once, whatever partitions it references.
+	for name, want := range map[string]string{
+		"pt":   "pt→pt del SET NULL upd NO ACTION",
+		"pt1":  "pt1→pt del SET NULL upd NO ACTION",
+		"pt1a": "pt1a→pt del SET NULL upd NO ACTION",
+		"k":    "k→pt del CASCADE upd NO ACTION",
+		"k1":   "k1→pt del CASCADE upd NO ACTION",
+		"leaf": "leaf→pt2 del NO ACTION upd SET DEFAULT",
+	} {
+		cs, err := table(name).Constraints(ctx)
+		cs = slices.DeleteFunc(cs, func(c *Constraint) bool { return c.Kind != ConstraintForeignKey })
+		if got := dump(cs, err); got != want {
+			t.Errorf("Constraints(%s) = %q, want %q", name, got, want)
+		}
+	}
 	if got, want := dump(d.ForeignKeysReferencing(ctx, []OID{table("pt").OID, table("pt2").OID})),
 		"k→pt del CASCADE upd NO ACTION; k→pt2 del CASCADE upd NO ACTION; leaf→pt2 del NO ACTION upd SET DEFAULT; "+
 			"pt→pt del SET NULL upd NO ACTION; pt→pt2 del SET NULL upd NO ACTION"; got != want {

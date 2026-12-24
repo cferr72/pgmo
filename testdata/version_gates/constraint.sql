@@ -22,6 +22,7 @@ LEFT JOIN pg_catalog.pg_class ic ON ic.oid = co.conindid AND co.contype IN ('p',
 LEFT JOIN pg_catalog.pg_class fc ON fc.oid = co.confrelid
 LEFT JOIN pg_catalog.pg_namespace fn ON fn.oid = fc.relnamespace
 WHERE co.conrelid = $1 AND co.contype <> 't'
+	AND NOT EXISTS (SELECT FROM pg_catalog.pg_constraint pco WHERE pco.oid = co.conparentid AND pco.conrelid = co.conrelid)
 ORDER BY co.conname
 -- PostgreSQL 16
 SELECT co.oid, co.conname::pg_catalog.text, co.contype::pg_catalog.text,
@@ -47,6 +48,7 @@ LEFT JOIN pg_catalog.pg_class ic ON ic.oid = co.conindid AND co.contype IN ('p',
 LEFT JOIN pg_catalog.pg_class fc ON fc.oid = co.confrelid
 LEFT JOIN pg_catalog.pg_namespace fn ON fn.oid = fc.relnamespace
 WHERE co.conrelid = $1 AND co.contype <> 't'
+	AND NOT EXISTS (SELECT FROM pg_catalog.pg_constraint pco WHERE pco.oid = co.conparentid AND pco.conrelid = co.conrelid)
 ORDER BY co.conname
 -- PostgreSQL 17
 SELECT co.oid, co.conname::pg_catalog.text, co.contype::pg_catalog.text,
@@ -72,6 +74,7 @@ LEFT JOIN pg_catalog.pg_class ic ON ic.oid = co.conindid AND co.contype IN ('p',
 LEFT JOIN pg_catalog.pg_class fc ON fc.oid = co.confrelid
 LEFT JOIN pg_catalog.pg_namespace fn ON fn.oid = fc.relnamespace
 WHERE co.conrelid = $1 AND co.contype <> 't'
+	AND NOT EXISTS (SELECT FROM pg_catalog.pg_constraint pco WHERE pco.oid = co.conparentid AND pco.conrelid = co.conrelid)
 ORDER BY co.conname
 -- PostgreSQL 18
 SELECT co.oid, co.conname::pg_catalog.text, co.contype::pg_catalog.text,
@@ -97,4 +100,5 @@ LEFT JOIN pg_catalog.pg_class ic ON ic.oid = co.conindid AND co.contype IN ('p',
 LEFT JOIN pg_catalog.pg_class fc ON fc.oid = co.confrelid
 LEFT JOIN pg_catalog.pg_namespace fn ON fn.oid = fc.relnamespace
 WHERE co.conrelid = $1 AND co.contype <> 't'
+	AND NOT EXISTS (SELECT FROM pg_catalog.pg_constraint pco WHERE pco.oid = co.conparentid AND pco.conrelid = co.conrelid)
 ORDER BY co.conname
