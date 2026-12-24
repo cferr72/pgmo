@@ -62,13 +62,9 @@ reached through an ssh-forwarded socket). After the restart, run
 ## Scripter fidelity
 
 Measured against `pg_dump --schema-only` by `TestLiveScriptFidelity` and
-`TestLiveScriptFidelityMore` (a second fixture, no gap allowed)
-(`PLAN.md` P5.4, `ARCHITECTURE.md` § Scripter › Fidelity oracle): its
-`fidelityGaps` are the differences it sees — operator classes and families
-(and an index on one) — on pg15–pg18 (2026-12-24, pg_dump
-18.7); nothing else
-in the fixture differs. Closing a gap: delete its `fidelityGaps` entry and
-its line here. The fixture cannot show what pgmo does not read and pg_dump
+`TestLiveScriptFidelityMore` (a second fixture), neither allowing a
+difference (`PLAN.md` P5.4, `ARCHITECTURE.md` § Scripter › Fidelity oracle):
+none on pg15–pg18 (2026-12-24, pg_dump 18.7). The fixture cannot show what pgmo does not read and pg_dump
 writes only with options or providers the lab lacks (security labels). Known gaps of P5.1
 (`ARCHITECTURE.md` § Scripter):
 
@@ -76,9 +72,11 @@ writes only with options or providers the lab lacks (security labels). Known gap
 - **A column's options** other than `n_distinct` and `n_distinct_inherited`
   are read (`Column.Options`) and not scripted: PostgreSQL has no others, and
   the lab's servers stamp every column with a `pg_attver` of their own.
-- **A partition** is `CREATE TABLE … PARTITION OF … FOR VALUES`: an index its
-  parent's created is lost as its replica identity or CLUSTER ON index (the
-  server names the index anew). When a dependency loop detaches
+- **A partition** is `CREATE TABLE … PARTITION OF … FOR VALUES`. Where it is
+  itself partitioned, storage parameters of its own on an index made with its
+  parent's are lost, with a warning on replay, when a view needs its primary
+  key or a partition below has a constraint of its own on that index: making
+  the index anew (`remakeAttached`) would drop either. When a dependency loop detaches
   its parent's default (`ScriptedDefault`), that `ALTER TABLE`, run after the
   partition is created, sets the partition's too.
 - **Grantors** other than the owner are not restated (`pg_dump` uses SET
@@ -87,8 +85,9 @@ writes only with options or providers the lab lacks (security labels). Known gap
   union of their options.
 - **`DEPENDS ON EXTENSION`** and what was granted or revoked on initdb's
   objects are in the whole-database script alone, not in an object's own.
-- **An attached partition whose columns are in another order** than its
-  parent's comes back in the parent's order: `PARTITION OF` has no other.
+- **An inheritance child attached later (`ALTER TABLE … INHERIT`) with its
+  columns in another order** than its parent's comes back in the parent's, as
+  from pg_dump. A partition's order is kept.
 - **An invalid partitioned index** (`CREATE INDEX … ON ONLY` with partitions
   not attached) comes back valid, built on every partition.
 - **Database-wide default privileges** (`ALTER DEFAULT PRIVILEGES` without
@@ -123,9 +122,15 @@ first). Left, each broken with a Warning — the replay then fails
 at the object named:
 
 - **Only CREATE.** No DROP (reverse order) or DROP AND CREATE form.
-- **Not scripted**: operator classes and families, access methods,
-  conversions, transforms, publications, subscriptions (each a note, as is an
-  object needing one and everything needing that), security labels; the
+- **A member over a built-in or an extension's operator or function, added by
+  hand to a built-in or an extension's operator family in the transaction that
+  created or updated an extension**, is not scripted: `pg_depend` does not name
+  its maker, and the transaction is what tells an extension's own
+  (`addedFamilyMembers`). One an extension added in another transaction is
+  scripted, in a block that passes over it where it is already there.
+- **Not scripted**: subscriptions (each a note: the connection string may hold
+  a password, and a copy on the same publisher slot would take the original's
+  changes), security labels; the
   database's own comment, ACL and settings (`ScriptDatabase`), roles and
   tablespaces (`ServerScripter`). A dropped `public` schema is not
   restated: the replay's database has one.
@@ -474,8 +479,7 @@ scripter (P5.1) writes a note for a member, never the member's DDL;
 - **A cast has no name filter.** `ObjectFilter.Name` takes one column; a
   cast is two type names. pgMS's Casts folder filters in Go, or a later
   filter field takes either type's name.
-- **Operator classes and families, access methods, conversions,
-  statistics objects, publications and subscriptions** have no family
+- **Statistics objects** have no family of their own and publications and subscriptions no writes
   yet; extension members of those kinds are named by `Extension.Members`
   alone.
 - **Writes:** tablespaces only (P4.13.3); collations, text search

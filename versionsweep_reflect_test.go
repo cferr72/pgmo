@@ -56,6 +56,11 @@ var sweptTypes = map[string]reflect.Type{
 	"Language":                reflect.TypeFor[*Language](),
 	"Cast":                    reflect.TypeFor[*Cast](),
 	"Operator":                reflect.TypeFor[*Operator](),
+	"Conversion":              reflect.TypeFor[*Conversion](),
+	"Transform":               reflect.TypeFor[*Transform](),
+	"AccessMethod":            reflect.TypeFor[*AccessMethod](),
+	"OperatorFamily":          reflect.TypeFor[*OperatorFamily](),
+	"OperatorClass":           reflect.TypeFor[*OperatorClass](),
 
 	"StatStatements": reflect.TypeFor[*StatStatements](),
 
@@ -341,6 +346,7 @@ var sweepNotReads = map[string]string{
 var sweepReaders = map[string]string{
 	"newServer":                       "NewServer",
 	"Server.Info":                     "Server.Info",
+	"Server.SystemIdentifier":         "Server.SystemIdentifier",
 	"Server.Capabilities":             "Server.Capabilities",
 	"Server.DatabasePrivileges":       "Server.DatabasePrivileges",
 	"Server.passwordVerifier":         "Server.passwordVerifier",
@@ -427,6 +433,18 @@ var sweepReaders = map[string]string{
 	"Database.Operators":         "Database.Operators",
 	"Database.OperatorByName":    "Database.OperatorByName",
 
+	"Database.AccessMethods":        "Database.AccessMethods",
+	"Database.AccessMethodByName":   "Database.AccessMethodByName",
+	"Database.Conversions":          "Database.Conversions",
+	"Database.ConversionByName":     "Database.ConversionByName",
+	"Database.Transforms":           "Database.Transforms",
+	"Database.TransformByType":      "Database.TransformByType",
+	"Database.OperatorFamilies":     "Database.OperatorFamilies",
+	"Database.OperatorFamilyByName": "Database.OperatorFamilyByName",
+	"Database.OperatorClasses":      "Database.OperatorClasses",
+	"Database.OperatorClassByName":  "Database.OperatorClassByName",
+	"Database.readFamilyMembers":    "Database.OperatorFamilies",
+
 	"Database.ForeignDataWrappers":      "Database.ForeignDataWrappers",
 	"Database.ForeignDataWrapperByName": "Database.ForeignDataWrapperByName",
 	"ForeignDataWrapper.Servers":        "ForeignDataWrapper.Servers",
@@ -458,6 +476,7 @@ var sweepReaders = map[string]string{
 	"Database.describeObjects":       "Scripter.ScriptDatabaseObjects",
 	"Database.extensionDependencies": "Scripter.ScriptDatabaseObjects",
 	"Database.ownedSequences":        "Scripter.ScriptTable",
+	"Table.attachedChanges":          "Scripter.ScriptTable",
 	"Database.unscriptedObjects":     "Scripter.ScriptDatabaseObjects",
 	"Database.startingACLs":          "Scripter.ScriptDatabaseObjects",
 	"Scripter.dmlRelation":           "Scripter.ScriptSelect",
@@ -565,12 +584,13 @@ var sweepReaders = map[string]string{
 // reports 0 failures because it made the call and one that reports it
 // because it never did read the same otherwise (checkCoverage).
 var sweepMustCall = []string{
-	// The reads sweepReaders maps: the connect-time version read; the three
+	// The reads sweepReaders maps: the connect-time version read; the four
 	// Server reads (reflective, listed in case that stops); the SCRAM
 	// iteration count a password write reads first; the any-kind routine
 	// lookup under Database.RoutineByName.
 	"NewServer",
 	"Server.Info",
+	"Server.SystemIdentifier",
 	"Server.Capabilities",
 	"Server.DatabasePrivileges",
 	"Server.passwordVerifier",
@@ -707,7 +727,8 @@ var sweepMustCall = []string{
 	// The P4.11 families: tablespaces (reflective, and by hand: the
 	// listing with a filter, by name, and the size of pg_default — any
 	// role's, its session's database living there — and of pg_global,
-	// refused to the plain role); collations, languages, casts, operators
+	// refused to the plain role); collations, languages, casts, operators,
+	// operator families and classes
 	// and the four text search families (reflective on the scratch
 	// database, and by hand with a filter, each by-name read on a fixture
 	// object).
@@ -732,6 +753,16 @@ var sweepMustCall = []string{
 	"Database.CastByTypes",
 	"Database.Operators",
 	"Database.OperatorByName",
+	"Database.AccessMethods",
+	"Database.AccessMethodByName",
+	"Database.Conversions",
+	"Database.ConversionByName",
+	"Database.Transforms",
+	"Database.TransformByType",
+	"Database.OperatorFamilies",
+	"Database.OperatorFamilyByName",
+	"Database.OperatorClasses",
+	"Database.OperatorClassByName",
 
 	// The P4.12 families: wrappers, servers, user mappings and foreign
 	// tables (reflective on the scratch database and the fixture's

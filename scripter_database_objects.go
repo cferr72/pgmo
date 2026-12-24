@@ -30,7 +30,13 @@ const (
 	ScriptedProcedure               ScriptedKind = "procedure"
 	ScriptedAggregate               ScriptedKind = "aggregate"
 	ScriptedOperator                ScriptedKind = "operator"
+	ScriptedAccessMethod            ScriptedKind = "access method"
+	ScriptedOperatorFamily          ScriptedKind = "operator family"
+	ScriptedOperatorFamilyMembers   ScriptedKind = "operator family members" // ALTER OPERATOR FAMILY … ADD, on a family of initdb's or an extension's or to break a loop
+	ScriptedOperatorClass           ScriptedKind = "operator class"
 	ScriptedCast                    ScriptedKind = "cast"
+	ScriptedConversion              ScriptedKind = "conversion"
+	ScriptedTransform               ScriptedKind = "transform"
 	ScriptedTextSearchParser        ScriptedKind = "text search parser"
 	ScriptedTextSearchTemplate      ScriptedKind = "text search template"
 	ScriptedTextSearchDictionary    ScriptedKind = "text search dictionary"
@@ -53,6 +59,7 @@ const (
 	ScriptedTrigger                 ScriptedKind = "trigger"
 	ScriptedForeignKey              ScriptedKind = "foreign key"
 	ScriptedPolicy                  ScriptedKind = "policy"
+	ScriptedPublication             ScriptedKind = "publication"
 	ScriptedDefaultPrivileges       ScriptedKind = "default privileges" // ALTER DEFAULT PRIVILEGES, the database's and the schemas'
 	ScriptedSystemPrivileges        ScriptedKind = "system privileges"  // GRANT and REVOKE run on what initdb created
 	ScriptedEventTrigger            ScriptedKind = "event trigger"
@@ -71,7 +78,12 @@ const (
 	rankType
 	rankFunction
 	rankOperator
+	rankAccessMethod
+	rankOperatorFamily
+	rankOperatorClass
 	rankCast
+	rankConversion
+	rankTransform
 	rankTextSearch
 	rankForeignData
 	rankSequence
@@ -87,6 +99,7 @@ const (
 	rankTrigger
 	rankForeignKey
 	rankPolicy
+	rankPublication
 	rankDefaultPrivileges
 	rankSystemPrivileges
 	rankEventTrigger
@@ -98,7 +111,7 @@ type ScriptedObject struct {
 	Kind ScriptedKind
 	// Schema and Name name the object: Name is the routine's signature's
 	// name alone, the user's for a user mapping ("" for PUBLIC), "" for a
-	// cast; Schema is "" for an object that has none.
+	// cast or a transform; Schema is "" for an object that has none.
 	Schema string
 	Name   string
 	// Table is the relation a constraint, default, index, statistics
@@ -190,7 +203,7 @@ func (sc *Scripter) ScriptDatabaseObjects(ctx context.Context, o ObjectScriptOpt
 //
 //  1. schemas, extensions, languages, collations, types (a base type's
 //     shell first), domains, functions, procedures, aggregates, operators,
-//     casts, text search objects, foreign data wrappers, servers and user
+//     access methods, operator families and classes, casts, text search objects, foreign data wrappers, servers and user
 //     mappings, sequences, tables (each with its columns, defaults and
 //     validated constraints but foreign keys, its row-level security
 //     switches, owner, comments and privileges), foreign tables, views and
@@ -218,8 +231,8 @@ func (sc *Scripter) ScriptDatabaseObjects(ctx context.Context, o ObjectScriptOpt
 //
 // An object that cannot be scripted (ErrUnsupported) is a comment with its
 // Note set, and so is everything needing it, transitively, as is an object
-// needing one pgmo does not script — an operator class, an access method, a
-// publication — and each of those itself (ScriptedUnsupported). Not scripted: the database itself (ScriptDatabase), roles
+// needing one pgmo does not script, and each subscription itself
+// (ScriptedUnsupported). Not scripted: the database itself (ScriptDatabase), roles
 // and tablespaces (ServerScripter: the script names them as owners and
 // grantees), system objects and extension members (CREATE EXTENSION makes
 // them), data, a sequence's current value, a dropped public schema. The
@@ -275,19 +288,21 @@ type dbItem struct {
 	// after is written after gen's SQL: DEPENDS ON EXTENSION, which only a
 	// whole-database script restates.
 	after []string
-	// table, domain and view are a table's, a domain's and a view's own
-	// item's: what a loop can detach from it, and has. An item with none of
-	// them has no detachable part.
+	// table, domain, view and family are a table's, a domain's, a view's and
+	// an operator family's own item's: what a loop can detach from it, and
+	// has. An item with none of them has no detachable part.
 	table  *tableItem
 	domain *domainItem
 	view   *viewItem
+	family *familyItem
 	// awaited reports that what needs this item is to follow its detached
 	// parts too, wherever it can. A domain's: ALTER DOMAIN … ADD CONSTRAINT
 	// is refused once a table has a column of its array. A view's: a
-	// materialized view would be filled from the dummy.
+	// materialized view would be filled from the dummy. An operator family's:
+	// an exclusion constraint needs its operator to be in the family.
 	awaited bool
 	// unscripted are objects after initdb the item needs which no item
-	// creates (operator classes, access methods …): it is a note.
+	// creates (a subscription): it is a note.
 	unscripted []ObjectAddress
 }
 
@@ -342,6 +357,14 @@ type dbScript struct {
 	// triggerStates are the items setting the state of a partition's copy of
 	// a trigger, by the copy.
 	triggerStates map[ObjectAddress]int
+	// indexStates are the items restating what a partition's index, made with
+	// its parent's, has of its own, by that index.
+	indexStates map[ObjectAddress]int
+	// remakes are the items making a partition's indexes anew (remakeAttached),
+	// by its table, and partitionOf is each partition's parent; both by
+	// qualified name.
+	remakes     map[string]indexRemake
+	partitionOf map[string]string
 	// ownedBy is a sequence's OWNED BY item, shells a base type's shell
 	// item, by item.
 	ownedBy, shells map[int]int
@@ -422,7 +445,7 @@ func userObjects() ObjectFilter {
 
 func (b *dbScript) collect() error {
 	for _, f := range []func() error{b.collectSchemas, b.collectCatalogObjects, b.collectTypes, b.collectRoutines,
-		b.collectRelations, b.collectForeignData, b.collectLate} {
+		b.collectOperatorClasses, b.collectRelations, b.collectForeignData, b.collectLate} {
 		if err := f(); err != nil {
 			return err
 		}
@@ -525,6 +548,17 @@ func (b *dbScript) collectCatalogObjects() error {
 		b.put(op.Address(), item(ScriptedOperator, rankOperator, op.Schema, op.Name, op.Signature(), "operator "+op.Signature(),
 			func() (string, error) { return sc.ScriptOperator(ctx, op.Schema, op.Name, op.LeftType, op.RightType) }))
 	}
+	methods, err := d.AccessMethods(ctx, userObjects())
+	if err != nil {
+		return err
+	}
+	for _, a := range methods {
+		if b.skip(a.Address(), a.Origin) {
+			continue
+		}
+		b.put(a.Address(), item(ScriptedAccessMethod, rankAccessMethod, "", a.Name, a.Name, "access method "+a.QualifiedName(),
+			func() (string, error) { return sc.ScriptAccessMethod(ctx, a.Name) }))
+	}
 	casts, err := d.Casts(ctx, userObjects())
 	if err != nil {
 		return err
@@ -535,6 +569,28 @@ func (b *dbScript) collectCatalogObjects() error {
 		}
 		b.put(c.Address(), item(ScriptedCast, rankCast, "", "", c.Signature(), "cast "+c.Signature(),
 			func() (string, error) { return sc.ScriptCast(ctx, c.SourceType, c.TargetType) }))
+	}
+	convs, err := d.Conversions(ctx, userObjects())
+	if err != nil {
+		return err
+	}
+	for _, c := range convs {
+		if b.skip(c.Address(), c.Origin) {
+			continue
+		}
+		b.put(c.Address(), item(ScriptedConversion, rankConversion, c.Schema, c.Name, c.Name, "conversion "+c.QualifiedName(),
+			func() (string, error) { return sc.ScriptConversion(ctx, c.Schema, c.Name) }))
+	}
+	transforms, err := d.Transforms(ctx, userObjects())
+	if err != nil {
+		return err
+	}
+	for _, t := range transforms {
+		if b.skip(t.Address(), t.Origin) {
+			continue
+		}
+		b.put(t.Address(), item(ScriptedTransform, rankTransform, "", "", t.Signature(), "transform "+t.Signature(),
+			func() (string, error) { return sc.ScriptTransform(ctx, t.TypeOID, t.Language) }))
 	}
 	return b.collectTextSearch()
 }
@@ -762,8 +818,32 @@ func (b *dbScript) addTable(p *tableParts) {
 		b.part(i, c.Address(), kind, rank, t.Schema, t.Name, c.Name, string(kind)+" "+cname+" on "+qrel,
 			statements(addConstraint(t, rel, c), o.comment("CONSTRAINT "+cname+" ON "+rel, c.Comment)))
 	}
+	if t.IsPartition && len(t.Parents) == 1 {
+		if b.partitionOf == nil {
+			b.partitionOf = map[string]string{}
+		}
+		b.partitionOf[qrel] = t.Parents[0].QualifiedName()
+	}
+	if s := sc.remakeAttached(p, rel); s != "" {
+		b.part(i, ObjectAddress{}, ScriptedIndex, rankIndex, t.Schema, t.Name, "", "indexes of "+qrel, statements(s))
+		r := indexRemake{item: len(b.g.items) - 1}
+		for _, x := range p.indexes {
+			if p.madeWithParent(x) {
+				r.indexes = append(r.indexes, x.Address())
+			}
+		}
+		if b.remakes == nil {
+			b.remakes = map[string]indexRemake{}
+		}
+		b.remakes[qrel] = r
+	}
 	for _, x := range p.indexes {
-		if x.Parent.Name != "" {
+		if p.madeWithParent(x) {
+			if stmts := sc.attachedIndexStatements(p, x, rel); len(stmts) > 0 {
+				b.part(i, ObjectAddress{}, ScriptedIndex, rankIndex, t.Schema, t.Name, x.Name,
+					"index "+pgsql.QualifiedName(t.Schema, x.Name), statements(stmts...))
+				b.setIndexState(x.Address(), len(b.g.items)-1)
+			}
 			continue
 		}
 		if failedIndex(x, t.Kind == RelationPartitionedTable) {
@@ -796,6 +876,49 @@ func (b *dbScript) addTable(p *tableParts) {
 		pname := pgsql.QuoteIdent(pol.Name)
 		b.part(i, pol.Address(), ScriptedPolicy, rankPolicy, t.Schema, t.Name, pol.Name, "policy "+pname+" on "+qrel,
 			statements(policyCreate(pol, rel), o.comment("POLICY "+pname+" ON "+rel, pol.Comment)))
+	}
+}
+
+// indexRemake is an item making indexes anew, and those.
+type indexRemake struct {
+	item    int
+	indexes []ObjectAddress
+}
+
+// setIndexState records i as the item restating what the index at a has of its
+// own.
+func (b *dbScript) setIndexState(a ObjectAddress, i int) {
+	if b.indexStates == nil {
+		b.indexStates = map[ObjectAddress]int{}
+	}
+	b.indexStates[a] = i
+}
+
+// linkAttached orders the items over partitions' indexes: each after what makes
+// the topmost index, and after those making anew the indexes of its table and
+// of the tables above, which take the partitions' along.
+func (b *dbScript) linkAttached() {
+	after := func(i int, table string) {
+		for ; table != ""; table = b.partitionOf[table] {
+			if r, ok := b.remakes[table]; ok {
+				b.g.add(i, r.item, nil)
+			}
+		}
+	}
+	for a, i := range b.indexStates {
+		if maker, _, ok := b.node(a); ok && maker != i {
+			b.g.add(i, maker, nil)
+		}
+		o := b.g.items[i].obj
+		after(i, pgsql.QualifiedName(o.Schema, o.Table))
+	}
+	for table, r := range b.remakes {
+		for _, a := range r.indexes {
+			if maker, _, ok := b.node(a); ok {
+				b.g.add(r.item, maker, nil)
+			}
+		}
+		after(r.item, b.partitionOf[table])
 	}
 }
 
@@ -880,7 +1003,7 @@ func (ti *tableItem) own() *tableParts {
 }
 
 // detach makes the item writing parts of the item t after it; nil when t is
-// not a table's, a domain's or a view's.
+// not a table's, a domain's, a view's or an operator family's.
 func (b *dbScript) detach(t *dbItem, parts []orderPart) *dbItem {
 	switch {
 	case t.table != nil:
@@ -889,6 +1012,8 @@ func (b *dbScript) detach(t *dbItem, parts []orderPart) *dbItem {
 		return b.detachDomain(t.domain, parts)
 	case t.view != nil:
 		return b.detachView(t)
+	case t.family != nil:
+		return b.detachFamily(t.family)
 	}
 	return nil
 }
@@ -1050,11 +1175,19 @@ func (b *dbScript) collectForeignData() error {
 	return nil
 }
 
-// collectLate: the default privileges, the privileges changed on initdb's
+// collectLate: the publications, the default privileges, the privileges changed on initdb's
 // objects, event triggers, and a note for each object of a kind pgmo does not
 // script.
 func (b *dbScript) collectLate() error {
 	ctx, d, sc := b.ctx, b.sc.db, b.sc
+	pubs, err := d.Publications(ctx, ObjectFilter{})
+	if err != nil {
+		return err
+	}
+	for _, p := range pubs {
+		b.put(p.Address(), item(ScriptedPublication, rankPublication, "", p.Name, p.Name, "publication "+p.QualifiedName(),
+			func() (string, error) { return sc.ScriptPublication(ctx, p.Name) }))
+	}
 	if sc.opts.IncludePrivileges {
 		all, err := d.DefaultPrivileges(ctx)
 		if err != nil {
@@ -1118,6 +1251,13 @@ func (b *dbScript) dependOnExtensions(deps []extensionDependency) {
 		if !ok {
 			continue
 		}
+		if i, ok := b.indexStates[x.obj]; ok { // which gives it its name
+			b.g.items[i].after = append(b.g.items[i].after, x.statement)
+			if ext, ok := b.byAddr[x.extension]; ok {
+				b.g.add(i, ext, nil)
+			}
+			continue
+		}
 		kind, rank := ScriptedIndex, rankIndex
 		if x.obj.Catalog == "pg_trigger" {
 			kind, rank = ScriptedTrigger, rankTrigger
@@ -1128,6 +1268,9 @@ func (b *dbScript) dependOnExtensions(deps []extensionDependency) {
 		it.obj.Table = table.Name
 		maker, _, made := b.node(x.obj)
 		i := b.put(ObjectAddress{}, it)
+		if kind == ScriptedIndex {
+			b.setIndexState(x.obj, i)
+		}
 		b.g.add(i, rel, nil)
 		if made && maker != rel {
 			b.g.add(i, maker, nil)
@@ -1144,8 +1287,8 @@ func (b *dbScript) dependOnExtensions(deps []extensionDependency) {
 
 // node is the item creating the object at a, and the part of it a is when
 // its item writes it inside its own statement (a table's default or
-// constraint, a domain's constraint, a view's query or default); ok false
-// when no item creates it.
+// constraint, a domain's constraint, a view's query or default, an operator
+// family's loose member); ok false when no item creates it.
 func (b *dbScript) node(a ObjectAddress) (int, *orderPart, bool) {
 	rewrite := a.Catalog == "pg_rewrite"
 	a = b.root(a)
@@ -1165,6 +1308,10 @@ func (b *dbScript) node(a ObjectAddress) (int, *orderPart, bool) {
 	}
 	it := b.g.items[i]
 	switch pr.part.Catalog {
+	case "pg_amop", "pg_amproc":
+		if it.family != nil {
+			return i, &familyMembersPart, true
+		}
 	case "pg_attrdef":
 		if it.view != nil {
 			return i, &viewQueryPart, true
@@ -1221,6 +1368,7 @@ func (b *dbScript) link(edges []orderEdgeRow) error {
 		}
 		b.g.add(e.from, e.to, e.part)
 	}
+	b.linkAttached()
 	// Setting a trigger's state sets it on every partition's copy too, so a
 	// copy's own state follows each of its parents'.
 	for copied, i := range b.triggerStates {

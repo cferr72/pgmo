@@ -144,3 +144,21 @@ func TestServerInfoNilIsNotManaged(t *testing.T) {
 		t.Error("nil ServerInfo reads managed")
 	}
 }
+
+// The identifier is unsigned: one past bigint's range arrives negative.
+func TestSystemIdentifier(t *testing.T) {
+	for wire, want := range map[int64]uint64{7705384119836942269: 7705384119836942269, -1: 1<<64 - 1} {
+		f := pgmotest.New(t)
+		f.On("pg_control_system", pgmotest.Rows([]any{wire}))
+		if got, err := f.Server().SystemIdentifier(t.Context()); err != nil || got != want {
+			t.Errorf("%d on the wire = %d, %v; want %d", wire, got, err, want)
+		}
+	}
+	f := pgmotest.New(t)
+	f.On("pg_control_system", pgmotest.Fail(&pgconn.PgError{Code: "42501", Message: "permission denied"}))
+	_, err := f.Server().SystemIdentifier(t.Context())
+	if pgErr, ok := errors.AsType[*pgconn.PgError](err); !ok || pgErr.Code != "42501" ||
+		!strings.HasPrefix(err.Error(), "pgmo: read system identifier: ") {
+		t.Errorf("err = %v, want the 42501 wrapped and named", err)
+	}
+}

@@ -114,6 +114,29 @@ func (c *Cast) Address() ObjectAddress { return ObjectAddress{Catalog: "pg_cast"
 // Address is the operator's address: pg_operator, its OID.
 func (o *Operator) Address() ObjectAddress { return ObjectAddress{Catalog: "pg_operator", OID: o.OID} }
 
+// Address is the access method's address: pg_am, its OID.
+func (a *AccessMethod) Address() ObjectAddress { return ObjectAddress{Catalog: "pg_am", OID: a.OID} }
+
+// Address is the conversion's address: pg_conversion, its OID.
+func (c *Conversion) Address() ObjectAddress {
+	return ObjectAddress{Catalog: "pg_conversion", OID: c.OID}
+}
+
+// Address is the transform's address: pg_transform, its OID.
+func (t *Transform) Address() ObjectAddress {
+	return ObjectAddress{Catalog: "pg_transform", OID: t.OID}
+}
+
+// Address is the operator family's address: pg_opfamily, its OID.
+func (f *OperatorFamily) Address() ObjectAddress {
+	return ObjectAddress{Catalog: "pg_opfamily", OID: f.OID}
+}
+
+// Address is the operator class's address: pg_opclass, its OID.
+func (c *OperatorClass) Address() ObjectAddress {
+	return ObjectAddress{Catalog: "pg_opclass", OID: c.OID}
+}
+
 // Address is the foreign-data wrapper's address: pg_foreign_data_wrapper, its OID.
 func (w *ForeignDataWrapper) Address() ObjectAddress {
 	return ObjectAddress{Catalog: "pg_foreign_data_wrapper", OID: w.OID}

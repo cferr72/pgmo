@@ -119,5 +119,24 @@ func TestLiveServerInfo(t *testing.T) {
 		check(t, got, true)
 	})
 	t.Run("plain role", func(t *testing.T) { check(t, as(t, plain), false) })
+	t.Run("system identifier as a plain role", func(t *testing.T) {
+		var want string
+		if err := admin.QueryRow(ctx, "SELECT system_identifier::text FROM pg_control_system()").Scan(&want); err != nil {
+			t.Fatal(err)
+		}
+		err := s.InTransaction(ctx, func(ctx context.Context) error {
+			if _, err := s.on(ctx).Exec(ctx, "SET LOCAL ROLE "+pgsql.QuoteIdent(plain)); err != nil {
+				return err
+			}
+			id, err := s.SystemIdentifier(ctx)
+			if err == nil && fmt.Sprint(id) != want {
+				t.Errorf("SystemIdentifier = %d, want %s", id, want)
+			}
+			return err
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+	})
 	t.Run("pg_read_all_settings", func(t *testing.T) { check(t, as(t, settings), true) })
 }

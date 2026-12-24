@@ -91,8 +91,12 @@ type RoutineIdentity struct {
 	// ArgumentTypeNames is ArgumentTypes rendered as DDL writes them, each
 	// type outside pg_catalog schema-qualified whatever the session's
 	// search_path: "idt.ty", "idt.\"Odd T\"[]", "text[]", "double precision".
-	// It is what Signature writes.
+	// It is what Signature writes, but for a procedure (SignatureArguments).
 	ArgumentTypeNames []string
+
+	// signatureArguments are SignatureArguments of a procedure with
+	// arguments, nil of any other routine.
+	signatureArguments []string
 
 	// IdentityArguments is pg_get_function_identity_arguments: the arguments
 	// with their modes and names, "x idt.ty, VARIADIC y text[], OUT z
@@ -113,9 +117,32 @@ func (r *RoutineIdentity) QualifiedName() string { return pgsql.QualifiedName(r.
 // routine but an aggregate with no arguments, which AGGREGATE writes
 // "ag(*)". An ordered-set aggregate's direct and aggregated types are one
 // flat list here; AGGREGATE takes that as well as its ORDER BY form. Its
-// text does not depend on the session's search_path.
+// text does not depend on the session's search_path. A procedure's has the
+// modes too, "idt.p(OUT integer, IN text)" (SignatureArguments).
 func (r *RoutineIdentity) Signature() string {
-	return r.QualifiedName() + "(" + strings.Join(r.ArgumentTypeNames, ", ") + ")"
+	return r.QualifiedName() + "(" + strings.Join(r.SignatureArguments(), ", ") + ")"
+}
+
+// SignatureArguments are the arguments as Signature writes them:
+// ArgumentTypeNames, and for a procedure every argument with its mode ("IN
+// text", "OUT integer"), as pg_dump does. OUT arguments are no part of the
+// procedure's key, but the server reads a list without modes both as the inputs
+// and as every argument: p(integer, integer) names a procedure of two inputs
+// and one of an OUT and an input alike, and is refused as ambiguous. It is what
+// ProcedureRef takes.
+func (r *RoutineIdentity) SignatureArguments() []string {
+	if r.signatureArguments != nil {
+		return r.signatureArguments
+	}
+	return r.ArgumentTypeNames
+}
+
+// signatureArgument is a procedure's argument in SignatureArguments.
+func signatureArgument(mode ArgumentMode, typ string) string {
+	if mode == "" {
+		mode = ArgumentIn
+	}
+	return mode.String() + " " + typ
 }
 
 // SameArguments reports whether the routine takes exactly the input
@@ -171,11 +198,16 @@ var routineIdentityColumns = `p.oid, n.nspname, p.proname, p.prokind::pg_catalog
 		FROM pg_catalog.unnest(p.proargtypes::pg_catalog.oid[]) WITH ORDINALITY AS a(oid, n)
 		` + typeJoins("JOIN", "a.oid", "t") + `
 		ORDER BY a.n),
+	CASE WHEN p.prokind = 'p' AND pg_catalog.cardinality(COALESCE(p.proallargtypes, p.proargtypes::pg_catalog.oid[])) > 0 THEN
+		ARRAY(SELECT CASE a.mode WHEN 'o' THEN 'OUT ' WHEN 'b' THEN 'INOUT ' WHEN 'v' THEN 'VARIADIC ' ELSE 'IN ' END || ` + typeName("t") + `
+			FROM ROWS FROM (pg_catalog.unnest(COALESCE(p.proallargtypes, p.proargtypes::pg_catalog.oid[])), pg_catalog.unnest(p.proargmodes)) WITH ORDINALITY AS a(oid, mode, n)
+			` + typeJoins("JOIN", "a.oid", "t") + `
+			ORDER BY a.n) END,
 	pg_catalog.pg_get_function_identity_arguments(p.oid)`
 
 // scanRoutineIdentity is routineIdentityColumns' destinations in r.
 func scanRoutineIdentity(r *RoutineIdentity) []any {
-	return []any{&r.OID, &r.Schema, &r.Name, &r.Kind, &r.ArgumentTypes, &r.ArgumentTypeNames, &r.IdentityArguments}
+	return []any{&r.OID, &r.Schema, &r.Name, &r.Kind, &r.ArgumentTypes, &r.ArgumentTypeNames, &r.signatureArguments, &r.IdentityArguments}
 }
 
 // routinesByNameQuery reads every routine named $2 in schema $1, by OID so

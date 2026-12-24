@@ -68,7 +68,8 @@ func (a RoutineArgumentSpec) definition() string {
 }
 
 // routineParameters are args' parameter list, its RETURNS TABLE columns, and
-// the input types that make the signature, or the refusal of an argument
+// what makes the signature (the input types, or a procedure's
+// SignatureArguments), or the refusal of an argument
 // that cannot be written; procedure refuses RETURNS TABLE columns.
 func routineParameters(args []RoutineArgumentSpec, procedure bool) (params, table, inputs []string, err error) {
 	for i, a := range args {
@@ -93,7 +94,9 @@ func routineParameters(args []RoutineArgumentSpec, procedure bool) (params, tabl
 			return nil, nil, nil, invalidf("argument %d: an OUT argument takes no default", i+1)
 		}
 		params = append(params, a.definition())
-		if a.isInput() {
+		if procedure {
+			inputs = append(inputs, signatureArgument(a.Mode, a.Type))
+		} else if a.isInput() {
 			inputs = append(inputs, a.Type)
 		}
 	}

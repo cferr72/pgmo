@@ -1,0 +1,129 @@
+package pgmo
+
+import (
+	"slices"
+	"strings"
+	"testing"
+)
+
+// The server's default names, and "" where one is not certain.
+func TestDefaultIndexName(t *testing.T) {
+	long := strings.Repeat("t", 60)
+	for _, tc := range []struct {
+		table string
+		index Index
+		want  string
+	}{
+		{"t", Index{Primary: true, Constraint: "x", KeyColumns: []string{"a"}}, "t_pkey"},
+		{long, Index{Primary: true}, long[:58] + "_pkey"},
+		{"t", Index{KeyColumns: []string{"a", "b_1"}, IncludedColumns: []string{"c"}}, "t_a_b_1_c_idx"},
+		{"t", Index{Constraint: "x", KeyColumns: []string{"a"}}, "t_a_key"},
+		{"t", Index{Constraint: "x", Exclusion: true, KeyColumns: []string{"a"}}, "t_a_excl"},
+		{long, Index{KeyColumns: []string{"abc"}}, long[:55] + "_abc_idx"},
+		{"t", Index{KeyColumns: []string{"lower(a)"}}, ""},
+		{"t", Index{KeyColumns: []string{`"A"`}}, ""},
+		{"t", Index{KeyColumns: []string{strings.Repeat("a", 64)}}, ""},
+	} {
+		if got := defaultIndexName(tc.table, &tc.index); got != tc.want {
+			t.Errorf("defaultIndexName(%q, %+v) = %q, want %q", tc.table, tc.index, got, tc.want)
+		}
+	}
+}
+
+// What differs from any index above is set, what only one above has is reset,
+// and a partitioned index, whose parameters the server does not change, has
+// its tablespace alone.
+func TestAttachedDifference(t *testing.T) {
+	f := func(n, v string) ParameterSetting { return ParameterSetting{Name: n, Value: v} }
+	i := &Index{Tablespace: "x", Options: []ParameterSetting{f("fillfactor", "50"), f("a", "1")}}
+	above := []indexSettings{{true, "x", []ParameterSetting{f("fillfactor", "70"), f("a", "1"), f("b", "2")}}, {false, "", []ParameterSetting{f("a", "1"), f("b", "2")}}}
+	if got, err := attachedDifference(i, above, false); err != nil || got != (attachedChange{true, "(fillfactor = '50')", "(b)", false}) {
+		t.Errorf("got %+v, %v", got, err)
+	}
+	if got, err := attachedDifference(i, above, true); err != nil || got != (attachedChange{tablespace: true, remake: true}) {
+		t.Errorf("partitioned: %+v, %v", got, err)
+	}
+	same := []indexSettings{{true, i.Tablespace, []ParameterSetting{i.Options[1], i.Options[0]}}}
+	for _, partitioned := range []bool{false, true} {
+		if got, err := attachedDifference(i, same, partitioned); err != nil || got != (attachedChange{}) {
+			t.Errorf("no difference: %+v, %v", got, err)
+		}
+	}
+	// One above the parent is not what a partitioned index is made like.
+	if got, err := attachedDifference(i, append(same, indexSettings{tablespace: "x"}), true); err != nil || got != (attachedChange{}) {
+		t.Errorf("only the topmost differs: %+v, %v", got, err)
+	}
+}
+
+// Nothing for an index as the server makes it; else its name back, then what
+// it has of its own.
+func TestAttachedIndexStatements(t *testing.T) {
+	sc := &Scripter{opts: DefaultScriptOptions()}
+	root := ObjectName{"S s", "it's"}
+	plain := &Index{OID: 1, Name: "t_a_idx", KeyColumns: []string{"a"}, Parent: root, Root: root}
+	p := &tableParts{table: &Table{Schema: "s", Name: "t"}, indexes: []*Index{plain}}
+	if got := sc.attachedIndexStatements(p, plain, "s.t"); got != nil {
+		t.Errorf("an index as made: %q", got)
+	}
+	// Another index the server names alike may have taken the name.
+	p.indexes = append(p.indexes, &Index{Name: "mine", KeyColumns: []string{"a"}})
+	if got := sc.attachedIndexStatements(p, plain, "s.t"); len(got) != 1 || !strings.HasPrefix(got[0], "DO $$\nDECLARE") {
+		t.Errorf("a name that may be taken: %q", got)
+	}
+	full := &Index{OID: 2, Name: "I i", Constraint: "I i", Tablespace: "f s", Comment: "ix", Clustered: true, ReplicaIdentity: true,
+		ColumnStatistics: []IndexColumnStatistics{{2, 7}}, Parent: ObjectName{"s", "mid"}, Root: root}
+	p.constraints = []*Constraint{{Name: "I i", Comment: "co"}}
+	p.attached = map[OID]attachedChange{2: {true, "(fillfactor = '50')", "(b)", false}}
+	got := sc.attachedIndexStatements(p, full, "s.t")
+	want := []string{`ALTER INDEX s."I i" SET TABLESPACE "f s"`, `ALTER INDEX s."I i" SET (fillfactor = '50')`, `ALTER INDEX s."I i" RESET (b)`,
+		`ALTER INDEX s."I i" ALTER COLUMN 2 SET STATISTICS 7`, `ALTER TABLE s.t CLUSTER ON "I i"`,
+		`ALTER TABLE ONLY s.t REPLICA IDENTITY USING INDEX "I i"`, `COMMENT ON INDEX s."I i" IS 'ix'`, `COMMENT ON CONSTRAINT "I i" ON s.t IS 'co'`}
+	if len(got) == 0 || !slices.Equal(got[1:], want) {
+		t.Fatalf("got\n%s\nwant a rename and\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+	for _, w := range []string{`'"S s"."it''s"'::pg_catalog.regclass`, `to_regclass('s."I i"')`, `made, 'I i')`} {
+		if !strings.Contains(got[0], w) {
+			t.Errorf("no %s in\n%s", w, got[0])
+		}
+	}
+	full.Tablespace = ""
+	if got := sc.attachedIndexStatements(p, full, "s.t"); !strings.Contains(got[1], "d.dattablespace") {
+		t.Errorf("back to the default tablespace: %s", got[1])
+	}
+	// A constraint of the table's own makes its index under its name.
+	p.constraints[0].IsLocal = true
+	if p.madeWithParent(full) || !p.madeWithParent(plain) {
+		t.Error("madeWithParent: want the plain one alone")
+	}
+}
+
+// A partitioned partition's indexes are made anew, all of them and unnamed,
+// when one has storage parameters of its own.
+func TestRemakeAttached(t *testing.T) {
+	sc := &Scripter{opts: ScriptOptions{SchemaQualify: true, IfNotExists: true}}
+	root := func(n string) ObjectName { return ObjectName{"s", n} }
+	p := &tableParts{table: &Table{Schema: "s", Name: "m", Parents: []ObjectName{{"s", "p"}}, PartitionBound: "FOR VALUES IN ('a')", Kind: RelationPartitionedTable},
+		indexes: []*Index{
+			{OID: 1, Name: "on only", Unique: true, Definition: `CREATE UNIQUE INDEX "on only" ON ONLY s.m USING btree (k) WITH (fillfactor='50')`, Tablespace: "x", Parent: root("a"), Root: root("a")},
+			{OID: 2, Name: "pk", Constraint: "pk", Parent: root("b"), Root: root("b")},
+			{OID: 3, Name: "ex", Constraint: "ex", Exclusion: true, Tablespace: "x", Parent: root("c"), Root: root("c")},
+			{OID: 4, Name: "own", Definition: "CREATE INDEX own ON ONLY s.m USING btree (v)"},
+		},
+		constraints: []*Constraint{{Name: "pk", Definition: "PRIMARY KEY (k)"}, {Name: "ex", Definition: "EXCLUDE USING gist (k WITH =) WHERE ((k > 0)) DEFERRABLE"}},
+		attached:    map[OID]attachedChange{}}
+	if got := sc.remakeAttached(p, "s.m"); got != "" {
+		t.Errorf("nothing to remake: %s", got)
+	}
+	p.attached[1] = attachedChange{remake: true}
+	got := sc.remakeAttached(p, "s.m")
+	for _, w := range []string{
+		`('s.a', 'CREATE UNIQUE INDEX ON s.m USING btree (k) WITH (fillfactor=''50'') TABLESPACE x'),`,
+		`('s.b', 'ALTER TABLE s.m ADD PRIMARY KEY (k)'),`,
+		`('s.c', 'ALTER TABLE s.m ADD EXCLUDE USING gist (k WITH =) USING INDEX TABLESPACE x WHERE ((k > 0)) DEFERRABLE')` + "\n    )",
+		"ALTER TABLE s.p DETACH PARTITION s.m;", "ALTER TABLE s.p ATTACH PARTITION s.m FOR VALUES IN ('a');",
+	} {
+		if !strings.Contains(got, w) {
+			t.Errorf("no %s in\n%s", w, got)
+		}
+	}
+}

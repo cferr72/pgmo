@@ -93,6 +93,8 @@ var bareRefusalsAllowed = map[string][]string{
 	"extension.go": {"configuration arrays of different lengths"},
 	// A text search configuration row's mapping arrays that do not line up.
 	"text_search.go": {"mapping arrays of different lengths"},
+	// An operator family row's class arrays that do not line up.
+	"operator_class.go": {"operator class arrays of different lengths"},
 	// The capabilities read's role name, usage and admin arrays that do not
 	// line up.
 	"capabilities.go": {"pgmo: read capabilities: role arrays of different lengths"},

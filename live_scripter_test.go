@@ -666,8 +666,7 @@ func TestLiveScripterRulesAndStatistics(t *testing.T) {
 // function reading a view, a view and a function reading each other (with a
 // materialized view and a trigger on the view, and a column default), a
 // domain whose CHECK calls a function taking it (with a table of its
-// array), a changed public schema, and an index on an operator class pgmo
-// does not script.
+// array), a changed public schema, and an index on an operator class.
 func (l *liveScripter) loopFixture() {
 	l.exec(l.conn,
 		`CREATE FUNCTION "S s".next_a() RETURNS integer LANGUAGE sql STABLE BEGIN ATOMIC SELECT pg_catalog.count(*)::integer FROM "S s".u; END`,
@@ -744,13 +743,24 @@ func byLabel(t *testing.T, r *DatabaseObjectScript) (map[string]string, []string
 // (PLAN.md P5.3), replays the script into the database emptied — one
 // multi-statement string, so every object must come after what it needs —
 // and scripts it again: the same objects, in the same order, with the same
-// SQL. The loops are repaired (no Warning), the index on the unscripted
-// operator class is a note, and the script written with SchemaQualify off
-// replays to the same database too.
+// SQL. The loops are repaired (no Warning), nothing is a note, and the
+// script written with SchemaQualify off replays to the same database too.
 func TestLiveScriptDatabaseObjects(t *testing.T) {
 	l := newLiveScripter(t)
 	l.fixture()
 	l.loopFixture()
+	methods := func() {
+		l.exec(l.conn,
+			`CREATE ACCESS METHOD "My hash" TYPE INDEX HANDLER hashhandler`,
+			`COMMENT ON ACCESS METHOD "My hash" IS 'a method''s'`,
+			`CREATE OPERATOR CLASS "S s".int_my FOR TYPE integer USING "My hash" AS OPERATOR 1 =, FUNCTION 1 hashint4(integer)`,
+			`CREATE INDEX oc_my ON "S s".oc USING "My hash" (a "S s".int_my)`,
+			`CREATE TRANSFORM FOR integer LANGUAGE sql (FROM SQL WITH FUNCTION prsd_lextype(internal), TO SQL WITH FUNCTION int4recv(internal))`,
+			`CREATE FUNCTION "S s".trf(integer) RETURNS integer LANGUAGE sql TRANSFORM FOR TYPE integer AS 'SELECT 1'`,
+			`CREATE VIEW "S s".trv AS SELECT "S s".trf(1) AS a`,
+		)
+	}
+	methods()
 
 	var calls []int
 	total := -1
@@ -771,23 +781,18 @@ func TestLiveScriptDatabaseObjects(t *testing.T) {
 	}
 	var notes []string
 	for _, o := range before.Objects {
-		if o.Note != "" && o.Kind != ScriptedUnsupported {
+		if o.Note != "" {
 			notes = append(notes, o.Label+": "+o.Note)
 		}
 	}
-	if len(notes) != 1 || !strings.Contains(notes[0], `index "S s".oc_a: `) || !strings.Contains(notes[0], "int_hash") {
-		t.Errorf("notes = %q, want the index on the operator class alone", notes)
-	}
-	// The class itself too, and the family made with it: a note each.
-	for _, label := range []string{`operator class "S s".int_hash for access method hash`, `operator family "S s".int_hash for access method hash`} {
-		if i := idx(label); i < 0 || before.Objects[i].Kind != ScriptedUnsupported || before.Objects[i].Note == "" {
-			t.Errorf("no note for %s", label)
-		}
+	if len(notes) != 0 {
+		t.Errorf("notes = %q", notes)
 	}
 	for _, c := range []struct{ first, then string }{
 		{"shell type \"S s\".bt", "function \"S s\".bt_in(cstring)"},
 		{"function \"S s\".bt_out(\"S s\".bt)", "type \"S s\".bt"},
 		{"type \"S s\".bt", "table \"S s\".uses_bt"},
+		{"transform FOR integer LANGUAGE sql", "function \"S s\".trf(integer)"},
 		{"table \"S s\".u", "function \"S s\".next_a()"},
 		{"function \"S s\".next_a()", "default of \"S s\".u.a"},
 		{"table \"S s\".base", "function \"S s\".k_ok(integer)"},
@@ -807,6 +812,10 @@ func TestLiveScriptDatabaseObjects(t *testing.T) {
 		{"constraint \"ld Ok\" on domain \"S s\".ld, constraint ld_nv on domain \"S s\".ld", "table \"S s\".ald"},
 		{"schema \"S s\"", "extension citext"},
 		{"table \"S s\".t", "event trigger evt"},
+		{"access method \"My hash\"", "operator family \"S s\".int_my USING \"My hash\""},
+		{"operator class \"S s\".int_my USING \"My hash\"", "index \"S s\".oc_my"},
+		{"operator family \"S s\".int_hash USING hash", "operator class \"S s\".int_hash USING hash"},
+		{"operator class \"S s\".int_hash USING hash", "index \"S s\".oc_a"},
 	} {
 		if i, j := idx(c.first), idx(c.then); i < 0 || j < 0 || i >= j {
 			t.Errorf("%s at %d, %s at %d: want the first before", c.first, i, c.then, j)
@@ -838,7 +847,7 @@ func TestLiveScriptDatabaseObjects(t *testing.T) {
 		l.exec(l.conn, script)
 		after := l.scriptDatabase(DefaultScriptOptions(), ObjectScriptOptions{})
 		afterSQL, afterOrder := byLabel(t, after)
-		// The noted index is not in the replay, and nothing else is missing.
+		// What is noted is not in the replay, and nothing else is missing.
 		if !slices.Equal(afterOrder, beforeOrder) {
 			t.Errorf("order after replay:\n%q\nwant\n%q", afterOrder, beforeOrder)
 		}
@@ -856,6 +865,7 @@ func TestLiveScriptDatabaseObjects(t *testing.T) {
 	l.recreate()
 	l.fixture()
 	l.loopFixture()
+	methods()
 	bareScript := l.scriptDatabase(bare, ObjectScriptOptions{}).String()
 	if !strings.Contains(bareScript, "SELECT pg_catalog.set_config('search_path', '\"S s\", pg_catalog, pg_temp', false);\n\nCREATE TABLE t (") {
 		t.Errorf("bare script does not set the path before CREATE TABLE t")

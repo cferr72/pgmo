@@ -249,7 +249,7 @@ func TestLiveRoutines(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(p, ps[0]) || p.Kind != RoutineProcedure || p.Language != "plpgsql" || !p.SecurityDefiner ||
-		p.Signature() != "app.p(integer)" || !reflect.DeepEqual(p.Settings, []ParameterSetting{{"work_mem", "4MB"}}) ||
+		p.Signature() != "app.p(INOUT integer, OUT text)" || !reflect.DeepEqual(p.Settings, []ParameterSetting{{"work_mem", "4MB"}}) ||
 		!reflect.DeepEqual(p.Arguments, []RoutineArgument{{ArgumentInOut, "a", 23, "integer", ""}, {ArgumentOut, "b", 25, "text", ""}}) {
 		t.Errorf("app.p = %+v", p)
 	}

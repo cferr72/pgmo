@@ -35,6 +35,9 @@ func (s *Server) AlterRolePassword(ctx context.Context, role, password string) e
 	return s.alterRolePassword(ctx, role, password)
 }
 
+// SetSignatureArguments sets what SignatureArguments answers.
+func (r *RoutineIdentity) SetSignatureArguments(args []string) { r.signatureArguments = args }
+
 // RoutineByName is routineByName.
 func RoutineByName(ctx context.Context, q Querier, schema, name string, args []OID) (*RoutineIdentity, error) {
 	return routineByName(ctx, q, schema, name, args)
@@ -157,6 +160,21 @@ func (c *Cast) SetDatabase(d *Database) { c.db = d }
 // SetDatabase replaces the Operator's back-pointer, so a test can compare
 // the catalog fields of two Operators with reflect.DeepEqual.
 func (o *Operator) SetDatabase(d *Database) { o.db = d }
+
+// SetDatabase sets the access method's Database, as Operator.SetDatabase does.
+func (a *AccessMethod) SetDatabase(d *Database) { a.db = d }
+
+// SetDatabase sets the conversion's Database, as Operator.SetDatabase does.
+func (c *Conversion) SetDatabase(d *Database) { c.db = d }
+
+// SetDatabase sets the transform's Database, as Operator.SetDatabase does.
+func (t *Transform) SetDatabase(d *Database) { t.db = d }
+
+// SetDatabase sets the family's Database, as Operator.SetDatabase does.
+func (f *OperatorFamily) SetDatabase(d *Database) { f.db = d }
+
+// SetDatabase sets the class's Database, as Operator.SetDatabase does.
+func (c *OperatorClass) SetDatabase(d *Database) { c.db = d }
 
 // SetDatabase replaces the ForeignDataWrapper's back-pointer, so a test can
 // compare the catalog fields of two wrappers with reflect.DeepEqual.

@@ -276,8 +276,12 @@ func TestLiveTables(t *testing.T) {
 	if part := byName("part"); part.ReplicaIdentity != ReplicaIdentityFull {
 		t.Errorf("part's replica identity = %v", part.ReplicaIdentity)
 	}
+	inherited := InheritedColumn{NotNull: true, Storage: StoragePlain, Number: 2}
+	if pg18 {
+		inherited.NotNullName = "part_at_not_null"
+	}
 	if cols, err := byName("part_2026").Columns(ctx); err != nil || len(cols) != 2 || cols[1].Inherited == nil ||
-		*cols[1].Inherited != (InheritedColumn{NotNull: true, Storage: StoragePlain}) {
+		*cols[1].Inherited != inherited {
 		t.Errorf("Columns(part_2026) = %+v, %v; want at's parent's", cols, err)
 	}
 

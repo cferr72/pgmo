@@ -472,7 +472,7 @@ the routine families embed `RoutineIdentity`:
 |---|---|---|
 | `OID`, `Schema`, `Name`, `Kind` | `pg_proc.oid`, `nspname`, `proname`, `prokind` | identity; `Kind.Keyword()` is `FUNCTION`/`PROCEDURE`/`AGGREGATE` (window → `FUNCTION`) |
 | `ArgumentTypes []OID` | `proargtypes` (IN, INOUT, VARIADIC; an ordered-set aggregate's direct then aggregated) | exact match of one overload (`SameArguments`), the catalog's unique key with schema and name |
-| `ArgumentTypeNames` | built in SQL from `proargtypes` | what `Signature()` writes |
+| `ArgumentTypeNames` | built in SQL from `proargtypes` | what `Signature()` writes, but for a procedure (`SignatureArguments()`: every argument with its mode, `IN text, OUT integer`; a list without modes can name two procedures, and is refused) |
 | `IdentityArguments` | `pg_get_function_identity_arguments` | display only (modes, names, `ORDER BY`) |
 | `Signature()` | | `schema.name(t1, t2)`, the DDL key |
 
@@ -1058,6 +1058,10 @@ what is shown):
   `alloydbsuperuser`, sent as `$1`), Aurora told from RDS by an
   `aurora_version` function. A hint, not proof; untested against a real
   service (none in the lab) — the P16.2 managed-PostgreSQL work confirms it.
+
+**`Server.SystemIdentifier(ctx) (uint64, error)`** is the cluster's identity
+whatever address reached it (`pg_control_system()`), shared by its physical
+copies. Apart from `Info` because EXECUTE on the function can be revoked.
 
 Tests: `server_info_test.go` (pgmotest: every field from its own column,
 `$1` is the sorted role names, NULL paths → hidden, each service, the error
@@ -1670,7 +1674,7 @@ none:
 | `Columns` → `[]*Column` | `pg_attribute` (`attnum > 0`, not dropped) + `pg_attrdef`, `pg_type`, `pg_collation`, `attacl` | `Type` is `format_type(atttypid, atttypmod)` for a `pg_catalog` type and schema-qualified otherwise (the element's schema for an array), whatever the path; `Default` vs `GenerationExpression` split on `attgenerated` (`v`, virtual, 18+); `Collation` only when not the type's own (psql's rule); `StatisticsTarget` `COALESCE(attstattarget, -1)` — the column is `int4` on 15–16 and a nullable `int2` from 17, the same read on both; `IsLocal`/`InheritCount`; `DefaultStorage` (`typstorage`), `Compression`, `Options` (`attoptions`); `IdentitySequence`, the sequence depending on the column (`pg_depend` `i`), its ACL and comment included; `Inherited`, the first parent's column of the name; the column ACL with no default (NULL is none) |
 | `Constraints` → `[]*Constraint` | `pg_constraint` (`contype <> 't'`) | `pg_get_constraintdef`; `conkey`/`confkey` named in key order; `Enforced` is `conenforced` from 18 and `true` before (`colSince`, golden `constraint.sql`); 18's NOT NULL rows (`contype 'n'`) are listed; `Index` for `p`/`u`/`x`; FK actions and match type as `ForeignKeyAction`/`ForeignKeyMatch`, empty for other kinds |
 | `ReferencingForeignKeys` → `[]*Constraint` (`Database.ForeignKeysReferencing(ctx, oids)` for several tables) | `pg_constraint` (`contype = 'f'`, `confrelid = ANY($1)`) | the keys on other tables, and a self-reference; `Constraint.Table` is the one each is on; a referencing partition's copy of its parent's key is left out, a referenced partition's kept; golden `referencing_foreign_keys.sql` |
-| `Indexes` → `[]*Index` | `pg_index` + `pg_class`, `pg_am`, `pg_constraint`, `pg_tablespace`, `pg_inherits` | `pg_get_indexdef` (table always qualified); `KeyColumns`/`IncludedColumns` per column from `pg_get_indexdef(oid, k, true)` over `indnkeyatts`/`indnatts`; `Predicate`; `Valid`; `NullsNotDistinct` (15); `Constraint` it enforces; `Parent`, the partitioned index a partition's is attached to (P5.1); `ColumnStatistics`, the `attstattarget` set on its expressions |
+| `Indexes` → `[]*Index` | `pg_index` + `pg_class`, `pg_am`, `pg_constraint`, `pg_tablespace`, `pg_inherits` | `pg_get_indexdef` (table always qualified); `KeyColumns`/`IncludedColumns` per column from `pg_get_indexdef(oid, k, true)` over `indnkeyatts`/`indnatts`; `Predicate`; `Valid`; `NullsNotDistinct` (15); `Constraint` it enforces; `Parent`, the partitioned index a partition's is attached to (P5.1), and `Root`, the topmost one (`pg_partition_root`); `ColumnStatistics`, the `attstattarget` set on its expressions |
 | `Triggers` → `[]*Trigger` | `pg_trigger` (`NOT tgisinternal`) + `pg_proc` | the trigger family's read keyed by the table's OID (§ Triggers and event triggers) |
 | `Policies` → `[]*Policy` | `pg_policy` | `Schema`/`Table` (the table's), `Command`, `Permissive`, `Roles` in stored order (PUBLIC `""`), `Using`/`WithCheck`; one by name: `Database.PolicyByName(schema, table, name)`, `PolicyRef` (P4.13.4) |
 | `Rules` → `[]*Rule` (`rule.go`, P5.2) | `pg_rewrite` (`ev_type <> '1'`: a view's `_RETURN` rule is its definition) | `Event` (`RuleEvent`), `Instead`, `Enabled` in a trigger's codes (`TriggerEnabled`), `Definition` = `pg_get_ruledef` (relation always qualified, `;` included), the relation's `Origin`; also `View.Rules`; one by name: `Database.RuleByName(schema, table, name)`, `RuleRef` |
@@ -2160,6 +2164,28 @@ below `jit_above_cost`.
   (left, right)`, `NONE` for a prefix operator's left. A shell operator (a
   COMMUTATOR/NEGATOR named before its definition) has no function and
   result type 0.
+- **Conversions** (`conversion.go`): `Database.Conversions`,
+  `ConversionByName`, `ConversionRef`. In a schema, with an owner; the function's
+  arguments are fixed, so only its name is read.
+- **Transforms** (`transform.go`): `Database.Transforms`,
+  `TransformByType(ctx, type OID, language)`, `TransformRef(type, language)`,
+  `Transform.Signature()` → `FOR type LANGUAGE language`. No name, schema or
+  owner, as a cast.
+- **Scripting them and publications** (`scripter_publication.go`): a
+  publication's tables are written `TABLE ONLY`, as pg_dump does, and only the
+  options that are not the server's defaults.
+- **Access methods** (`access_method.go`): `Database.AccessMethods`,
+  `AccessMethodByName(ctx, name)`, `AccessMethodRef(name)`; no schema, owner or
+  ACL. `IsSystem` is by OID.
+- **Operator classes and families** (`operator_class.go`):
+  `Database.OperatorClasses`, `OperatorFamilies`, `Operator{Class,Family}ByName(ctx,
+  schema, name, method)`, `Operator{Class,Family}Ref`; `Signature()` is
+  `schema.name USING method`. `pg_amop` and `pg_amproc` rows are a family's; a
+  class owns those with a `pg_depend` edge to it, and the rest are the family's
+  loose members (`OperatorFamily.Operators`, `Functions`) — a GiST or GIN class's
+  operators among them. initdb records no edges, so its classes own the rows on
+  their input type both sides (two classes on one type share them). Members are
+  one read each over every family listed, sorted by number and type names.
 
 | Type | Catalog | Notes |
 |---|---|---|
@@ -2170,6 +2196,8 @@ below `jit_above_cost`.
 | `Language` | `pg_language` | handler, inline, validator as `ObjectName`s |
 | `Cast` | `pg_cast` | `Context` (`e`/`a`/`i`), `Method` (`f`/`i`/`b`) as the catalog's letters |
 | `Operator` | `pg_operator` | operand and result types as OIDs and `typeName` text; commutator and negator as `ObjectName`s |
+| `AccessMethod` | `pg_am` | `Kind` (`i`/`t`) as the catalog's letters; handler as an `ObjectName` |
+| `OperatorClass`, `OperatorFamily` | `pg_opclass`, `pg_opfamily` + `pg_amop`, `pg_amproc` | `Storage` empty where it is the input type; `Classes` what `DROP OPERATOR FAMILY` takes along |
 
 Tests: one offline file per source file (pgmotest: every field of two
 rows with field-count guards; each join's fragment; the filter tail; the
@@ -2506,7 +2534,7 @@ operator's operand types, a table's part by table and name.
 | `ScriptStatisticsObject` | `pg_get_statisticsobjdef`, its name rewritten as the options write it (`IF NOT EXISTS` spliced after the keyword), `ALTER STATISTICS … SET STATISTICS` for a target ≥ 0, owner, comment; an extension's member left out of its table's script |
 | `ScriptFunction`, `ScriptProcedure`, `ScriptAggregate` | `pg_get_functiondef` (its `OR REPLACE` kept only under `ScriptAlter`); `CREATE AGGREGATE` from `pg_aggregate`, each option only when not the default |
 | `ScriptSequence`, `ScriptType`, `ScriptDomain` | every option stated; `OWNED BY` as `ALTER SEQUENCE`; enum, composite, range, base and shell types; domain constraints `pg_get_constraintdef`, `NOT VALID` ones after |
-| `ScriptExtension`, `ScriptEventTrigger`, `ScriptCollation`, `ScriptTextSearch{Parser,Template,Dictionary,Configuration}`, `ScriptLanguage`, `ScriptCast`, `ScriptOperator`, `ScriptForeignDataWrapper`, `ScriptForeignServer`, `ScriptUserMapping` | built from the P4.9–P4.12 fields |
+| `ScriptExtension`, `ScriptEventTrigger`, `ScriptCollation`, `ScriptTextSearch{Parser,Template,Dictionary,Configuration}`, `ScriptLanguage`, `ScriptCast`, `ScriptOperator`, `ScriptAccessMethod`, `ScriptOperatorClass`, `ScriptOperatorFamily` (`scripter_operator_class.go`), `ScriptForeignDataWrapper`, `ScriptForeignServer`, `ScriptUserMapping` | built from the P4.9–P4.12 fields |
 | `ScriptDatabase` | `CREATE DATABASE … TEMPLATE = template0` through `createDatabaseStatement`; `ALTER DATABASE … SET` |
 | `ScriptSelect`, `ScriptInsert`, `ScriptUpdate`, `ScriptDelete`, `ScriptFunctionCall`, `ScriptExecute` (`scripter_dml.go`) | gosmo's DML templates, `<name, type,>` placeholders that do not parse (42601): every column for SELECT (a table, view, materialized view, foreign table); INSERT/UPDATE leave out generated columns and `GENERATED ALWAYS` identities, a materialized view refused; a function's `SELECT f(…)`, `SELECT * FROM f(…)` for rows or OUT arguments (a column definition list placeholder for a bare `record`, `OVER` for a window function, a trigger function refused); a procedure's `CALL` with `NULL` for each OUT argument. No verb; `SchemaQualify` names the object (pgMS's Script As, P10.1) |
 | `ServerScripter.ScriptRole`, `ScriptTablespace` | every attribute stated; settings, memberships both ways (`grantMembershipStatement`, options by release); in-place tablespace as `LOCATION ''` |
@@ -2642,10 +2670,33 @@ only (`ErrInvalidRequest` for another verb, nothing sent).
 - **DEPENDS ON EXTENSION** (`extensionDependencies`, deptype `x`) follows the
   item creating its object (`dbItem.after`); a constraint's index and a
   partition's copy of a trigger get an item (`dependOnExtensions`).
+- **A partition's index made with its parent's** (`scripter_attached_index.go`)
+  has no CREATE. What it has of its own — name, tablespace, storage parameters,
+  statistics targets, comments, replica identity, CLUSTER ON — is an item
+  (`indexStates`) after what makes the topmost index; nothing for one as the
+  server makes it, its default name (`defaultIndexName`) included. The item
+  opens with a DO block (`renameAttached`) that finds the index by the topmost
+  one's name (`Index.Root`) and gives it its own, swapping with an index the
+  server gave that name; plain statements follow. `ScriptTable` writes the same.
+  `attachedChanges` reads the settings of the indexes above, to write only what
+  differs. The server refuses storage parameters on a partitioned index once
+  made, so a partitioned partition with its own gets a DO block first
+  (`remakeAttached`, `dbScript.remakes`): DETACH, its indexes made anew, ATTACH,
+  before the items of the partitions below (`linkAttached`).
+- **Operator families and classes** (`collectOperatorClasses`): the family's
+  item adds its loose members, the class's names the family, as pg_dump. The
+  members are parts of either (`memberParts`); a family's are detachable
+  (`familyMembersPart`), for one over a range type of the family's own class.
+  Members given to a family of initdb's or an extension's, which pg_dump loses,
+  are a `ScriptedOperatorFamilyMembers` item (`collectAddedMembers`). One
+  written by the transaction (`xmin`) that made an extension's members is that
+  extension's, unless its operator or function is the user's; one that is not
+  the user's is added in a `DO` block passing over `duplicate_object`, whose
+  subtransaction keeps a one-transaction replay telling them apart.
 - **Edges** (`readOrderGraph`): every `pg_depend` row between objects ≥
   16384, plus each part's relation or domain (`pg_attrdef`,
   `pg_constraint`, `pg_index`, `pg_trigger`, `pg_rewrite`, `pg_policy`,
-  `pg_statistic_ext`). `fold`: an `i`, `P` or `e` edge makes its object part
+  `pg_statistic_ext`) and each publication entry's publication. `fold`: an `i`, `P` or `e` edge makes its object part
   of the other (array → element type, rowtype → relation, constraint index
   → constraint, FK triggers → key, constraint → its constraint trigger,
   partition index/trigger → parent's, member → extension); such objects are
@@ -2657,7 +2708,7 @@ only (`ErrInvalidRequest` for another verb, nothing sent).
   (`viewQueryPart`) carried as a detachable `orderPart`. Edges the other way: a sequence's `a` edge
   goes to its `OWNED BY` item; a base type's I/O function (a function the
   type also needs) needs the shell. An edge to an object no item creates
-  (OID ≥ 16384: an operator class, an access method …) is the item's
+  (OID ≥ 16384) is the item's
   `unscripted`, described by `describeObjects` (`pg_describe_object`).
 - **Sort** (`orderGraph.sort`): Kahn's, ties by rank (pg_dump's type
   order), schema, name with arguments, label. Stuck: `repair` walks from the
@@ -2703,8 +2754,8 @@ other verbs refused sending nothing). `TestLiveScriptDatabaseObjects`:
 through SQL-body functions, a view's and a domain's loops, two tables' foreign keys naming each other, a
 base type with internal I/O functions, a serial, a string-bodied function
 naming a later table, a function reading a view a view reads, a changed
-`public`, an index on an operator class) scripted whole, no Warning, one
-note (the index), the pairs that must be ordered checked; replayed as one
+`public`, an index on an operator class, a transform, the function using it and
+a view calling that) scripted whole, no Warning and no note, the pairs that must be ordered checked; replayed as one
 multi-statement string into the database emptied and scripted again — same
 objects, order and SQL; `Kinds`; the same with `SchemaQualify` off. Green
 on pg15–pg18; sweep (`sweepScripter`, both roles) green on pg15 and pg18.
@@ -2725,10 +2776,7 @@ diff). Comparing the restores' dumps rather than the two texts normalises
 both, since `pg_dump` writes each. Normalised further: comments, blank
 lines and psql meta-commands (`\restrict`); `SET transaction_timeout`
 (pg_dump 18's, refused by 15–16); the lab clusters' own `pg_attver`
-attribute option. Every diff line must match a `fidelityGaps` entry (gated
-by server version) and every entry must match a line, so a closed gap fails
-the test until it is deleted there and in `OPEN-THREADS.md` § Scripter
-fidelity. The test shells out to `pg_dump` (pgmo never does, D12) and skips
+attribute option. Any difference fails the test. The test shells out to `pg_dump` (pgmo never does, D12) and skips
 without one on PATH; `-livedb` must be a keyword/value string (`dbname` is
 appended). The fixture's `plx` language is dropped first: `pg_dump` writes a
 language with system handler functions as a bare `CREATE LANGUAGE`, which

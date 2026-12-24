@@ -5,6 +5,7 @@ package pgmo
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -113,11 +114,13 @@ func TestLiveRoutineIdentity(t *testing.T) {
 		}
 		sig := got.Signature()
 
-		// The signature resolves to the routine under replay's path, where
-		// the server's own regprocedure text may not.
+		// The signature, without a procedure's OUT arguments, resolves to the
+		// routine under replay's path, where the server's own regprocedure text
+		// may not.
+		inputs := got.QualifiedName() + "(" + strings.Join(got.ArgumentTypeNames, ", ") + ")"
 		var resolved *OID
-		if err := replay.Pool().QueryRow(ctx, "SELECT pg_catalog.to_regprocedure($1)::pg_catalog.oid", sig).Scan(&resolved); err != nil {
-			t.Fatalf("to_regprocedure(%s): %v", sig, err)
+		if err := replay.Pool().QueryRow(ctx, "SELECT pg_catalog.to_regprocedure($1)::pg_catalog.oid", inputs).Scan(&resolved); err != nil {
+			t.Fatalf("to_regprocedure(%s): %v", inputs, err)
 		}
 		if resolved == nil || *resolved != w.oid {
 			t.Errorf("%s: replayed resolves to %v, want %d", sig, resolved, w.oid)

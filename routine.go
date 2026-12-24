@@ -572,21 +572,26 @@ func (a routineArgumentArrays) arguments() ([]RoutineArgument, error) {
 }
 
 // identity sets r's ArgumentTypeNames from args — the input arguments'
-// Type, in order — after checking that their OIDs are r's ArgumentTypes,
+// Type, in order — and a procedure's SignatureArguments, after checking that their OIDs are r's ArgumentTypes,
 // so the names cannot drift from the key they spell.
 func (a routineArgumentArrays) identity(r *RoutineIdentity, args []RoutineArgument) error {
 	var inputs []OID
 	names := make([]string, 0, len(r.ArgumentTypes))
+	all := make([]string, 0, len(args))
 	for _, arg := range args {
 		if arg.Mode.IsInput() {
 			inputs = append(inputs, arg.TypeOID)
 			names = append(names, arg.Type)
 		}
+		all = append(all, signatureArgument(arg.Mode, arg.Type))
 	}
 	if !r.SameArguments(inputs) {
 		return fmt.Errorf("argument types %v of the inputs, not proargtypes' %v", inputs, r.ArgumentTypes)
 	}
 	r.ArgumentTypeNames = names
+	if r.Kind == RoutineProcedure && len(all) > 0 {
+		r.signatureArguments = all
+	}
 	return nil
 }
 
@@ -931,8 +936,10 @@ func (d *Database) ProcedureByName(ctx context.Context, schema, name string, arg
 }
 
 // ProcedureRef returns a handle for the procedure schema.name without
-// reading the catalog, as FunctionRef does (Kind RoutineProcedure). It is
-// not interchangeable with ProcedureByName.
+// reading the catalog, as FunctionRef does (Kind RoutineProcedure). Each
+// argument, an OUT one too, is given with its mode, as "OUT integer": without
+// it the server may find the name ambiguous (SignatureArguments has them of a
+// procedure read). It is not interchangeable with ProcedureByName.
 func (d *Database) ProcedureRef(schema, name string, argumentTypes []string) *Procedure {
 	return &Procedure{db: d, RoutineIdentity: RoutineIdentity{Schema: schema, Name: name, Kind: RoutineProcedure,
 		ArgumentTypeNames: argumentTypes}}
