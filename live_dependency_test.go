@@ -78,6 +78,7 @@ func TestLiveDependencies(t *testing.T) {
 
 	l.dependencyCrossCheck(ts)
 	l.dependencyCases(ts)
+	l.dependentsOpen()
 	l.searches()
 	l.ownedWrites()
 }
@@ -377,6 +378,102 @@ func (l *liveObjectWrites) dependencyCases(ts *Tablespace) {
 	l.ok("read pg_catalog", err)
 	if got, err := d.Dependents(ctx, pgc.Address()); err != nil || len(got) != 0 {
 		t.Errorf("pg_catalog's dependents: %d, %v; want none recorded — initdb's objects are pinned", len(got), err)
+	}
+}
+
+// dependentsOpen reads every dependent of the schema and of a type back by
+// the names Dependents gives it alone, and wants the same OID: overloads
+// apart, names needing quotes, types of pg_catalog and of the schema, arrays.
+// What it adds is dropped again, as searches lists the schema whole.
+func (l *liveObjectWrites) dependentsOpen() {
+	t, d, ctx := l.t, l.d, l.ctx
+	sc := pgsql.QuoteIdent(liveObjSchema)
+	odd := sc + `."f.(""x"`
+	mood := sc + ".mood"
+	args := []string{"()", "(integer, text[])", "(" + mood + "[], character varying, \"char\")"}
+	for _, a := range args {
+		l.exec("CREATE FUNCTION " + odd + a + " RETURNS integer LANGUAGE sql AS 'SELECT 1'")
+	}
+	l.exec("CREATE PROCEDURE " + sc + ".pr(INOUT a " + mood + ") LANGUAGE sql AS 'SELECT a'")
+	l.exec("CREATE AGGREGATE " + sc + ".ag(integer) (SFUNC = pg_catalog.int4pl, STYPE = integer)")
+	l.exec("CREATE MATERIALIZED VIEW " + sc + `."m ""v" AS SELECT 1 AS a`)
+
+	schema, err := d.SchemaByName(ctx, liveObjSchema)
+	l.ok("read schema", err)
+	mt, err := d.TypeByName(ctx, liveObjSchema, "mood")
+	l.ok("read mood", err)
+	opened := map[string]int{}
+	for _, a := range []ObjectAddress{schema.Address(), mt.Address()} {
+		deps, err := d.Dependents(ctx, a)
+		l.ok("dependents", err)
+		for _, x := range deps {
+			var got ObjectAddress
+			var names []string
+			var err error
+			switch x.Type {
+			case "table":
+				var o *Table
+				if o, err = d.TableByName(ctx, x.Schema, x.Name); err == nil {
+					got = o.Address()
+				}
+			case "view":
+				var o *View
+				if o, err = d.ViewByName(ctx, x.Schema, x.Name); err == nil {
+					got = o.Address()
+				}
+			case "materialized view":
+				var o *MaterializedView
+				if o, err = d.MaterializedViewByName(ctx, x.Schema, x.Name); err == nil {
+					got = o.Address()
+				}
+			case "sequence":
+				var o *Sequence
+				if o, err = d.SequenceByName(ctx, x.Schema, x.Name); err == nil {
+					got = o.Address()
+				}
+			case "function":
+				var o *Function
+				if o, err = d.FunctionByName(ctx, x.Schema, x.Name, x.ArgumentTypes); err == nil {
+					got, names = o.Address(), o.ArgumentTypeNames
+				}
+			case "procedure":
+				var o *Procedure
+				if o, err = d.ProcedureByName(ctx, x.Schema, x.Name, x.ArgumentTypes); err == nil {
+					got, names = o.Address(), o.ArgumentTypeNames
+				}
+			case "aggregate":
+				var o *Aggregate
+				if o, err = d.AggregateByName(ctx, x.Schema, x.Name, x.ArgumentTypes); err == nil {
+					got, names = o.Address(), o.ArgumentTypeNames
+				}
+			case "type":
+				oid := l.scalar(`SELECT t.oid::pg_catalog.text FROM pg_catalog.pg_type t
+					JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace WHERE n.nspname = $1 AND t.typname = $2`, x.Schema, x.Name)
+				if oid == fmt.Sprint(x.OID) {
+					got = x.Address()
+				}
+			default:
+				continue
+			}
+			if err != nil || got != x.Address() {
+				t.Errorf("%+v opens as %+v, %v", x, got, err)
+			}
+			if x.Catalog == "pg_proc" && (x.ArgumentTypes == nil || !slices.Equal(names, x.ArgumentTypeNames)) {
+				t.Errorf("%s: ArgumentTypes %v, ArgumentTypeNames %q; want the handle's %q", x.Identity, x.ArgumentTypes, x.ArgumentTypeNames, names)
+			}
+			opened[x.Type]++
+		}
+	}
+	for _, typ := range []string{"table", "view", "materialized view", "sequence", "function", "procedure", "aggregate", "type"} {
+		if opened[typ] == 0 {
+			t.Errorf("no %s among the dependents opened: %v", typ, opened)
+		}
+	}
+	l.exec("DROP MATERIALIZED VIEW " + sc + `."m ""v"`)
+	l.exec("DROP AGGREGATE " + sc + ".ag(integer)")
+	l.exec("DROP PROCEDURE " + sc + ".pr(" + mood + ")")
+	for _, a := range args {
+		l.exec("DROP FUNCTION " + odd + a)
 	}
 }
 

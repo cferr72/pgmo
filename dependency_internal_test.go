@@ -38,3 +38,28 @@ func TestDependencyQueriesFoldEverywhere(t *testing.T) {
 		t.Errorf("fold join:\n%s", join)
 	}
 }
+
+// Each catalog's address names are read by its own shape, and one that is
+// not schema-and-name or a name alone gives neither.
+func TestDependencyName(t *testing.T) {
+	for _, c := range []struct {
+		catalog      string
+		names        []string
+		schema, name string
+	}{
+		{"pg_class", []string{"W.x", `v "q`}, "W.x", `v "q`},
+		{"pg_type", []string{"s", "my type"}, "s", "my type"},
+		{"pg_opclass", []string{"btree", "s", "ops"}, "s", "ops"},
+		{"pg_namespace", []string{"W.x"}, "", "W.x"},
+		{"pg_authid", []string{"r"}, "", "r"},
+		{"pg_cast", []string{"bigint"}, "", ""},
+		{"pg_publication_rel", []string{"s", "t"}, "", ""},
+		{"pg_user_mapping", []string{"u"}, "", ""},
+		{"pg_class", nil, "", ""},
+		{"pg_authid", nil, "", ""},
+	} {
+		if schema, name := dependencyName(c.catalog, c.names); schema != c.schema || name != c.name {
+			t.Errorf("dependencyName(%s, %q) = %q, %q; want %q, %q", c.catalog, c.names, schema, name, c.schema, c.name)
+		}
+	}
+}

@@ -15,7 +15,8 @@ import (
 
 // The column types of every dependency read, in SELECT order.
 var dependencyTypes = []uint32{pgtype.TextOID, pgtype.TextOID, pgtype.OIDOID, pgtype.TextOID, pgtype.TextOID,
-	pgtype.TextOID, pgtype.BoolOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID}
+	pgtype.TextOID, pgtype.BoolOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID,
+	pgtype.TextArrayOID, pgtype.OIDArrayOID, pgtype.TextArrayOID}
 
 // The reads told apart in a fake: each direction inside a database, and
 // between shared objects.
@@ -34,12 +35,12 @@ const (
 func TestDependenciesFillEveryField(t *testing.T) {
 	f := pgmotest.New(t)
 	other := f.Database("appdb")
-	row := func(catalog string, oid uint32, typ, identity, deptype string, shared bool, partType, part, ownType, own string) []any {
-		return []any{"app.v", catalog, oid, typ, identity, deptype, shared, partType, part, ownType, own}
+	row := func(catalog string, oid uint32, typ, identity, deptype string, shared bool, partType, part, ownType, own string, names ...string) []any {
+		return []any{"app.v", catalog, oid, typ, identity, deptype, shared, partType, part, ownType, own, names, []uint32{}, []string{}}
 	}
 	other.On(dependenciesMatch, rowsOf(dependencyTypes,
-		row("pg_class", 501, "table", "app.t", "n", false, "table column", "app.t.id", "rule", `"_RETURN" on app.v`),
-		row("pg_authid", 10, "role", `"R r"`, "o", true, "", "", "", ""),
+		row("pg_class", 501, "table", "app.t", "n", false, "table column", "app.t.id", "rule", `"_RETURN" on app.v`, "app", "t"),
+		row("pg_authid", 10, "role", `"R r"`, "o", true, "", "", "", "", "R r"),
 		row("pg_authid", 11, "role", "r2", "a", true, "", "", "", ""),
 		row("pg_authid", 12, "role", "r3", "r", true, "", "", "policy", "p on app.t"),
 		row("pg_authid", 13, "role", "r4", "i", true, "", "", "", ""),
@@ -57,16 +58,19 @@ func TestDependenciesFillEveryField(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n := reflect.TypeFor[pgmo.Dependency]().NumField(); n != 10 {
-		t.Errorf("Dependency has %d fields; this test checks 10 — add the new one", n)
+	if n := reflect.TypeFor[pgmo.Dependency]().NumField(); n != 14 {
+		t.Errorf("Dependency has %d fields; this test checks 14 — add the new one", n)
 	}
-	want0 := pgmo.Dependency{Catalog: "pg_class", OID: 501, Type: "table", Identity: "app.t", Kind: pgmo.DependencyNormal,
+	want0 := pgmo.Dependency{Catalog: "pg_class", OID: 501, Type: "table", Identity: "app.t", Schema: "app", Name: "t", Kind: pgmo.DependencyNormal,
 		PartType: "table column", Part: "app.t.id", OwnPartType: "rule", OwnPart: `"_RETURN" on app.v`}
-	if len(got) != 14 || got[0] != want0 {
+	if len(got) != 14 || !reflect.DeepEqual(got[0], want0) {
 		t.Fatalf("Dependencies = %+v, want 14 starting %+v", got, want0)
 	}
 	if got[0].Address() != (pgmo.ObjectAddress{Catalog: "pg_class", OID: 501}) {
 		t.Errorf("Address() = %+v", got[0].Address())
+	}
+	if got[1].Schema != "" || got[1].Name != "R r" {
+		t.Errorf("role named %q.%q, want its name unquoted and no schema", got[1].Schema, got[1].Name)
 	}
 	kinds := []pgmo.DependencyKind{pgmo.DependencyNormal, pgmo.DependencyOwner, pgmo.DependencyPrivilege, pgmo.DependencyPolicyRole,
 		pgmo.DependencyInitialPrivilege, pgmo.DependencyTablespace, pgmo.DependencyAuto, pgmo.DependencyInternal,
@@ -94,12 +98,44 @@ func TestDependenciesFillEveryField(t *testing.T) {
 	}
 }
 
+// A routine carries the argument types that pick its overload, empty and
+// not nil when it takes none — FunctionByName reads nil as "the only one" —
+// and nothing else carries any.
+func TestDependentsNameRoutines(t *testing.T) {
+	f := pgmotest.New(t)
+	row := func(catalog, typ string, names []string, types []uint32, typeNames []string) []any {
+		return []any{"app.t", catalog, uint32(1), typ, "i", "n", false, "", "", "", "", names, types, typeNames}
+	}
+	f.On(dependentsMatch, rowsOf(dependencyTypes,
+		row("pg_proc", "function", []string{"S x", "f.g"}, []uint32{23, 1009}, []string{"integer", "text[]"}),
+		row("pg_proc", "function", []string{"S x", "f.g"}, []uint32{}, []string{}),
+		row("pg_class", "view", []string{"S x", `v "q`}, []uint32{}, []string{})))
+	got, err := f.Server().DatabaseRef(pgmotest.DefaultDatabase).Dependents(t.Context(), pgmo.ObjectAddress{Catalog: "pg_class", OID: 7})
+	if err != nil || len(got) != 3 {
+		t.Fatalf("Dependents = %+v, %v", got, err)
+	}
+	for i, want := range []struct {
+		name  string
+		types []pgmo.OID
+		names []string
+	}{
+		{"f.g", []pgmo.OID{23, 1009}, []string{"integer", "text[]"}},
+		{"f.g", []pgmo.OID{}, []string{}},
+		{`v "q`, nil, nil},
+	} {
+		if g := got[i]; g.Schema != "S x" || g.Name != want.name ||
+			!reflect.DeepEqual(g.ArgumentTypes, want.types) || !reflect.DeepEqual(g.ArgumentTypeNames, want.names) {
+			t.Errorf("row %d = %#v, want %+v", i, g, want)
+		}
+	}
+}
+
 // The read's own row tells the cases apart: an object with no edge is an
 // empty list, an identity of NULL — or no row, for a catalog that is no
 // pg_catalog table — is ErrNotFound; a server error is wrapped once.
 func TestDependenciesNotFoundAndNone(t *testing.T) {
 	addr := pgmo.ObjectAddress{Catalog: "pg_proc", OID: 7}
-	nulls := []any{nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil}
+	nulls := []any{nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil, nil}
 	for _, c := range []struct {
 		name    string
 		rows    [][]any
@@ -167,15 +203,15 @@ func TestDependencyReadsRefuse(t *testing.T) {
 
 	// The reads each side takes.
 	f.Database("appdb").On(dependentsMatch, rowsOf(dependencyTypes,
-		[]any{"r", "pg_class", uint32(5), "table", "app.t", "a", true, "", "", "", ""}))
+		[]any{"r", "pg_class", uint32(5), "table", "app.t", "a", true, "", "", "", "", []string{}, []uint32{}, []string{}}))
 	got, err := d.Dependents(t.Context(), role)
 	if err != nil || len(got) != 1 || got[0].Kind != pgmo.DependencyPrivilege || !got[0].Shared {
 		t.Errorf("Database.Dependents(role) = %+v, %v", got, err)
 	}
 	f.On(sharedDependenciesMatch, rowsOf(dependencyTypes,
-		[]any{"appdb", "pg_authid", uint32(2), "role", "r", "o", true, "", "", "", ""}))
+		[]any{"appdb", "pg_authid", uint32(2), "role", "r", "o", true, "", "", "", "", []string{}, []uint32{}, []string{}}))
 	f.On(sharedDependentsMatch, rowsOf(dependencyTypes,
-		[]any{"r", "pg_database", uint32(3), "database", "appdb", "o", true, "", "", "", ""}))
+		[]any{"r", "pg_database", uint32(3), "database", "appdb", "o", true, "", "", "", "", []string{}, []uint32{}, []string{}}))
 	f.On(dependentDatabasesMatch, rowsOf([]uint32{pgtype.TextOID}, []any{"appdb"}, []any{`My "DB"`}))
 	if got, err := s.Dependencies(t.Context(), pgmo.ObjectAddress{Catalog: "pg_database", OID: 3}); err != nil ||
 		len(got) != 1 || got[0].Kind != pgmo.DependencyOwner || got[0].Identity != "r" {

@@ -122,6 +122,32 @@ func TestLiveScriptFidelityMore(t *testing.T) {
 		// Column facts.
 		`CREATE TABLE s.cols (a text, b text, c text NOT NULL) WITH (autovacuum_enabled = off, toast.autovacuum_enabled = off)`,
 	)
+	l.exec(l.conn,
+		// Privileges changed on what CREATE DATABASE and CREATE EXTENSION made.
+		`REVOKE USAGE ON SCHEMA public FROM PUBLIC`,
+		`GRANT EXECUTE ON FUNCTION pg_catalog.pg_read_file(text) TO pg_monitor`,
+		`REVOKE EXECUTE ON FUNCTION pg_catalog.pg_sleep(float8) FROM PUBLIC`,
+		`REVOKE SELECT ON pg_catalog.pg_proc FROM PUBLIC`,
+		`GRANT SELECT (rolpassword) ON pg_catalog.pg_authid TO pg_monitor WITH GRANT OPTION`,
+		`REVOKE USAGE ON LANGUAGE plpgsql FROM PUBLIC`,
+		`REVOKE EXECUTE ON FUNCTION public.cash_dist(money, money) FROM PUBLIC`,
+		`GRANT USAGE ON TYPE public.gbtreekey4 TO pg_monitor WITH GRANT OPTION`,
+		// Objects dropped with an extension they are no member of.
+		`CREATE FUNCTION s.dep() RETURNS integer LANGUAGE sql AS 'SELECT 1'`,
+		`ALTER FUNCTION s.dep() DEPENDS ON EXTENSION btree_gist`,
+		`CREATE PROCEDURE s.depp() LANGUAGE sql AS ''`,
+		`ALTER PROCEDURE s.depp() DEPENDS ON EXTENSION btree_gist`,
+		`ALTER MATERIALIZED VIEW s.mv DEPENDS ON EXTENSION btree_gist`,
+		`ALTER INDEX s.k_brin DEPENDS ON EXTENSION btree_gist`,
+		`ALTER INDEX s.pp_pkey DEPENDS ON EXTENSION btree_gist`,
+		`ALTER TRIGGER ct ON s.t DEPENDS ON EXTENSION btree_gist`,
+		`ALTER TRIGGER ft_t ON s.fp1 DEPENDS ON EXTENSION btree_gist`,
+		// An identity sequence's persistence, not its table's.
+		`CREATE UNLOGGED TABLE s.ul (a integer GENERATED ALWAYS AS IDENTITY)`,
+		`ALTER SEQUENCE s.ul_a_seq SET LOGGED`,
+		`CREATE TABLE s.lg (a integer GENERATED ALWAYS AS IDENTITY)`,
+		`ALTER SEQUENCE s.lg_a_seq SET UNLOGGED`,
+	)
 	// An index a failed CREATE INDEX CONCURRENTLY left.
 	if _, err := l.conn.Exec(l.ctx, `CREATE UNIQUE INDEX CONCURRENTLY fk_bad ON s.fk ((1))`); err == nil {
 		t.Fatal("the duplicate key did not fail")

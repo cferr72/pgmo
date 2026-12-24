@@ -408,6 +408,44 @@ func TestLiveScriptInheritedNotNull(t *testing.T) {
 	}
 }
 
+// TestLiveScriptTableOwnedSequences: DROP TABLE drops the sequences the
+// table's columns own, so its script makes them again; run as another role
+// than the owner, each is its owner's before OWNED BY, which the server refuses
+// between two owners. A partitioned table's DROP is announced.
+func TestLiveScriptTableOwnedSequences(t *testing.T) {
+	l := newLiveScripter(t)
+	l.exec(l.conn, `CREATE SCHEMA "S s"`,
+		`CREATE TABLE "S s".t (id serial PRIMARY KEY, big bigserial, other integer)`,
+		`CREATE SEQUENCE "S s".x OWNED BY "S s".t.other`,
+		`COMMENT ON SEQUENCE "S s".t_id_seq IS 'a serial''s'`,
+		`GRANT USAGE ON SEQUENCE "S s".x TO pg_read_all_data`,
+		`ALTER TABLE "S s".t OWNER TO pg_monitor`,
+		`CREATE TABLE "S s".p (a integer) PARTITION BY LIST (a)`,
+		`CREATE TABLE "S s".p1 PARTITION OF "S s".p FOR VALUES IN (1) PARTITION BY LIST (a)`,
+		`CREATE TABLE "S s".p11 PARTITION OF "S s".p1 FOR VALUES IN (1)`)
+	for _, qualify := range []bool{true, false} {
+		o := DefaultScriptOptions()
+		o.Verb, o.SchemaQualify = ScriptDropAndCreate, qualify
+		sc := NewScripter(l.s.DatabaseRef(l.db), o)
+		for what, script := range map[string]func() (string, error){
+			"table":    func() (string, error) { return sc.ScriptTable(l.ctx, "S s", "t") },
+			"sequence": func() (string, error) { return sc.ScriptSequence(l.ctx, "S s", "x") },
+		} {
+			s, err := script()
+			if err != nil {
+				t.Fatal(err)
+			}
+			l.exec(l.conn, `SET search_path TO "S s"`, s, `RESET search_path`)
+			if again, err := script(); err != nil || again != s {
+				t.Errorf("qualify %v, %s scripted again: %v\n%s\nwant\n%s", qualify, what, err, again, s)
+			}
+		}
+		if s, err := sc.ScriptTable(l.ctx, "S s", "p"); err != nil || !strings.HasPrefix(s, "-- WARNING: DROP TABLE ") || !strings.Contains(s, `again: "S s".p1, "S s".p11`+"\n") {
+			t.Errorf("a partitioned table: %v\n%s", err, s)
+		}
+	}
+}
+
 // TestLiveScriptTableAccessMethod: a table, a materialized view and, where the
 // server has it (17+), a partitioned table and its partitions come back with
 // the access method they had, whatever the parent's.

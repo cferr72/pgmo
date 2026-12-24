@@ -141,10 +141,11 @@ func (o ScriptOptions) identitySequenceName(temporary bool) func(*IdentitySequen
 }
 
 // identityStatements restate the comments and the privileges of the identity
-// sequences columnElements and inheritedColumnStatements create. The owner is
-// the table's (ALTER TABLE … OWNER TO takes the sequence along), so it is not
+// sequences columnElements and inheritedColumnStatements create, and before the
+// comments a persistence that is not the table's, table. The owner is the
+// table's (ALTER TABLE … OWNER TO takes the sequence along), so it is not
 // written.
-func (sc *Scripter) identityStatements(columns []*Column, owner string,
+func (sc *Scripter) identityStatements(columns []*Column, table Persistence, owner string,
 	seqName func(*IdentitySequence) ObjectName) (comments, privileges []string) {
 	for _, c := range columns {
 		q := c.IdentitySequence
@@ -152,6 +153,13 @@ func (sc *Scripter) identityStatements(columns []*Column, owner string,
 			continue
 		}
 		on := "SEQUENCE " + seqName(q).QualifiedName()
+		switch {
+		case q.Persistence == table:
+		case q.Persistence == PersistencePermanent:
+			comments = append(comments, "ALTER "+on+" SET LOGGED")
+		case q.Persistence == PersistenceUnlogged:
+			comments = append(comments, "ALTER "+on+" SET UNLOGGED")
+		}
 		comments = append(comments, sc.opts.comment(on, q.Comment))
 		privileges = append(privileges, sc.opts.privileges(on, SecurableSequence, owner, q.Privileges, q.PrivilegesDefault, sc.db.server.version)...)
 	}

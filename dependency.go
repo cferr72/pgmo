@@ -173,6 +173,22 @@ type Dependency struct {
 	// argument types, a trigger or policy as "name on table".
 	Identity string
 
+	// Schema and Name are the other object's own, as stored and unquoted,
+	// for a by-name read (Database.ViewByName…) with no parsing of Identity.
+	// Schema is empty for an object in none (a role, a schema, an extension).
+	// Both are empty for one no name of its own picks out: a cast, a
+	// transform, a user mapping, default privileges, a publication's entry,
+	// a large object, an operator family's member, a role membership.
+	Schema, Name string
+
+	// ArgumentTypes and ArgumentTypeNames tell a function, procedure or
+	// aggregate from its overloads, as RoutineIdentity's fields of those
+	// names: the OIDs FunctionByName takes, the names FunctionRef takes.
+	// Empty and not nil for a routine with no arguments, so FunctionByName
+	// reads that overload; nil for any other object.
+	ArgumentTypes     []OID
+	ArgumentTypeNames []string
+
 	// Kind is how the edge binds the two (DependencyNormal…); Shared
 	// reports a pg_shdepend edge — to a role or a tablespace, or between
 	// shared objects.
@@ -220,13 +236,16 @@ func dependencyFold(f string) string {
 }
 
 // dependencyFolded replaces the markers /*fold f*/ and /*foldjoin f*/ in
-// sql with dependencyFold("f") and dependencyFoldJoin("f"). The queries
-// are whole literals around them so that what each names — its CTEs —
-// is declared in the literal that reads it.
+// sql with dependencyFold("f") and dependencyFoldJoin("f"), and
+// /*typename at*/ and /*typejoins at*/ with typeName and typeJoins of an
+// argument type. The queries are whole literals around them so that what
+// each names — its CTEs — is declared in the literal that reads it.
 func dependencyFolded(sql string) string {
 	return strings.NewReplacer(
 		"/*fold f*/", dependencyFold("f"),
 		"/*foldjoin f*/", dependencyFoldJoin("f"),
+		"/*typename at*/", typeName("at"),
+		"/*typejoins at*/", typeJoins("JOIN", "a.oid", "at"),
 	).Replace(sql)
 }
 
@@ -242,6 +261,13 @@ func dependencyFolded(sql string) string {
 // x's identity, NULL when x does not exist, and the row is there even with
 // no edge (the LEFT JOIN), so "no such object" and "no dependencies" read
 // apart in one statement.
+//
+// The far object's names are pg_identify_object_as_address's, unquoted
+// (dependencyName), but for a type, which it gives as one quoted text:
+// pg_type's own. A routine's argument types are typeName's, not its
+// object_args, which qualify pg_catalog's ("pg_catalog.text") as
+// RoutineIdentity does not; ar reads them grouped, for the routines reached
+// alone, rather than by a subquery per row (routineArguments).
 var dependenciesQuery = dependencyFolded(`WITH RECURSIVE x AS (
 	SELECT c.oid AS cls, $2::pg_catalog.oid AS obj FROM pg_catalog.pg_class c
 	WHERE c.relname = $1::pg_catalog.text AND c.relnamespace = 'pg_catalog'::pg_catalog.regnamespace
@@ -269,7 +295,8 @@ var dependenciesQuery = dependencyFolded(`WITH RECURSIVE x AS (
 	/*foldjoin f*/
 	WHERE /*fold f*/
 )
-SELECT xi.identity, r.catalog, r.oid, r.type, r.identity, r.deptype, r.shared, r.part_type, r.part, r.own_type, r.own
+SELECT xi.identity, r.catalog, r.oid, r.type, r.identity, r.deptype, r.shared, r.part_type, r.part, r.own_type, r.own,
+	r.names, r.arg_types, r.arg_type_names
 FROM (SELECT (pg_catalog.pg_identify_object(x.cls, x.obj, 0)).identity FROM x) AS xi
 LEFT JOIN (
 	SELECT DISTINCT rc.relname::pg_catalog.text AS catalog, u.robj AS oid,
@@ -277,7 +304,10 @@ LEFT JOIN (
 		CASE WHEN e.cls = u.rcls AND e.obj = u.robj AND e.sub = 0 THEN '' ELSE COALESCE(ep.type, '') END AS part_type,
 		CASE WHEN e.cls = u.rcls AND e.obj = u.robj AND e.sub = 0 THEN '' ELSE COALESCE(ep.identity, '') END AS part,
 		CASE WHEN e.own_cls = x.cls AND e.own_obj = x.obj AND e.own_sub = 0 THEN '' ELSE COALESCE(op.type, '') END AS own_type,
-		CASE WHEN e.own_cls = x.cls AND e.own_obj = x.obj AND e.own_sub = 0 THEN '' ELSE COALESCE(op.identity, '') END AS own
+		CASE WHEN e.own_cls = x.cls AND e.own_obj = x.obj AND e.own_sub = 0 THEN '' ELSE COALESCE(op.identity, '') END AS own,
+		CASE WHEN ty.oid IS NULL THEN COALESCE(oa.object_names, '{}')
+			ELSE ARRAY[tyn.nspname::pg_catalog.text, ty.typname::pg_catalog.text] END AS names,
+		COALESCE(ar.types, '{}') AS arg_types, COALESCE(ar.typenames, '{}') AS arg_type_names
 	FROM edges e
 	CROSS JOIN x
 	JOIN up u ON u.cls = e.cls AND u.obj = e.obj
@@ -285,6 +315,16 @@ LEFT JOIN (
 	CROSS JOIN LATERAL pg_catalog.pg_identify_object(u.rcls, u.robj, 0) AS ro
 	CROSS JOIN LATERAL pg_catalog.pg_identify_object(e.cls, e.obj, e.sub) AS ep
 	CROSS JOIN LATERAL pg_catalog.pg_identify_object(e.own_cls, e.own_obj, e.own_sub) AS op
+	CROSS JOIN LATERAL pg_catalog.pg_identify_object_as_address(u.rcls, u.robj, 0) AS oa
+	LEFT JOIN pg_catalog.pg_type ty ON u.rcls = 'pg_catalog.pg_type'::pg_catalog.regclass AND ty.oid = u.robj
+	LEFT JOIN pg_catalog.pg_namespace tyn ON tyn.oid = ty.typnamespace
+	LEFT JOIN (SELECT p.oid, pg_catalog.array_agg(a.oid ORDER BY a.n), pg_catalog.array_agg(/*typename at*/ ORDER BY a.n)
+		FROM (SELECT DISTINCT up.robj FROM up WHERE up.rcls = 'pg_catalog.pg_proc'::pg_catalog.regclass) AS rp
+		JOIN pg_catalog.pg_proc p ON p.oid = rp.robj
+		CROSS JOIN LATERAL pg_catalog.unnest(p.proargtypes::pg_catalog.oid[]) WITH ORDINALITY AS a(oid, n)
+		/*typejoins at*/
+		GROUP BY p.oid) AS ar(proc, types, typenames)
+		ON u.rcls = 'pg_catalog.pg_proc'::pg_catalog.regclass AND ar.proc = u.robj
 	WHERE NOT EXISTS (SELECT FROM pg_catalog.pg_depend f
 			/*foldjoin f*/
 			WHERE f.classid = u.rcls AND f.objid = u.robj AND /*fold f*/)
@@ -322,7 +362,8 @@ var dependentsQuery = dependencyFolded(`WITH RECURSIVE x AS (
 	/*foldjoin f*/
 	WHERE /*fold f*/
 )
-SELECT xi.identity, r.catalog, r.oid, r.type, r.identity, r.deptype, r.shared, r.part_type, r.part, r.own_type, r.own
+SELECT xi.identity, r.catalog, r.oid, r.type, r.identity, r.deptype, r.shared, r.part_type, r.part, r.own_type, r.own,
+	r.names, r.arg_types, r.arg_type_names
 FROM (SELECT (pg_catalog.pg_identify_object(x.cls, x.obj, 0)).identity FROM x) AS xi
 LEFT JOIN (
 	SELECT DISTINCT rc.relname::pg_catalog.text AS catalog, u.robj AS oid,
@@ -330,7 +371,10 @@ LEFT JOIN (
 		CASE WHEN e.cls = u.rcls AND e.obj = u.robj AND e.sub = 0 THEN '' ELSE COALESCE(ep.type, '') END AS part_type,
 		CASE WHEN e.cls = u.rcls AND e.obj = u.robj AND e.sub = 0 THEN '' ELSE COALESCE(ep.identity, '') END AS part,
 		CASE WHEN e.own_cls = x.cls AND e.own_obj = x.obj AND e.own_sub = 0 THEN '' ELSE COALESCE(op.type, '') END AS own_type,
-		CASE WHEN e.own_cls = x.cls AND e.own_obj = x.obj AND e.own_sub = 0 THEN '' ELSE COALESCE(op.identity, '') END AS own
+		CASE WHEN e.own_cls = x.cls AND e.own_obj = x.obj AND e.own_sub = 0 THEN '' ELSE COALESCE(op.identity, '') END AS own,
+		CASE WHEN ty.oid IS NULL THEN COALESCE(oa.object_names, '{}')
+			ELSE ARRAY[tyn.nspname::pg_catalog.text, ty.typname::pg_catalog.text] END AS names,
+		COALESCE(ar.types, '{}') AS arg_types, COALESCE(ar.typenames, '{}') AS arg_type_names
 	FROM edges e
 	CROSS JOIN x
 	JOIN up u ON u.cls = e.cls AND u.obj = e.obj
@@ -338,6 +382,16 @@ LEFT JOIN (
 	CROSS JOIN LATERAL pg_catalog.pg_identify_object(u.rcls, u.robj, 0) AS ro
 	CROSS JOIN LATERAL pg_catalog.pg_identify_object(e.cls, e.obj, e.sub) AS ep
 	CROSS JOIN LATERAL pg_catalog.pg_identify_object(e.own_cls, e.own_obj, e.own_sub) AS op
+	CROSS JOIN LATERAL pg_catalog.pg_identify_object_as_address(u.rcls, u.robj, 0) AS oa
+	LEFT JOIN pg_catalog.pg_type ty ON u.rcls = 'pg_catalog.pg_type'::pg_catalog.regclass AND ty.oid = u.robj
+	LEFT JOIN pg_catalog.pg_namespace tyn ON tyn.oid = ty.typnamespace
+	LEFT JOIN (SELECT p.oid, pg_catalog.array_agg(a.oid ORDER BY a.n), pg_catalog.array_agg(/*typename at*/ ORDER BY a.n)
+		FROM (SELECT DISTINCT up.robj FROM up WHERE up.rcls = 'pg_catalog.pg_proc'::pg_catalog.regclass) AS rp
+		JOIN pg_catalog.pg_proc p ON p.oid = rp.robj
+		CROSS JOIN LATERAL pg_catalog.unnest(p.proargtypes::pg_catalog.oid[]) WITH ORDINALITY AS a(oid, n)
+		/*typejoins at*/
+		GROUP BY p.oid) AS ar(proc, types, typenames)
+		ON u.rcls = 'pg_catalog.pg_proc'::pg_catalog.regclass AND ar.proc = u.robj
 	WHERE NOT EXISTS (SELECT FROM pg_catalog.pg_depend f
 			/*foldjoin f*/
 			WHERE f.classid = u.rcls AND f.objid = u.robj AND /*fold f*/)
@@ -354,17 +408,20 @@ func sharedDependencyQuery(own, other string) string {
 	SELECT c.oid AS cls, $2::pg_catalog.oid AS obj FROM pg_catalog.pg_class c
 	WHERE c.relname = $1::pg_catalog.text AND c.relnamespace = 'pg_catalog'::pg_catalog.regnamespace
 )
-SELECT xi.identity, r.catalog, r.oid, r.type, r.identity, r.deptype, r.shared, r.part_type, r.part, r.own_type, r.own
+SELECT xi.identity, r.catalog, r.oid, r.type, r.identity, r.deptype, r.shared, r.part_type, r.part, r.own_type, r.own,
+	r.names, r.arg_types, r.arg_type_names
 FROM (SELECT (pg_catalog.pg_identify_object(x.cls, x.obj, 0)).identity FROM x) AS xi
 LEFT JOIN (
 	SELECT DISTINCT rc.relname::pg_catalog.text AS catalog, e.obj AS oid,
 		COALESCE(ro.type, '') AS type, COALESCE(ro.identity, '') AS identity, e.deptype, true AS shared,
-		'' AS part_type, '' AS part, '' AS own_type, '' AS own
+		'' AS part_type, '' AS part, '' AS own_type, '' AS own,
+		COALESCE(oa.object_names, '{}') AS names, '{}'::pg_catalog.oid[] AS arg_types, '{}'::pg_catalog.text[] AS arg_type_names
 	FROM x
 	JOIN pg_catalog.pg_shdepend s ON s.dbid = 0 AND ` + own + `
 	CROSS JOIN LATERAL (SELECT ` + other + `, s.deptype::pg_catalog.text) AS e(cls, obj, sub, deptype)
 	JOIN pg_catalog.pg_class rc ON rc.oid = e.cls
 	CROSS JOIN LATERAL pg_catalog.pg_identify_object(e.cls, e.obj, e.sub) AS ro
+	CROSS JOIN LATERAL pg_catalog.pg_identify_object_as_address(e.cls, e.obj, e.sub) AS oa
 ) AS r ON true
 ORDER BY r.type COLLATE pg_catalog."C", r.identity COLLATE pg_catalog."C", r.deptype COLLATE pg_catalog."C"`
 }
@@ -386,6 +443,29 @@ JOIN pg_catalog.pg_shdepend s ON s.refclassid = x.cls AND s.refobjid = x.obj
 JOIN pg_catalog.pg_database db ON db.oid = s.dbid
 ORDER BY 1`
 
+// dependencyName is the schema and name of an object of catalog from its
+// pg_identify_object_as_address names, whose shape is the catalog's: the
+// schema and the name, after the access method for an operator class or
+// family; the name alone for an object in no schema. Any other shape names
+// the object by something else — a cast by its types, a user mapping by its
+// role — and gives neither, as an object dropped since does.
+func dependencyName(catalog string, names []string) (schema, name string) {
+	switch catalog {
+	case "pg_class", "pg_proc", "pg_type", "pg_operator", "pg_collation", "pg_conversion", "pg_statistic_ext",
+		"pg_ts_config", "pg_ts_dict", "pg_ts_parser", "pg_ts_template", "pg_opclass", "pg_opfamily":
+		if n := len(names); n >= 2 {
+			return names[n-2], names[n-1]
+		}
+	case "pg_namespace", "pg_authid", "pg_database", "pg_tablespace", "pg_parameter_acl", "pg_extension",
+		"pg_language", "pg_am", "pg_foreign_data_wrapper", "pg_foreign_server", "pg_event_trigger",
+		"pg_publication", "pg_subscription":
+		if len(names) == 1 {
+			return "", names[0]
+		}
+	}
+	return "", ""
+}
+
 // readDependencies runs one of the dependency queries on q for addr and
 // builds its edges. The first column, addr's identity, is NULL when no
 // object is there; a row whose edge columns are NULL is the LEFT JOIN's
@@ -400,7 +480,10 @@ func readDependencies(ctx context.Context, q Querier, what string, sql string, a
 		var catalog, typ, identity, deptype, partType, part, ownType, own *string
 		var oid *OID
 		var shared *bool
-		if err := scan(&r.self, &catalog, &oid, &typ, &identity, &deptype, &shared, &partType, &part, &ownType, &own); err != nil {
+		var names, argTypeNames []string
+		var argTypes []OID
+		if err := scan(&r.self, &catalog, &oid, &typ, &identity, &deptype, &shared, &partType, &part, &ownType, &own,
+			&names, &argTypes, &argTypeNames); err != nil {
 			return r, err
 		}
 		if catalog != nil {
@@ -408,6 +491,10 @@ func readDependencies(ctx context.Context, q Querier, what string, sql string, a
 				Catalog: *catalog, OID: *oid, Type: *typ, Identity: *identity,
 				Kind: dependencyKind(*deptype, *shared), Shared: *shared,
 				PartType: *partType, Part: *part, OwnPartType: *ownType, OwnPart: *own,
+			}
+			r.dep.Schema, r.dep.Name = dependencyName(*catalog, names)
+			if *catalog == "pg_proc" {
+				r.dep.ArgumentTypes, r.dep.ArgumentTypeNames = argTypes, argTypeNames
 			}
 		}
 		return r, nil

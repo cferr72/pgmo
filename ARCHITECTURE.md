@@ -2408,6 +2408,18 @@ database's collation otherwise. Kinds are named constants per catalog
 `pg_shdepend`, whose letters overlap); an unknown letter reads
 `pg_depend deptype "q"`, never as another kind.
 
+**Names to open by.** A `Dependency` carries the other object's `Schema` and
+`Name` as stored, and a routine's `ArgumentTypes`/`ArgumentTypeNames` as
+`RoutineIdentity` has them, so a by-name read or a Ref takes them with no
+parsing of `Identity`. They are `pg_identify_object_as_address`'s
+`object_names`, read by each catalog's shape (`dependencyName`), with two
+exceptions checked on pg15 and pg18: it gives a type as one quoted text
+(`{"\"W.x\".\"my type\""}`), so a type's come from `pg_type`; and its
+`object_args` qualify `pg_catalog` (`pg_catalog.text[]`, where
+`ArgumentTypeNames` has `text[]`), so the argument types are `typeName`'s,
+grouped over the routines reached. What no single name picks out (a cast, a
+user mapping, a publication's entry) has neither.
+
 What the catalogs do not hold is not reported (documented on the type):
 initdb's objects are pinned from 15 and have no rows (`pg_catalog`'s
 dependents are none); a role owned by the bootstrap superuser has no owner
@@ -2415,7 +2427,7 @@ edge; a relation stored in a tablespace has none (only a partitioned
 table's `'t'`); a PL/pgSQL body is not parsed. A `pg_statistic_ext` row is
 not folded (it has a schema and name of its own).
 
-Cost: plans ~1000 on information_schema's dependents (~10 ms), far below
+Cost: plans ~1500–1900 on information_schema's dependents (15–35 ms), far below
 `jit_above_cost`.
 
 **Search.** `Database.Search(ctx, ObjectFilter)` is the filter applied to
@@ -2450,7 +2462,8 @@ both queries), `search_test.go`, `TestScriptOwnedWrites`. Live
 `TestLiveDependencies`: a fixture with every kind of edge, each user
 object's `Dependencies`/`Dependents` checked edge for edge against
 `pg_depend`/`pg_shdepend` **folded independently in Go** (106 objects,
-~2300 edges), the parts and identities pinned, shared reads, both searches,
+~2300 edges), the parts and identities pinned, dependents reopened by their names alone
+(`dependentsOpen`), shared reads, both searches,
 REASSIGN/DROP OWNED read back; green on pg15–pg18. Sweep:
 `sweepDependencies`. 30 mutations: 29 caught, 1 equivalent (a "root is not
 the object" guard `parts` already ensures; removed).
@@ -2615,8 +2628,20 @@ only (`ErrInvalidRequest` for another verb, nothing sent).
   Default privileges, the schemas' too (with `IncludePrivileges`), and event
   triggers come last: set earlier they would add to the ACLs of the objects
   the script creates after them. An invalid index a failed `CREATE INDEX
-  CONCURRENTLY` left is a note. `public` (OID 2200) only when changed
+  CONCURRENTLY` left is a note, and so is every object of a kind pgmo does not
+  script (`unscriptedObjects`, `ScriptedUnsupported`). `public` (OID 2200) only when changed
   (`publicUnchanged`), always with `IF NOT EXISTS`.
+- **What initdb or an extension made** (`scripter_init_privs.go`): no DDL of it
+  is written, but a GRANT or REVOKE run on it since is, as pg_dump does: the
+  difference between its ACL and its starting one (`pg_init_privs`, else
+  `acldefault`; `startingACLs`). A member's follows its CREATE EXTENSION, in
+  `ScriptExtension` too; the rest is the `ScriptedSystemPrivileges` item.
+  `information_schema` is left out: initdb records no starting ACL of it.
+  `public` starts with USAGE for PUBLIC, so `scriptSchema` revokes it where
+  PUBLIC does not hold it.
+- **DEPENDS ON EXTENSION** (`extensionDependencies`, deptype `x`) follows the
+  item creating its object (`dbItem.after`); a constraint's index and a
+  partition's copy of a trigger get an item (`dependOnExtensions`).
 - **Edges** (`readOrderGraph`): every `pg_depend` row between objects ≥
   16384, plus each part's relation or domain (`pg_attrdef`,
   `pg_constraint`, `pg_index`, `pg_trigger`, `pg_rewrite`, `pg_policy`,

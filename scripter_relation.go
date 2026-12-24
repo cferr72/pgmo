@@ -28,6 +28,12 @@ type tableParts struct {
 	policies    []*Policy
 	rules       []*Rule
 	statistics  []*StatisticsObject
+	// sequences are what its columns own (a serial's), which DROP TABLE drops
+	// and a default may call; partitions are every relation DROP TABLE of a
+	// partitioned one drops with it. ScriptTable reads both; a database script
+	// has the sequences as items of their own.
+	sequences  []*Sequence
+	partitions []ChildTable
 }
 
 func (sc *Scripter) readTable(ctx context.Context, schema, name string) (*tableParts, error) {
@@ -69,11 +75,51 @@ func (sc *Scripter) readTable(ctx context.Context, schema, name string) (*tableP
 // validated as ALTER TABLE … ADD CONSTRAINT, column settings, indexes,
 // extended statistics objects, row-level security and its policies,
 // triggers, rules, owner, comments and privileges. Its partitions and inheritance children are scripted on
-// their own. A table an extension owns is a note saying so.
+// their own: DROP TABLE of a partitioned table drops its partitions, which a
+// note names. The sequences its columns own (a serial's) are created before it
+// and attached after, as DROP TABLE drops them too. A table an extension owns
+// is a note saying so.
 func (sc *Scripter) ScriptTable(ctx context.Context, schema, name string) (string, error) {
 	return scriptOf(ctx, sc.in(schema), func(ctx context.Context) (*tableParts, error) {
-		return sc.readTable(ctx, schema, name)
+		p, err := sc.readTable(ctx, schema, name)
+		if err != nil {
+			return nil, err
+		}
+		if sc.opts.Verb != ScriptDrop {
+			if p.sequences, err = sc.db.ownedSequences(ctx, p.table.OID, p.table.QualifiedName()); err != nil {
+				return nil, err
+			}
+		}
+		if sc.opts.Verb != ScriptCreate && p.table.Kind == RelationPartitionedTable {
+			p.partitions, err = p.table.Descendants(ctx)
+		}
+		return p, err
 	}, sc.tableScript)
+}
+
+// withPartitionsNote puts before a script that drops a partitioned table a note
+// naming the partitions its DROP takes along, and that the script makes none of
+// them again.
+func withPartitionsNote(script string, name string, partitions []ChildTable, verb ScriptVerb) string {
+	if len(partitions) == 0 {
+		return script
+	}
+	const most = 10
+	var names []string
+	for _, p := range partitions[:min(len(partitions), most)] {
+		names = append(names, pgsql.QualifiedName(p.Schema, p.Name))
+	}
+	list := strings.Join(names, ", ")
+	if more := len(partitions) - most; more > 0 {
+		list += fmt.Sprintf(" and %d more", more)
+	}
+	var s scriptText
+	if verb == ScriptDropAndCreate {
+		s.notef("WARNING: DROP TABLE %s drops its partitions and their rows too, and this script does not create them again: %s", name, list)
+	} else {
+		s.notef("WARNING: DROP TABLE %s drops its partitions and their rows too: %s", name, list)
+	}
+	return s.String() + "\n" + script
 }
 
 func (sc *Scripter) tableScript(p *tableParts) (string, error) {
@@ -83,18 +129,28 @@ func (sc *Scripter) tableScript(p *tableParts) (string, error) {
 		return s, nil
 	}
 	op := "script table " + pgsql.QualifiedName(t.Schema, t.Name)
-	return o.script(op, o.drop("TABLE", name), func(s *scriptText) error {
+	script, err := o.script(op, o.drop("TABLE", name), func(s *scriptText) error {
 		create, err := sc.createTable(p, name)
 		if err != nil {
 			return wrapScript(op, err)
+		}
+		for _, q := range p.sequences {
+			s.add(sc.sequenceCreate(q, o.sequenceName(t.Schema, q)))
 		}
 		s.add(create)
 		own := *p
 		own.indexes = dropFailedIndexes(s, p.indexes, t.Kind == RelationPartitionedTable,
 			func(i *Index) string { return o.name(t.Schema, i.Name) })
 		s.add(sc.tableTail(&own, name)...)
+		for _, q := range p.sequences {
+			s.add(sc.sequenceTail(q, o.sequenceName(t.Schema, q), true)...)
+		}
 		return nil
 	})
+	if err != nil {
+		return "", err
+	}
+	return withPartitionsNote(script, name, p.partitions, o.Verb), nil
 }
 
 // wrapScript prefixes a builder's refusal, which has none, with the
@@ -317,7 +373,7 @@ func (sc *Scripter) tableTail(p *tableParts, name string) []string {
 	for _, c := range p.columns {
 		stmts = append(stmts, o.comment("COLUMN "+name+"."+pgsql.QuoteIdent(c.Name), c.Comment))
 	}
-	seqComments, seqPrivileges := sc.identityStatements(p.columns, t.Owner, seqName)
+	seqComments, seqPrivileges := sc.identityStatements(p.columns, t.Persistence, t.Owner, seqName)
 	stmts = append(stmts, seqComments...)
 	for _, c := range p.constraints {
 		if c.IsLocal {
@@ -970,15 +1026,21 @@ type foreignTableParts struct {
 	constraints []*Constraint
 	triggers    []*Trigger
 	statistics  []*StatisticsObject
+	sequences   []*Sequence // as tableParts'
 }
 
 // ScriptForeignTable scripts the foreign table schema.name: CREATE FOREIGN
 // TABLE with its columns (and their OPTIONS), constraints, SERVER and
 // OPTIONS — or PARTITION OF its parent — then extended statistics objects,
-// triggers, owner, comments and privileges.
+// triggers, owner, comments and privileges; and the sequences its columns own,
+// as ScriptTable.
 func (sc *Scripter) ScriptForeignTable(ctx context.Context, schema, name string) (string, error) {
 	return scriptOf(ctx, sc.in(schema), func(ctx context.Context) (*foreignTableParts, error) {
-		return sc.readForeignTable(ctx, schema, name)
+		p, err := sc.readForeignTable(ctx, schema, name)
+		if err == nil && sc.opts.Verb != ScriptDrop {
+			p.sequences, err = sc.db.ownedSequences(ctx, p.table.OID, p.table.QualifiedName())
+		}
+		return p, err
 	}, sc.foreignTableScript)
 }
 
@@ -1055,6 +1117,9 @@ func (sc *Scripter) foreignTableScript(p *foreignTableParts) (string, error) {
 		if len(f.Options) > 0 {
 			b.WriteString("\nOPTIONS " + genericOptions(f.Options))
 		}
+		for _, q := range p.sequences {
+			s.add(sc.sequenceCreate(q, o.sequenceName(f.Schema, q)))
+		}
 		s.add(b.String())
 		s.add(later...)
 		alter := "ALTER FOREIGN TABLE ONLY " + fname
@@ -1073,7 +1138,7 @@ func (sc *Scripter) foreignTableScript(p *foreignTableParts) (string, error) {
 		for _, c := range p.columns {
 			s.add(o.comment("COLUMN "+fname+"."+pgsql.QuoteIdent(c.Name), c.Comment))
 		}
-		seqComments, seqPrivileges := sc.identityStatements(p.columns, f.Owner, seqName)
+		seqComments, seqPrivileges := sc.identityStatements(p.columns, PersistencePermanent, f.Owner, seqName)
 		s.add(seqComments...)
 		for _, c := range p.constraints {
 			if c.IsLocal {
@@ -1091,6 +1156,9 @@ func (sc *Scripter) foreignTableScript(p *foreignTableParts) (string, error) {
 			s.add(columnACLStatements(fname, p.columns)...)
 		}
 		s.add(seqPrivileges...)
+		for _, q := range p.sequences {
+			s.add(sc.sequenceTail(q, o.sequenceName(f.Schema, q), true)...)
+		}
 		return nil
 	})
 }
