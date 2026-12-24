@@ -122,6 +122,17 @@ type InheritedColumn struct {
 	NotNull              bool
 	Storage              StorageKind
 	Compression          CompressionKind
+
+	// Number is the parent column's attnum: a partition may have its columns
+	// in an order of its own.
+	Number int
+
+	// NotNullName is the NOT NULL constraint (18) of a parent, "" for none and
+	// before: of the one whose constraint has the name of the column's, else of
+	// the first with one; NotNullUnvalidated reports every parent's added NOT VALID and not
+	// validated since.
+	NotNullName        string
+	NotNullUnvalidated bool
 }
 
 // Column is one column of a table.
@@ -231,6 +242,7 @@ var columnsQuery = `SELECT a.attnum::integer, a.attname::pg_catalog.text, a.attt
 	COALESCE(sq.seqcache, 0), COALESCE(sq.seqcycle, false), COALESCE(sq.persistence, ''),
 	par.storage IS NOT NULL, COALESCE(par.def, ''), COALESCE(par.attnotnull, false),
 	COALESCE(par.storage, ''), COALESCE(par.compression, ''), COALESCE(par.generation, ''),
+	COALESCE(par.attnum, 0)::integer, COALESCE(par.notnull, ''), COALESCE(par.unvalidated, false),
 	` + aclColumns("sp") + `, COALESCE(sq.acldefault, false), COALESCE(sq.comment, '')
 FROM pg_catalog.pg_attribute a
 JOIN pg_catalog.pg_type t ON t.oid = a.atttypid
@@ -253,13 +265,18 @@ LEFT JOIN LATERAL (SELECT sn.nspname::pg_catalog.text AS schema, sc.relname::pg_
 	WHERE d.classid = 'pg_catalog.pg_class'::pg_catalog.regclass
 		AND d.refclassid = 'pg_catalog.pg_class'::pg_catalog.regclass
 		AND d.refobjid = a.attrelid AND d.refobjsubid = a.attnum AND d.deptype = 'i') AS sq ON a.attidentity <> ''
-LEFT JOIN LATERAL (SELECT pa.attnotnull, pa.attstorage::pg_catalog.text AS storage,
+LEFT JOIN LATERAL (SELECT pa.attnum,
+		pg_catalog.first_value(pn.conname::pg_catalog.text) OVER (ORDER BY pn.conname IS NULL, pn.conname IS DISTINCT FROM cn.conname, ih.inhseqno) AS notnull,
+		pg_catalog.bool_and(NOT pn.convalidated) OVER () AS unvalidated,
+		pa.attnotnull, pa.attstorage::pg_catalog.text AS storage,
 		pa.attcompression::pg_catalog.text AS compression,
 		CASE WHEN pa.attgenerated = '' THEN pg_catalog.pg_get_expr(pd.adbin, pd.adrelid) END AS def,
 		CASE WHEN pa.attgenerated <> '' THEN pg_catalog.pg_get_expr(pd.adbin, pd.adrelid) END AS generation
 	FROM pg_catalog.pg_attribute pa
 	JOIN pg_catalog.pg_inherits ih ON ih.inhparent = pa.attrelid
 	LEFT JOIN pg_catalog.pg_attrdef pd ON pd.adrelid = pa.attrelid AND pd.adnum = pa.attnum
+	LEFT JOIN pg_catalog.pg_constraint pn ON pn.conrelid = pa.attrelid AND pn.contype = 'n' AND pn.conkey = ARRAY[pa.attnum]
+	LEFT JOIN pg_catalog.pg_constraint cn ON cn.conrelid = a.attrelid AND cn.contype = 'n' AND cn.conkey = ARRAY[a.attnum]
 	WHERE ih.inhrelid = a.attrelid AND pa.attname = a.attname AND pa.attnum > 0 AND NOT pa.attisdropped
 	ORDER BY ih.inhseqno LIMIT 1) AS par ON a.attinhcount > 0
 ` + aclLateral("a.attacl", "p") + `
@@ -283,7 +300,8 @@ func scanColumn(scan func(...any) error) (*Column, error) {
 	dest = append(dest, acl.dest()...)
 	dest = append(dest, &fdwOptions, &c.Comment, &defaultStorage, &compression, &options,
 		&hasSequence, &seq.Schema, &seq.Name, &seq.DataType, &seq.Start, &seq.Increment, &seq.MinValue, &seq.MaxValue, &seq.Cache, &seq.Cycle, &persistence,
-		&hasParent, &par.Default, &par.NotNull, &parStorage, &parCompression, &par.GenerationExpression)
+		&hasParent, &par.Default, &par.NotNull, &parStorage, &parCompression, &par.GenerationExpression,
+		&par.Number, &par.NotNullName, &par.NotNullUnvalidated)
 	dest = append(dest, seqACL.dest()...)
 	dest = append(dest, &seq.PrivilegesDefault, &seq.Comment)
 	if err := scan(dest...); err != nil {

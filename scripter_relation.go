@@ -135,7 +135,12 @@ func (sc *Scripter) tableScript(p *tableParts) (string, error) {
 	}
 	op := "script table " + pgsql.QualifiedName(t.Schema, t.Name)
 	script, err := o.script(op, o.drop("TABLE", name), func(s *scriptText) error {
-		create, err := sc.createTable(p, name)
+		made := p
+		attach := p.reordered()
+		if attach {
+			made = p.standalone()
+		}
+		create, err := sc.createTable(made, name)
 		if err != nil {
 			return wrapScript(op, err)
 		}
@@ -143,7 +148,16 @@ func (sc *Scripter) tableScript(p *tableParts) (string, error) {
 			s.add(sc.sequenceCreate(q, o.sequenceName(t.Schema, q)))
 		}
 		s.add(create)
-		own := *p
+		for _, c := range p.constraints {
+			if p.repeatsKey(c) {
+				s.add(addConstraint(t, name, c))
+			}
+		}
+		if attach {
+			s.add("ALTER TABLE " + t.Parents[0].QualifiedName() + " ATTACH PARTITION " + name + " " + t.PartitionBound)
+		}
+		own := *made
+		own.table = t
 		own.indexes = dropFailedIndexes(s, p.indexes, t.Kind == RelationPartitionedTable,
 			func(i *Index) string { return o.name(t.Schema, i.Name) })
 		s.add(sc.tableTail(&own, name)...)
@@ -164,6 +178,85 @@ func wrapScript(op string, err error) error {
 	return fmt.Errorf("pgmo: %s: %w", op, err)
 }
 
+// repeatsKey reports a key of p's table over the columns of another before it.
+// CREATE TABLE makes one of two alike and says nothing, so ALTER TABLE adds the
+// second.
+func (p *tableParts) repeatsKey(c *Constraint) bool {
+	key := func(k *Constraint) bool {
+		return inlineConstraint(k) && (k.Kind == ConstraintPrimaryKey || k.Kind == ConstraintUnique || k.Kind == ConstraintExclusion)
+	}
+	if !key(c) {
+		return false
+	}
+	for _, k := range p.constraints {
+		if k == c {
+			return false
+		}
+		if key(k) && slices.Equal(k.Columns, c.Columns) {
+			return true
+		}
+	}
+	return false
+}
+
+// writtenNotNull reports c a NOT NULL constraint that p's CREATE writes though
+// the column inherits it (columnNotNull).
+func (p *tableParts) writtenNotNull(c *Constraint) bool {
+	return c.Kind == ConstraintNotNull && c.Validated && slices.ContainsFunc(p.columns, func(x *Column) bool {
+		return len(c.Columns) == 1 && x.Name == c.Columns[0] && differsFromInherited(x, c)
+	})
+}
+
+// reordered reports a partition whose columns are in another order than its
+// parent's. PARTITION OF gives it the parent's, which would change what an
+// INSERT without a column list and SELECT * mean, so it is made as a table of
+// its own (standalone) and attached.
+func (p *tableParts) reordered() bool {
+	if !p.table.IsPartition || len(p.table.Parents) != 1 {
+		return false
+	}
+	last := 0
+	for _, c := range p.columns {
+		if c.Inherited == nil {
+			return false
+		}
+		if c.Inherited.Number < last {
+			return true
+		}
+		last = c.Inherited.Number
+	}
+	return false
+}
+
+// standalone is p as the table to attach: no parent, and every column and CHECK
+// and NOT NULL constraint its own, as ATTACH PARTITION requires them there.
+// Not a constraint not validated, which the parent's brings along, nor an
+// identity, which is the parent's from 17 (and has no sequence here).
+func (p *tableParts) standalone() *tableParts {
+	alone := *p
+	t := *p.table
+	t.IsPartition, t.Parents, t.PartitionBound, t.parentAccessMethod = false, nil, "", ""
+	alone.table = &t
+	alone.columns = make([]*Column, len(p.columns))
+	for i, c := range p.columns {
+		own := *c
+		own.Inherited, own.IsLocal = nil, true
+		if own.IdentitySequence == nil {
+			own.Identity = IdentityNone
+		}
+		alone.columns[i] = &own
+	}
+	alone.constraints = make([]*Constraint, len(p.constraints))
+	for i, c := range p.constraints {
+		own := *c
+		if c.Validated && (c.Kind == ConstraintCheck || c.Kind == ConstraintNotNull) {
+			own.IsLocal = true
+		}
+		alone.constraints[i] = &own
+	}
+	return &alone
+}
+
 // createTable is the table's CREATE TABLE statement.
 func (sc *Scripter) createTable(p *tableParts, name string) (string, error) {
 	o, t := sc.opts, p.table
@@ -175,7 +268,7 @@ func (sc *Scripter) createTable(p *tableParts, name string) (string, error) {
 		return "", err
 	}
 	for _, c := range p.constraints {
-		if inlineConstraint(c) {
+		if inlineConstraint(c) && !p.repeatsKey(c) {
 			elems = append(elems, "CONSTRAINT "+pgsql.QuoteIdent(c.Name)+" "+c.Definition)
 		}
 	}
@@ -343,7 +436,7 @@ func (sc *Scripter) tableTail(p *tableParts, name string) []string {
 			stmts = append(stmts, addIdentity(alter, c, t.Name, seqName)...)
 		}
 	}
-	stmts = append(stmts, inheritedColumnStatements(alter, p.columns, p.constraints, t.Name, t.IsPartition, seqName)...)
+	stmts = append(stmts, inheritedColumnStatements(alter, p.columns, p.constraints, t.Name, t.IsPartition, int(sc.db.server.version), seqName)...)
 	stmts = append(stmts, columnSettings(alter, p.columns, false)...)
 	// The catalogs' own default is NOTHING.
 	if (t.ReplicaIdentity == ReplicaIdentityFull || t.ReplicaIdentity == ReplicaIdentityNothing) && t.Schema != "pg_catalog" {
@@ -392,7 +485,7 @@ func (sc *Scripter) tableTail(p *tableParts, name string) []string {
 	seqComments, seqPrivileges := sc.identityStatements(p.columns, t.Persistence, t.Owner, seqName)
 	stmts = append(stmts, seqComments...)
 	for _, c := range p.constraints {
-		if c.IsLocal {
+		if c.IsLocal || p.writtenNotNull(c) {
 			stmts = append(stmts, o.comment("CONSTRAINT "+pgsql.QuoteIdent(c.Name)+" ON "+name, c.Comment))
 		}
 	}
@@ -1145,7 +1238,7 @@ func (sc *Scripter) foreignTableScript(p *foreignTableParts) (string, error) {
 		s.add(b.String())
 		s.add(later...)
 		alter := "ALTER FOREIGN TABLE ONLY " + fname
-		s.add(inheritedColumnStatements(alter, p.columns, p.constraints, f.Name, f.IsPartition, seqName)...)
+		s.add(inheritedColumnStatements(alter, p.columns, p.constraints, f.Name, f.IsPartition, int(sc.db.server.version), seqName)...)
 		s.add(columnSettings(alter, p.columns, true)...)
 		s.add(o.relationStatistics(p.statistics, f.Schema)...)
 		for _, t := range p.triggers {

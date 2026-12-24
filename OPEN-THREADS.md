@@ -85,8 +85,9 @@ writes only with options or providers the lab lacks (security labels). Known gap
   union of their options.
 - **`DEPENDS ON EXTENSION`** and what was granted or revoked on initdb's
   objects are in the whole-database script alone, not in an object's own.
-- **An attached partition whose columns are in another order** than its
-  parent's comes back in the parent's order: `PARTITION OF` has no other.
+- **An inheritance child attached later (`ALTER TABLE … INHERIT`) with its
+  columns in another order** than its parent's comes back in the parent's, as
+  from pg_dump. A partition's order is kept.
 - **An invalid partitioned index** (`CREATE INDEX … ON ONLY` with partitions
   not attached) comes back valid, built on every partition.
 - **Database-wide default privileges** (`ALTER DEFAULT PRIVILEGES` without

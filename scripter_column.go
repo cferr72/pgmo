@@ -19,8 +19,11 @@ import (
 // columnElements are the columns as the CREATE of the relation named table
 // writes them: each of its own in full; of one whose columns are given, a
 // partition (its parent's) or a typed table (its type's), those with a
-// default, a generation expression (16+) or a NOT NULL of their own. seqName is an identity sequence's name as the script
-// writes it (identitySequenceName).
+// default, a generation expression (16+) or a NOT NULL of their own; and from
+// 18 the NOT NULL of its own of a column an inheritance child only inherits,
+// which the server refuses to add beside the parent's afterwards. num is the
+// server's version; seqName is an identity sequence's name as the script writes
+// it (identitySequenceName).
 func columnElements(columns []*Column, constraints []*Constraint, table string, given bool, num int,
 	seqName func(*IdentitySequence) ObjectName) ([]string, error) {
 	var elems []string
@@ -47,6 +50,15 @@ func columnElements(columns []*Column, constraints []*Constraint, table string, 
 				return nil, err
 			}
 			elems = append(elems, def)
+		case nn.write && atLeast(num, PostgreSQL18):
+			elem := "NOT NULL " + pgsql.QuoteIdent(c.Name)
+			if nn.name != "" {
+				elem = "CONSTRAINT " + pgsql.QuoteIdent(nn.name) + " " + elem
+			}
+			if nn.noInherit {
+				elem += " NO INHERIT"
+			}
+			elems = append(elems, elem)
 		}
 	}
 	return elems, nil
@@ -58,6 +70,9 @@ func columnDefinition(c *Column, nn notNull, table string, num int, seqName func
 	spec := ColumnSpec{Name: c.Name, Type: c.Type, Collation: c.Collation,
 		NotNull: nn.write, NotNullName: nn.name, NotNullNoInherit: nn.noInherit,
 		Default: c.Default, Identity: c.Identity, Generated: c.Generated, GenerationExpression: c.GenerationExpression}
+	if before(num, PostgreSQL16) && c.Inherited != nil && c.Inherited.GenerationExpression != "" {
+		spec.Generated, spec.GenerationExpression = GeneratedNone, "" // it takes its parent's; restating it is refused
+	}
 	if q := c.IdentitySequence; q != nil {
 		spec.IdentityOptions = identityOptions(q)
 		if q.Name != defaultIdentityName(table, c.Name) {
@@ -187,9 +202,10 @@ type notNull struct {
 }
 
 // columnNotNull is the NOT NULL of the column c of the relation named table.
-// Nothing is written for one it inherits, nor for one not validated (18+),
-// which ADD CONSTRAINT writes (separateConstraint). constraints hold it from
-// 18; before, the column's flag is all there is.
+// Nothing is written for one it inherits, unless it has a name of its own or is
+// validated where the parent's is not (18+), nor for one not validated, which ADD
+// CONSTRAINT writes (separateConstraint). constraints hold it from 18; before,
+// the column's flag is all there is.
 func columnNotNull(c *Column, constraints []*Constraint, table string) notNull {
 	if !c.NotNull {
 		return notNull{}
@@ -198,7 +214,7 @@ func columnNotNull(c *Column, constraints []*Constraint, table string) notNull {
 		if k.Kind != ConstraintNotNull || len(k.Columns) != 1 || k.Columns[0] != c.Name {
 			continue
 		}
-		if !k.IsLocal || !k.Validated {
+		if !k.Validated || !k.IsLocal && !differsFromInherited(c, k) {
 			return notNull{}
 		}
 		nn := notNull{write: true, name: k.Name, noInherit: k.NoInherit}
@@ -208,6 +224,13 @@ func columnNotNull(c *Column, constraints []*Constraint, table string) notNull {
 		return nn
 	}
 	return notNull{write: c.Inherited == nil || !c.Inherited.NotNull}
+}
+
+// differsFromInherited reports that the NOT NULL constraint k, which the column
+// c inherits, is not the one its creation would give it.
+func differsFromInherited(c *Column, k *Constraint) bool {
+	par := c.Inherited
+	return par != nil && par.NotNullName != "" && (par.NotNullName != k.Name || par.NotNullUnvalidated)
 }
 
 // ownDefault reports a default that is not the parent's column's.
@@ -225,11 +248,11 @@ func ownGeneration(c *Column) bool {
 // lacks beyond its parent's and the CREATE could not say: a default the
 // parent alone has, dropped; the foreign column options and identity (a
 // partition's before 17, which gave it its parent's) of a column not written in
-// full; and the default, generation expression (17+) and NOT NULL of an
-// inheritance child's column it does not define itself (a partition's are in
-// its CREATE: columnElements). alter is the ALTER statement's start, up to the
-// name; seqName as columnElements takes it.
-func inheritedColumnStatements(alter string, columns []*Column, constraints []*Constraint, table string, partition bool,
+// full; and the default, generation expression (17+) and, before 18, NOT NULL of
+// an inheritance child's column it does not define itself (a partition's, and
+// the NOT NULL from 18, are in its CREATE: columnElements). alter is the ALTER statement's start, up to the
+// name; num and seqName as columnElements takes them.
+func inheritedColumnStatements(alter string, columns []*Column, constraints []*Constraint, table string, partition bool, num int,
 	seqName func(*IdentitySequence) ObjectName) []string {
 	var stmts []string
 	for _, c := range columns {
@@ -256,18 +279,7 @@ func inheritedColumnStatements(alter string, columns []*Column, constraints []*C
 		if ownGeneration(c) {
 			stmts = append(stmts, alter+" ALTER COLUMN "+col+" SET EXPRESSION AS ("+c.GenerationExpression+")")
 		}
-		switch nn := columnNotNull(c, constraints, table); {
-		case nn.name != "" || nn.noInherit:
-			s := alter + " ADD"
-			if nn.name != "" {
-				s += " CONSTRAINT " + pgsql.QuoteIdent(nn.name)
-			}
-			s += " NOT NULL " + col
-			if nn.noInherit {
-				s += " NO INHERIT"
-			}
-			stmts = append(stmts, s)
-		case nn.write:
+		if before(num, PostgreSQL18) && columnNotNull(c, constraints, table).write {
 			stmts = append(stmts, alter+" ALTER COLUMN "+col+" SET NOT NULL")
 		}
 		stmts = append(stmts, addIdentity(alter, c, table, seqName)...) // needs the NOT NULL

@@ -37,13 +37,19 @@ func TestColumnNotNull(t *testing.T) {
 		cons []*Constraint
 		want notNull
 	}{
-		"nullable":               {&Column{Name: "a"}, nil, notNull{}},
-		"before 18":              {c, nil, notNull{write: true}},
-		"before 18, inherited":   {&Column{Name: "a", NotNull: true, Inherited: &InheritedColumn{NotNull: true}}, nil, notNull{}},
-		"before 18, beyond":      {&Column{Name: "a", NotNull: true, Inherited: &InheritedColumn{}}, nil, notNull{write: true}},
-		"the server's name":      {c, nn("t_a_not_null", true, true, false), notNull{write: true}},
-		"a name":                 {c, nn("n", true, true, true), notNull{write: true, name: "n", noInherit: true}},
-		"inherited":              {c, nn("n", false, true, false), notNull{}},
+		"nullable":             {&Column{Name: "a"}, nil, notNull{}},
+		"before 18":            {c, nil, notNull{write: true}},
+		"before 18, inherited": {&Column{Name: "a", NotNull: true, Inherited: &InheritedColumn{NotNull: true}}, nil, notNull{}},
+		"before 18, beyond":    {&Column{Name: "a", NotNull: true, Inherited: &InheritedColumn{}}, nil, notNull{write: true}},
+		"the server's name":    {c, nn("t_a_not_null", true, true, false), notNull{write: true}},
+		"a name":               {c, nn("n", true, true, true), notNull{write: true, name: "n", noInherit: true}},
+		"inherited":            {c, nn("n", false, true, false), notNull{}},
+		"inherited alike":      {&Column{Name: "a", NotNull: true, Inherited: &InheritedColumn{NotNull: true, NotNullName: "n"}}, nn("n", false, true, false), notNull{}},
+		"inherited, renamed":   {&Column{Name: "a", NotNull: true, Inherited: &InheritedColumn{NotNull: true, NotNullName: "p"}}, nn("n", false, true, false), notNull{write: true, name: "n"}},
+		"validated here alone": {&Column{Name: "a", NotNull: true, Inherited: &InheritedColumn{NotNull: true, NotNullName: "n", NotNullUnvalidated: true}},
+			nn("n", false, true, false), notNull{write: true, name: "n"}},
+		"validated nowhere": {&Column{Name: "a", NotNull: true, Inherited: &InheritedColumn{NotNull: true, NotNullName: "n", NotNullUnvalidated: true}},
+			nn("n", false, false, false), notNull{}},
 		"not valid: added after": {c, nn("n", true, false, false), notNull{}},
 	} {
 		if got := columnNotNull(tc.c, tc.cons, "t"); got != tc.want {
@@ -69,7 +75,7 @@ func TestInheritedColumns(t *testing.T) {
 	if want := []string{`"O n" NOT NULL DEFAULT 7`}; err != nil || !slices.Equal(elems, want) {
 		t.Errorf("partition: %q, %v; want %q", elems, err, want)
 	}
-	if got, want := inheritedColumnStatements("A", columns, nil, "t", true, seq), []string{"A ALTER COLUMN gone DROP DEFAULT"}; !slices.Equal(got, want) {
+	if got, want := inheritedColumnStatements("A", columns, nil, "t", true, 150000, seq), []string{"A ALTER COLUMN gone DROP DEFAULT"}; !slices.Equal(got, want) {
 		t.Errorf("partition: %q, want %q", got, want)
 	}
 	generated := []*Column{
@@ -87,13 +93,25 @@ func TestInheritedColumns(t *testing.T) {
 		t.Errorf("child: %q, %v; want %q", elems, err, want)
 	}
 	want := []string{`A ALTER COLUMN "O n" SET DEFAULT 7`, `A ALTER COLUMN "O n" SET NOT NULL`, "A ALTER COLUMN gone DROP DEFAULT"}
-	if got := inheritedColumnStatements("A", columns, nil, "t", false, seq); !slices.Equal(got, want) {
+	if got := inheritedColumnStatements("A", columns, nil, "t", false, 150000, seq); !slices.Equal(got, want) {
 		t.Errorf("child: %q, want %q", got, want)
 	}
 	named := []*Constraint{{Name: "N", Kind: ConstraintNotNull, Columns: []string{"O n"}, IsLocal: true, Validated: true, NoInherit: true}}
-	want[1] = `A ADD CONSTRAINT "N" NOT NULL "O n" NO INHERIT`
-	if got := inheritedColumnStatements("A", columns, named, "t", false, seq); !slices.Equal(got, want) {
+	// From 18 a child's own NOT NULL is in its CREATE.
+	elems, err = columnElements(columns, named, "t", false, 180000, ScriptOptions{}.identitySequenceName(false))
+	if want := []string{`CONSTRAINT "N" NOT NULL "O n" NO INHERIT`, "own text"}; err != nil || !slices.Equal(elems, want) {
+		t.Errorf("child, named: %q, %v; want %q", elems, err, want)
+	}
+	if got, want := inheritedColumnStatements("A", columns, named, "t", false, 180000, seq), []string{want[0], want[2]}; !slices.Equal(got, want) {
 		t.Errorf("child, named: %q, want %q", got, want)
+	}
+	// A child's own column restates a parent's generation expression from 16.
+	child := []*Column{{Name: "g", Type: "integer", IsLocal: true, Generated: GeneratedStored, GenerationExpression: "1", Inherited: &InheritedColumn{GenerationExpression: "1"}}}
+	for num, want := range map[int]string{150000: "g integer", 160000: "g integer GENERATED ALWAYS AS (1) STORED"} {
+		elems, err = columnElements(child, nil, "t", false, num, ScriptOptions{}.identitySequenceName(false))
+		if err != nil || !slices.Equal(elems, []string{want}) {
+			t.Errorf("child on %d: %q, %v; want %q", num, elems, err, want)
+		}
 	}
 
 	// What a column has beyond its parent's that no CREATE can say.
@@ -113,12 +131,12 @@ func TestInheritedColumns(t *testing.T) {
 	}
 	options := "A ALTER COLUMN f OPTIONS (column_name 'F')"
 	want = []string{"A ALTER COLUMN i DROP DEFAULT", identities[0], identities[1], options}
-	if got := inheritedColumnStatements("A", columns, nil, "t", true, seq); !slices.Equal(got, want) {
+	if got := inheritedColumnStatements("A", columns, nil, "t", true, 150000, seq); !slices.Equal(got, want) {
 		t.Errorf("partition, own: %q, want %q", got, want)
 	}
 	want = []string{"A ALTER COLUMN g SET EXPRESSION AS ((a * 3))", "A ALTER COLUMN i DROP DEFAULT", "A ALTER COLUMN i SET NOT NULL",
 		identities[0], identities[1], options}
-	if got := inheritedColumnStatements("A", columns, nil, "t", false, seq); !slices.Equal(got, want) {
+	if got := inheritedColumnStatements("A", columns, nil, "t", false, 150000, seq); !slices.Equal(got, want) {
 		t.Errorf("child, own: %q, want %q", got, want)
 	}
 }
