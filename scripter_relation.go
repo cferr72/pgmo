@@ -212,11 +212,13 @@ func (p *tableParts) writtenNotNull(c *Constraint) bool {
 // INSERT without a column list and SELECT * mean, so it is made as a table of
 // its own (standalone) and attached.
 func (p *tableParts) reordered() bool {
-	if !p.table.IsPartition || len(p.table.Parents) != 1 {
-		return false
-	}
+	return p.table.IsPartition && len(p.table.Parents) == 1 && reorderedColumns(p.columns)
+}
+
+// reorderedColumns is reordered for a partition's columns, a foreign one's too.
+func reorderedColumns(columns []*Column) bool {
 	last := 0
-	for _, c := range p.columns {
+	for _, c := range columns {
 		if c.Inherited == nil {
 			return false
 		}
@@ -237,24 +239,30 @@ func (p *tableParts) standalone() *tableParts {
 	t := *p.table
 	t.IsPartition, t.Parents, t.PartitionBound, t.parentAccessMethod = false, nil, "", ""
 	alone.table = &t
-	alone.columns = make([]*Column, len(p.columns))
-	for i, c := range p.columns {
+	alone.columns, alone.constraints = standaloneParts(p.columns, p.constraints)
+	return &alone
+}
+
+// standaloneParts is standalone's columns and constraints.
+func standaloneParts(columns []*Column, constraints []*Constraint) ([]*Column, []*Constraint) {
+	ownColumns := make([]*Column, len(columns))
+	for i, c := range columns {
 		own := *c
 		own.Inherited, own.IsLocal = nil, true
 		if own.IdentitySequence == nil {
 			own.Identity = IdentityNone
 		}
-		alone.columns[i] = &own
+		ownColumns[i] = &own
 	}
-	alone.constraints = make([]*Constraint, len(p.constraints))
-	for i, c := range p.constraints {
+	ownConstraints := make([]*Constraint, len(constraints))
+	for i, c := range constraints {
 		own := *c
 		if c.Validated && (c.Kind == ConstraintCheck || c.Kind == ConstraintNotNull) {
 			own.IsLocal = true
 		}
-		alone.constraints[i] = &own
+		ownConstraints[i] = &own
 	}
-	return &alone
+	return ownColumns, ownConstraints
 }
 
 // createTable is the table's CREATE TABLE statement.
@@ -1218,13 +1226,19 @@ func (sc *Scripter) foreignTableScript(p *foreignTableParts) (string, error) {
 	}
 	return o.script(op, o.drop("FOREIGN TABLE", fname), func(s *scriptText) error {
 		partition := f.IsPartition && len(f.Parents) == 1
+		columns, constraints := p.columns, p.constraints
+		attach := partition && reorderedColumns(columns) // as tableScript's
+		if attach {
+			partition = false
+			columns, constraints = standaloneParts(columns, constraints)
+		}
 		seqName := o.identitySequenceName(false)
-		elems, err := columnElements(p.columns, p.constraints, f.Name, partition, int(sc.db.server.version), seqName)
+		elems, err := columnElements(columns, constraints, f.Name, partition, int(sc.db.server.version), seqName)
 		if err != nil {
 			return wrapScript(op, err)
 		}
 		var later []string
-		for _, c := range p.constraints {
+		for _, c := range constraints {
 			switch {
 			case inlineConstraint(c):
 				elems = append(elems, "CONSTRAINT "+pgsql.QuoteIdent(c.Name)+" "+c.Definition)
@@ -1246,7 +1260,7 @@ func (sc *Scripter) foreignTableScript(p *foreignTableParts) (string, error) {
 			b.WriteString("\n" + f.PartitionBound)
 		} else {
 			b.WriteString(" (" + body + ")")
-			if len(f.Parents) > 0 {
+			if len(f.Parents) > 0 && !attach {
 				parents := make([]string, len(f.Parents))
 				for i, par := range f.Parents {
 					parents[i] = par.QualifiedName()
@@ -1262,10 +1276,13 @@ func (sc *Scripter) foreignTableScript(p *foreignTableParts) (string, error) {
 			s.add(sc.sequenceCreate(q, o.sequenceName(f.Schema, q)))
 		}
 		s.add(b.String())
+		if attach {
+			s.add("ALTER TABLE " + f.Parents[0].QualifiedName() + " ATTACH PARTITION " + fname + " " + f.PartitionBound)
+		}
 		s.add(later...)
 		alter := "ALTER FOREIGN TABLE ONLY " + fname
-		s.add(inheritedColumnStatements(alter, p.columns, p.constraints, f.Name, f.IsPartition, int(sc.db.server.version), seqName)...)
-		s.add(columnSettings(alter, p.columns, true)...)
+		s.add(inheritedColumnStatements(alter, columns, constraints, f.Name, f.IsPartition, int(sc.db.server.version), seqName)...)
+		s.add(columnSettings(alter, columns, true)...)
 		s.add(o.relationStatistics(p.statistics, f.Schema)...)
 		for _, t := range p.triggers {
 			if t.Inherited {
@@ -1276,12 +1293,12 @@ func (sc *Scripter) foreignTableScript(p *foreignTableParts) (string, error) {
 		}
 		s.add(o.owner("FOREIGN TABLE", fname, f.Owner))
 		s.add(o.comment("FOREIGN TABLE "+fname, f.Comment))
-		for _, c := range p.columns {
+		for _, c := range columns {
 			s.add(o.comment("COLUMN "+fname+"."+pgsql.QuoteIdent(c.Name), c.Comment))
 		}
-		seqComments, seqPrivileges := sc.identityStatements(p.columns, PersistencePermanent, f.Owner, seqName)
+		seqComments, seqPrivileges := sc.identityStatements(columns, PersistencePermanent, f.Owner, seqName)
 		s.add(seqComments...)
-		for _, c := range p.constraints {
+		for _, c := range constraints {
 			if c.IsLocal {
 				s.add(o.comment("CONSTRAINT "+pgsql.QuoteIdent(c.Name)+" ON "+fname, c.Comment))
 			}
@@ -1294,7 +1311,7 @@ func (sc *Scripter) foreignTableScript(p *foreignTableParts) (string, error) {
 		s.add(o.relationStatisticsTail(p.statistics, f.Schema)...)
 		s.add(o.privileges("TABLE "+fname, SecurableTable, f.Owner, f.Privileges, f.PrivilegesDefault, sc.db.server.version)...)
 		if o.IncludePrivileges {
-			s.add(columnACLStatements(fname, p.columns)...)
+			s.add(columnACLStatements(fname, columns)...)
 		}
 		s.add(seqPrivileges...)
 		for _, q := range p.sequences {
