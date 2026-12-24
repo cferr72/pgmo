@@ -11,11 +11,11 @@ import (
 // Rules
 // ============================================================
 //
-// rule.go reads the rewrite rules on tables and views (PLAN.md P5.2) from
+// rule.go reads the rewrite rules on tables and views (P5.2) from
 // pg_rewrite. A view's own query is its _RETURN rule: that one is the view's
 // definition (View.Definition), never listed here. SQL Server has no
 // counterpart — its legacy CREATE RULE is a column check — so pgMS shows
-// them read-only on their relation (PLAN.md § Objects).
+// them read-only on their relation.
 
 // RuleEvent is pg_rewrite.ev_type: the statement a rule rewrites.
 type RuleEvent string

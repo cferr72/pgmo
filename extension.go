@@ -13,7 +13,7 @@ import (
 // Extensions
 // ============================================================
 //
-// extension.go reads a database's extensions (PLAN.md P4.10), through the
+// extension.go reads a database's extensions (P4.10), through the
 // database's own pool: those installed (pg_extension), what the server could
 // install (pg_available_extensions and pg_available_extension_versions, read
 // from the control files and scripts in the server's extension directory),

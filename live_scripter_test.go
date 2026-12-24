@@ -558,7 +558,7 @@ func TestLiveScripterInTransaction(t *testing.T) {
 }
 
 // TestLiveScripterRulesAndStatistics scripts a rule and a statistics object
-// alone (PLAN.md P5.2): each script restates the server's definition, its
+// alone (P5.2): each script restates the server's definition, its
 // state, owner and comment; DROP AND CREATE runs in place and scripts the
 // object back unchanged; ScriptAlter writes CREATE OR REPLACE RULE; with
 // SchemaQualify off the statistics object's name is written bare.
@@ -659,7 +659,7 @@ func TestLiveScripterRulesAndStatistics(t *testing.T) {
 }
 
 // loopFixture adds to fixture what a whole-database script has to order or
-// repair (PLAN.md P5.3): a default and a CHECK constraint calling functions
+// repair (P5.3): a default and a CHECK constraint calling functions
 // that read their own table, two tables whose foreign keys name each
 // other, a base type and its I/O functions, a serial column's sequence, a
 // SQL function whose string body names a table created after it, a SQL-body
@@ -740,7 +740,7 @@ func byLabel(t *testing.T, r *DatabaseObjectScript) (map[string]string, []string
 }
 
 // TestLiveScriptDatabaseObjects scripts the fixture database whole
-// (PLAN.md P5.3), replays the script into the database emptied — one
+// (P5.3), replays the script into the database emptied — one
 // multi-statement string, so every object must come after what it needs —
 // and scripts it again: the same objects, in the same order, with the same
 // SQL. The loops are repaired (no Warning), nothing is a note, and the

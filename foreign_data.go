@@ -11,7 +11,7 @@ import (
 // Foreign data wrappers, foreign servers, user mappings
 // ============================================================
 //
-// foreign_data.go reads a database's SQL/MED objects (PLAN.md P4.12) from
+// foreign_data.go reads a database's SQL/MED objects (P4.12) from
 // pg_foreign_data_wrapper, pg_foreign_server and pg_user_mappings, through
 // the database's own pool: they are a database's, not the cluster's, and
 // have no schema. A wrapper is the driver (postgres_fdw, file_fdw); a

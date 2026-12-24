@@ -13,7 +13,7 @@ go get github.com/radix29/pgmo
 > shared with
 > [pgMS](https://github.com/radix29/pgms) (the terminal management tool built
 > on pgmo), is at
-> [pgms `docs/PLAN.md`](https://github.com/radix29/pgms/blob/main/docs/PLAN.md).
+> [pgms `docs/open-threads.md`](https://github.com/radix29/pgms/blob/main/docs/open-threads.md).
 
 ## Supported PostgreSQL versions
 
@@ -58,7 +58,6 @@ request value. Code that calls pgmo can be tested without a server through
 | --- | --- |
 | [`ARCHITECTURE.md`](ARCHITECTURE.md) | API map, feature map, errors, connection internals |
 | [`OPEN-THREADS.md`](OPEN-THREADS.md) | Work knowingly left undone |
-| [`docs/PLAN.md`](docs/PLAN.md) | Pointer to the shared plan |
 | [`examples/README.md`](examples/README.md) | Planned runnable examples |
 | [`CONTRIBUTING.md`](CONTRIBUTING.md) | How to contribute |
 

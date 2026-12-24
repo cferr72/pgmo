@@ -11,7 +11,7 @@ import (
 // Functions, procedures and aggregates
 // ============================================================
 //
-// routine.go reads a database's routines (PLAN.md P4.6): pg_proc rows,
+// routine.go reads a database's routines (P4.6): pg_proc rows,
 // through the database's own pool. They are three types, as CREATE
 // FUNCTION, CREATE PROCEDURE and CREATE AGGREGATE are three statements
 // taking different clauses: a Function (prokind f, and w — a window

@@ -21,7 +21,7 @@ import (
 // pg_get_statisticsobjdef, pg_get_partkeydef, pg_get_expr) the script uses
 // that text; the rest — a table's columns, a type, a role, a grant, a
 // policy — is built from the catalog fields, PostgreSQL having no function
-// rendering it (PLAN.md P5.2).
+// rendering it (P5.2).
 //
 // That text follows the session: a name the session's search_path finds is
 // left unqualified, a string literal is written for its

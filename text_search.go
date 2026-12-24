@@ -11,7 +11,7 @@ import (
 // Text search
 // ============================================================
 //
-// text_search.go reads a database's full-text search objects (PLAN.md
+// text_search.go reads a database's full-text search objects (
 // P4.11), through the database's own pool: four families, as four
 // statements (CREATE TEXT SEARCH CONFIGURATION, DICTIONARY, PARSER,
 // TEMPLATE) and four Object Explorer folders, each a schema's object:

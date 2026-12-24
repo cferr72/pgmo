@@ -10,7 +10,7 @@ import (
 // Databases
 // ============================================================
 //
-// database.go reads the cluster's databases (PLAN.md P4.1). pg_database is a
+// database.go reads the cluster's databases (P4.1). pg_database is a
 // shared catalog: every database's row is visible from any one, so the
 // listing, the by-name read and the size all go through the Server's own
 // database (s.on(ctx)) — never the database being described, which may not

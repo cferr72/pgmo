@@ -6,4 +6,4 @@ the entry below it.
 
 ## v0.1.0 (unreleased)
 
-Nothing released yet. Planning and documentation only: see `docs/PLAN.md`.
+Nothing released yet. Planning and documentation only: see `OPEN-THREADS.md`.

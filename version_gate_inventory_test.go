@@ -15,7 +15,7 @@ import (
 
 // The version-gate inventory: every catalog column, catalog relation,
 // statement form and extension column pgmo knows to differ across the
-// supported releases (PLAN.md P1.4.2), written down before the reads that
+// supported releases (P1.4.2), written down before the reads that
 // will use them.
 //
 // It is written by hand from the server's own catalog, never generated from

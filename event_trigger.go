@@ -12,7 +12,7 @@ import (
 // Event triggers
 // ============================================================
 //
-// event_trigger.go reads a database's event triggers (PLAN.md P4.9) from
+// event_trigger.go reads a database's event triggers (P4.9) from
 // pg_event_trigger, through the database's own pool: the counterpart of SQL
 // Server's database-scope DDL triggers (gosmo's DatabaseTrigger), which
 // PostgreSQL fires on DDL — before and after a command, on the objects it

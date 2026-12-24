@@ -10,9 +10,8 @@ counterpart of **gosmo** (`~/go/gosmo`, SQL Server's SMO in Go), over
 Module `github.com/radix29/pgmo`, MIT.
 
 - **Status: P1–P6 and P14 are in place; no release yet.** Open: writes for the
-  remaining families (P4.13.5; `OPEN-THREADS.md`) and the shared P16. The plan
-  for pgmo *and* pgMS is `~/go/pgms/docs/PLAN.md` (`docs/PLAN.md` here points
-  to it); pgmo owns phases P1–P6 and shares P14–P16.
+  remaining families (P4.13.5; `OPEN-THREADS.md`) and the shared P16. Planned
+  work for pgmo *and* pgMS is `~/go/pgms/docs/open-threads.md` § Open work.
 - `ARCHITECTURE.md`: what each file holds and why — API map, feature map,
   errors, connection internals. A new family or mechanism gets its section
   there, not a list here. Class diagrams go in `diagram/*.mmd`, as gosmo.
@@ -22,7 +21,7 @@ Module `github.com/radix29/pgmo`, MIT.
 
 pgmo is modelled on gosmo at **`e4651f15c2ece14563321360ea992513748a4e7d`**
 (2026-12-23 21:59:44 +01:00, `v0.6.2-42-ge4651f1`). Related baselines (the
-full table is `~/go/pgms/docs/PLAN.md` § Upstream baseline): gossms
+full table is `~/go/pgms/docs/upstream.md` § Upstream baseline): gossms
 `bb5e423e1a1c54476193e212fe79ff9a864a2c09` (2026-12-23), tuikit
 `7118a284b53452562a8db4318863bd79fb69c122` (2026-12-23).
 
@@ -35,8 +34,8 @@ git -C ~/go/gosmo show --stat <sha>
 ```
 
 Triage each commit as port / n/a / already; port with the gosmo sha in the
-commit message; log the review in `~/go/pgms/docs/PLAN.md` § Upstream sync
-log; then move the baseline here and in the plan. **gosmo is a read-only
+commit message; log the review in `~/go/pgms/docs/upstream.md` § Upstream sync
+log; then move the baseline here and there. **gosmo is a read-only
 reference** — never edit it from a pgmo session.
 
 ## This is a library, not pgMS's back end
@@ -49,7 +48,7 @@ of pgmo's API.
 - Optimisation preserves the API: same signature, results, errors.
 - Adding capability for pgMS is encouraged — as a library feature, not a shim.
 - pgmo is a SQL library: it does not shell out (`pg_dump` lives in pgMS,
-  `PLAN.md` D12) and does not read the server's filesystem except through SQL
+  pgms `docs/decisions.md` D12) and does not read the server's filesystem except through SQL
   functions the server offers.
 
 ## Build & verify

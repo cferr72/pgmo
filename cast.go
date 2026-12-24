@@ -10,7 +10,7 @@ import (
 // Casts
 // ============================================================
 //
-// cast.go reads a database's casts (PLAN.md P4.11) from pg_cast, through the
+// cast.go reads a database's casts (P4.11) from pg_cast, through the
 // database's own pool: the conversions CAST(x AS t) and the implicit and
 // assignment coercions use. A cast has neither a name nor a schema nor an
 // owner: it is the pair of its source and target types — unique in the

@@ -11,7 +11,7 @@ import (
 // Tablespaces
 // ============================================================
 //
-// tablespace.go reads the cluster's tablespaces (PLAN.md P4.11) from
+// tablespace.go reads the cluster's tablespaces (P4.11) from
 // pg_tablespace — a shared catalog, so through the Server's own connection,
 // as databases and roles are: a tablespace is the cluster's, not a
 // database's, and every database sees the same rows. SQL Server's nearest

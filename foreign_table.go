@@ -11,7 +11,7 @@ import (
 // Foreign tables
 // ============================================================
 //
-// foreign_table.go reads a database's foreign tables (PLAN.md P4.12):
+// foreign_table.go reads a database's foreign tables (P4.12):
 // pg_class rows of kind f with their pg_foreign_table row — the server they
 // are read through and their options — through the database's own pool.
 // SQL Server's nearest is an external table. A foreign table stores

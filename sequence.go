@@ -12,7 +12,7 @@ import (
 // Sequences
 // ============================================================
 //
-// sequence.go reads a database's sequences (PLAN.md P4.7): pg_class rows of
+// sequence.go reads a database's sequences (P4.7): pg_class rows of
 // kind S with their pg_sequence row, through the database's own pool — what
 // the pg_sequences view shows, read from the catalogs beneath it, plus what
 // it leaves out: the OID, the persistence, the ACL, the comment, the origin

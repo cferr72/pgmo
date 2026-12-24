@@ -9,7 +9,7 @@ import (
 // Columns
 // ============================================================
 //
-// table_column.go reads a table's columns (PLAN.md P4.4): pg_attribute
+// table_column.go reads a table's columns (P4.4): pg_attribute
 // with its default (pg_attrdef), type, collation, ACL and comment, in one
 // statement. System columns (ctid, xmin…; attnum ≤ 0) and dropped ones are
 // not read.

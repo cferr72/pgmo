@@ -12,7 +12,7 @@ import (
 // Roles
 // ============================================================
 //
-// role.go reads the cluster's roles (PLAN.md P4.2). PostgreSQL has one kind
+// role.go reads the cluster's roles (P4.2). PostgreSQL has one kind
 // of principal where SQL Server has logins, server roles, database users and
 // database roles: a role, cluster-wide, which may log in (LOGIN), hold
 // attributes (SUPERUSER, CREATEDB…), and be a member of other roles. gosmo's

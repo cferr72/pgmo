@@ -9,7 +9,7 @@ import (
 // Schemas
 // ============================================================
 //
-// schema.go reads a database's schemas (PLAN.md P4.3). Unlike databases and
+// schema.go reads a database's schemas (P4.3). Unlike databases and
 // roles, pg_namespace is per database: a schema is read through its
 // database's own pool (s.onDatabase), and a Schema points back to the
 // Database it was read from.

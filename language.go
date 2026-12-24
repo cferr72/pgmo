@@ -11,7 +11,7 @@ import (
 // Procedural languages
 // ============================================================
 //
-// language.go reads a database's languages (PLAN.md P4.11) from
+// language.go reads a database's languages (P4.11) from
 // pg_language, through the database's own pool: what a function's
 // LANGUAGE names. A language is a database's object with no schema: its
 // name is unique in the database.

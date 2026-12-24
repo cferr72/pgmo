@@ -14,7 +14,7 @@ import (
 // keyword other than an unreserved one.
 //
 // Quoting only when needed is what pg_dump and PostgreSQL users write
-// (PLAN.md D14), and it is always right, not just tidier:
+// (pgms decisions.md D14), and it is always right, not just tidier:
 //
 //   - An uppercase letter is quoted, because PostgreSQL folds an unquoted name
 //     to lowercase: Orders bare is the table orders.

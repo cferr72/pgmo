@@ -4,11 +4,11 @@ Open work and settled decisions — nothing else. Close an item by deleting it;
 add one whenever something is knowingly left undone. `CLAUDE.md` §
 Conventions and `ARCHITECTURE.md` describe what *is*; this file records what
 is knowingly **not** done, and what must be watched. The plan (what *will* be
-done) is `~/go/pgms/docs/PLAN.md`.
+done) is `~/go/pgms/docs/open-threads.md` § Open work.
 
 ## Version support: the policy, and how it is held
 
-The target is **PostgreSQL 15 and later** (`PLAN.md` D2): 15 is the oldest lab
+The target is **PostgreSQL 15 and later** (pgms `docs/decisions.md` D2): 15 is the oldest lab
 cluster, so every gate is live-testable. The standing check is
 `TestLiveVersionSweep` (`live_versionsweep_test.go`, `ARCHITECTURE.md` §
 Version sweep), run on pg15 after any query change: it calls every read pgmo
@@ -39,7 +39,7 @@ lands; known ones are in `ARCHITECTURE.md` § Version gating):
 ## Lab: what it can and cannot exercise
 
 Since 2026-11-20 every lab cluster preloads `pg_stat_statements` and `pg_cron`
-and runs `wal_level = logical` (`PLAN.md` § Lab gaps). The
+and runs `wal_level = logical` (pgms `docs/open-threads.md` § Environment). The
 `pg_stat_statements` extension version differs by major (1.10 on 15/16, 1.11 on
 17, 1.12 on 18): gate its columns on the extension version, not only the
 server version. pg_cron (P14.4) is 1.6 everywhere, so its 1.4 and 1.5
@@ -63,7 +63,7 @@ reached through an ssh-forwarded socket). After the restart, run
 
 Measured against `pg_dump --schema-only` by `TestLiveScriptFidelity` and
 `TestLiveScriptFidelityMore` (a second fixture), neither allowing a
-difference (`PLAN.md` P5.4, `ARCHITECTURE.md` § Scripter › Fidelity oracle):
+difference (P5.4, `ARCHITECTURE.md` § Scripter › Fidelity oracle):
 none on pg15–pg18 (2026-12-24, pg_dump 18.7). The fixture cannot show what pgmo does not read and pg_dump
 writes only with options or providers the lab lacks (security labels). Known gaps of P5.1
 (`ARCHITECTURE.md` § Scripter):

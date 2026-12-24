@@ -10,7 +10,7 @@ import (
 )
 
 // ============================================================
-// Dependency order for a whole-database script (PLAN.md P5.3)
+// Dependency order for a whole-database script (P5.3)
 // ============================================================
 //
 // The order comes from pg_depend's raw edges, as pg_dump's does, not from

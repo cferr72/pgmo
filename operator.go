@@ -11,7 +11,7 @@ import (
 // Operators
 // ============================================================
 //
-// operator.go reads a database's operators (PLAN.md P4.11) from
+// operator.go reads a database's operators (P4.11) from
 // pg_operator, through the database's own pool. An operator is a schema's
 // object named by symbols (+, @>, ===) and, like a function, overloaded:
 // its identity is its schema, name and operand types — the left one none

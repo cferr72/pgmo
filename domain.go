@@ -11,7 +11,7 @@ import (
 // Domains
 // ============================================================
 //
-// domain.go reads a database's domains (PLAN.md P4.8): pg_type rows of
+// domain.go reads a database's domains (P4.8): pg_type rows of
 // kind d with their constraints from pg_constraint, through the database's
 // own pool. A domain is SQL Server's alias type with constraints: a base
 // type narrowed by CHECKs and NOT NULL, with a default and a collation.

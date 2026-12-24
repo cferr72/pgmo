@@ -10,7 +10,7 @@ import (
 // Privileges and default privileges
 // ============================================================
 //
-// privileges.go reads PostgreSQL's access control lists (PLAN.md P4.3, for
+// privileges.go reads PostgreSQL's access control lists (P4.3, for
 // every family after it). Where SQL Server keeps one row per permission in
 // sys.database_permissions, PostgreSQL keeps an aclitem[] on the object's own
 // catalog row (nspacl, relacl, proacl…): one item per (grantee, grantor), each

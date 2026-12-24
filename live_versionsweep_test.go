@@ -6,7 +6,7 @@
 // A query naming a column or function the server does not have fails the
 // whole read, and nothing in an offline test says so: the fake answers
 // whatever pgmo asks. The sweep is the standing check: run it on pg15, the
-// oldest lab cluster, after any query change (PLAN.md P3.8, P15.1.4).
+// oldest lab cluster, after any query change (P3.8, P15.1.4).
 //
 //	go test -tags livedb . -run '^TestLiveVersionSweep$' -v -livedb 'service=pg15'
 //

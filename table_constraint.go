@@ -9,7 +9,7 @@ import (
 // Constraints
 // ============================================================
 //
-// table_constraint.go reads a table's constraints (PLAN.md P4.4) from
+// table_constraint.go reads a table's constraints (P4.4) from
 // pg_constraint: primary keys, unique, foreign key, check and exclusion
 // constraints and, from 18, NOT NULL ones — 18 records each NOT NULL column
 // as a named constraint of its own (contype 'n'); before 18 it is

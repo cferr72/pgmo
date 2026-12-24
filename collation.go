@@ -11,7 +11,7 @@ import (
 // Collations
 // ============================================================
 //
-// collation.go reads a database's collations (PLAN.md P4.11) from
+// collation.go reads a database's collations (P4.11) from
 // pg_collation, through the database's own pool. A collation is a schema's
 // object: initdb fills pg_catalog with the C library's and ICU's locales
 // (and from 17 the builtin provider's), and CREATE COLLATION adds more.

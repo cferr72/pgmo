@@ -4,7 +4,7 @@ The API map, feature map, errors and connection internals of pgmo, modelled on
 gosmo's `ARCHITECTURE.md` (`~/go/gosmo`, at the baseline in `CLAUDE.md`).
 
 Sections state why the code is shaped as it is. What is still to be written is
-in `~/go/pgms/docs/PLAN.md` and `OPEN-THREADS.md`.
+in `~/go/pgms/docs/open-threads.md` and `OPEN-THREADS.md`.
 
 ## Version gating
 
@@ -2766,7 +2766,7 @@ makes).
 
 #### Fidelity oracle (`live_scripter_fidelity_test.go`)
 
-`TestLiveScriptFidelity` (PLAN.md P5.4) holds the whole-database script
+`TestLiveScriptFidelity` (P5.4) holds the whole-database script
 against `pg_dump --schema-only`: the fixture database (`TestLiveScripter`'s,
 `loopFixture`, and `fidelityFixture` — one of each table and column
 option) is dumped by `pg_dump` and scripted by
@@ -3687,9 +3687,7 @@ Result: 119 calls per role, 0 failed, on pg15–pg18.
 ## Feature map
 
 Each family's section above gives pgmo's names, the catalogs it reads and the
-statements it writes; there is no separate table. The disposition of every gosmo
-family (reuse / adapt / replace / drop) is in `PLAN.md` § Feature-parity
-analysis.
+statements it writes; there is no separate table.
 
 ## Errors
 
@@ -3726,7 +3724,7 @@ both by reading the source.
 ## Authentication
 
 v1: password, md5 and SCRAM-SHA-256 (negotiated by pgx), TLS client
-certificates, `.pgpass`, service files. Post-v1 (`PLAN.md` P16.2): cloud IAM
+certificates, `.pgpass`, service files. Post-v1 (P16.2): cloud IAM
 tokens supplied as the password via pgx's `BeforeConnect`. GSSAPI is not
 planned for v1.
 

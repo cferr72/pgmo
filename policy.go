@@ -11,7 +11,7 @@ import (
 // Row-level security policies
 // ============================================================
 //
-// policy.go reads a table's row-level security policies (PLAN.md P4.4) from
+// policy.go reads a table's row-level security policies (P4.4) from
 // pg_policy. Whether they apply is the table's: Table.RowSecurity and
 // ForceRowSecurity. SQL Server's nearest is a security policy with
 // predicate functions; PostgreSQL's is a pair of expressions on the table

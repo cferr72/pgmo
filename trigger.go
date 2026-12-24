@@ -11,7 +11,7 @@ import (
 // Triggers
 // ============================================================
 //
-// trigger.go reads triggers from pg_trigger (PLAN.md P4.4, P4.9): ordinary
+// trigger.go reads triggers from pg_trigger (P4.4, P4.9): ordinary
 // and constraint triggers on a table, a partitioned table, a view (INSTEAD
 // OF) or a foreign table, with the function each runs and the arguments it
 // is passed. They are read per relation — Table.Triggers, View.Triggers —

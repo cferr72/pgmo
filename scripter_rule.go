@@ -12,7 +12,7 @@ import (
 // Scripting rules and extended statistics objects
 // ============================================================
 //
-// Both are the server's text (PLAN.md P5.2): pg_get_ruledef and
+// Both are the server's text (P5.2): pg_get_ruledef and
 // pg_get_statisticsobjdef render the whole CREATE statement. A table's
 // script restates them with it (scripter_relation.go); ScriptRule and
 // ScriptStatisticsObject script one alone.

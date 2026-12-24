@@ -11,7 +11,7 @@ import (
 // Tables
 // ============================================================
 //
-// table.go reads a database's tables (PLAN.md P4.4): pg_class rows of kind
+// table.go reads a database's tables (P4.4): pg_class rows of kind
 // r (ordinary) and p (partitioned), through the database's own pool. As
 // gosmo's, a Table carries what one pg_class row says about it — kind,
 // persistence, partitioning, inheritance parents, storage parameters,

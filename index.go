@@ -9,7 +9,7 @@ import (
 // Indexes
 // ============================================================
 //
-// index.go reads a table's indexes (PLAN.md P4.4) from pg_index, with the
+// index.go reads a table's indexes (P4.4) from pg_index, with the
 // index's pg_class row, access method, the constraint it backs, tablespace
 // and comment, in one statement. Where SQL Server describes an index by
 // flags (clustered, filtered, columnstore), PostgreSQL's is a

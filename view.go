@@ -11,7 +11,7 @@ import (
 // Views and materialized views
 // ============================================================
 //
-// view.go reads a database's views and materialized views (PLAN.md P4.5):
+// view.go reads a database's views and materialized views (P4.5):
 // pg_class rows of kind v and m, through the database's own pool. They are
 // two types, as CREATE VIEW and CREATE MATERIALIZED VIEW are two statements:
 // a view stores no rows and carries its check option and security flags; a

@@ -11,7 +11,7 @@ import (
 // Types
 // ============================================================
 //
-// type.go reads a database's types (PLAN.md P4.8) — pg_type rows of every
+// type.go reads a database's types (P4.8) — pg_type rows of every
 // kind but a domain (domain.go): base, composite, enum, pseudo, range and
 // multirange — through the database's own pool. Each kind's own catalog is
 // joined in: pg_enum's labels, the composite's pg_class attributes,

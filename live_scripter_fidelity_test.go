@@ -14,13 +14,13 @@ import (
 	"github.com/radix29/pgmo/pgsql"
 )
 
-// The fidelity oracle (PLAN.md P5.4) holds pgmo's whole-database script
+// The fidelity oracle (P5.4) holds pgmo's whole-database script
 // against pg_dump's: the fixture database is dumped with
 // pg_dump --schema-only and scripted with ScriptDatabaseObjects; each is
 // restored into a database of its own, and pg_dump of the two restores must
 // be the same. Comparing the restores'
 // dumps, not the two texts, normalises both: pg_dump writes each the same
-// way. The test shells out to pg_dump — pgmo never does (PLAN.md D12) — and
+// way. The test shells out to pg_dump — pgmo never does (pgms decisions.md D12) — and
 // skips without one on PATH.
 
 // fidelityFixture adds to the fixture one of each table and column option, so
@@ -284,7 +284,7 @@ func (l *liveScripter) fidelityDiff(bin string) []string {
 	return diff
 }
 
-// TestLiveScriptFidelity is the fidelity oracle (PLAN.md P5.4) over
+// TestLiveScriptFidelity is the fidelity oracle (P5.4) over
 // TestLiveScriptDatabaseObjects's fixture and fidelityFixture.
 func TestLiveScriptFidelity(t *testing.T) {
 	bin, err := exec.LookPath("pg_dump")

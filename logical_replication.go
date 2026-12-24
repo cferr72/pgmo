@@ -1,7 +1,7 @@
 package pgmo
 
 // logical_replication.go is logical replication as the catalogs record it,
-// read only (PLAN.md P14.2): a database's publications (pg_publication) with
+// read only (P14.2): a database's publications (pg_publication) with
 // the tables and schemas they name and the tables they actually publish, the
 // cluster's subscriptions (pg_subscription) with each one's tables and their
 // synchronization state, and the subscription workers and their error and

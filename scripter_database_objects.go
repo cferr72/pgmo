@@ -12,7 +12,7 @@ import (
 
 // ============================================================
 // Scripter — every object of a database, in dependency order
-// (mirrors gosmo's ScriptDatabaseObjects; PLAN.md P5.3)
+// (mirrors gosmo's ScriptDatabaseObjects; P5.3)
 // ============================================================
 
 // ScriptedKind names the kind of one ScriptedObject.

@@ -12,7 +12,7 @@ import (
 // ============================================================
 //
 // statistics.go reads extended statistics objects (CREATE STATISTICS,
-// PLAN.md P5.2) from pg_statistic_ext: statistics the planner keeps over
+// P5.2) from pg_statistic_ext: statistics the planner keeps over
 // several columns or expressions of one table or materialized view. Unlike
 // SQL Server's statistics, a statistics object is not part of its table: it
 // lives in a schema of its own (often the table's), has an owner, and is
