@@ -141,14 +141,14 @@ func (o ScriptOptions) identitySequenceName(temporary bool) func(*IdentitySequen
 }
 
 // identityStatements restate the comments and the privileges of the identity
-// sequences columnElements creates: not a partition's, nor an inheritance
-// child's on a column it does not define itself. The owner is the table's
-// (ALTER TABLE … OWNER TO takes the sequence along), so it is not written.
-func (sc *Scripter) identityStatements(columns []*Column, partition bool, owner string,
+// sequences columnElements and inheritedColumnStatements create. The owner is
+// the table's (ALTER TABLE … OWNER TO takes the sequence along), so it is not
+// written.
+func (sc *Scripter) identityStatements(columns []*Column, owner string,
 	seqName func(*IdentitySequence) ObjectName) (comments, privileges []string) {
 	for _, c := range columns {
 		q := c.IdentitySequence
-		if q == nil || partition || !c.IsLocal {
+		if q == nil {
 			continue
 		}
 		on := "SEQUENCE " + seqName(q).QualifiedName()
@@ -203,24 +203,38 @@ func ownGeneration(c *Column) bool {
 
 // inheritedColumnStatements restate, after the CREATE, what a column has or
 // lacks beyond its parent's and the CREATE could not say: a default the
-// parent alone has, dropped; and the default and NOT NULL of an inheritance
-// child's column it does not define itself (a partition's are in its CREATE:
-// columnElements). alter is the ALTER statement's start, up to the name.
-func inheritedColumnStatements(alter string, columns []*Column, constraints []*Constraint, table string, partition bool) []string {
+// parent alone has, dropped; the foreign column options and identity (a
+// partition's before 17, which gave it its parent's) of a column not written in
+// full; and the default, generation expression (17+) and NOT NULL of an
+// inheritance child's column it does not define itself (a partition's are in
+// its CREATE: columnElements). alter is the ALTER statement's start, up to the
+// name; seqName as columnElements takes it.
+func inheritedColumnStatements(alter string, columns []*Column, constraints []*Constraint, table string, partition bool,
+	seqName func(*IdentitySequence) ObjectName) []string {
 	var stmts []string
 	for _, c := range columns {
 		if c.Inherited == nil {
 			continue
 		}
 		col := pgsql.QuoteIdent(c.Name)
-		if c.Default == "" && c.Inherited.Default != "" && c.Identity == IdentityNone && c.Generated == GeneratedNone {
+		if c.Default == "" && c.Inherited.Default != "" && (c.Identity == IdentityNone || c.IdentitySequence != nil) && c.Generated == GeneratedNone {
 			stmts = append(stmts, alter+" ALTER COLUMN "+col+" DROP DEFAULT")
 		}
-		if partition || c.IsLocal {
+		if c.IsLocal && !partition {
+			continue
+		}
+		if len(c.FDWOptions) > 0 {
+			stmts = append(stmts, alter+" ALTER COLUMN "+col+" OPTIONS "+genericOptions(c.FDWOptions))
+		}
+		if partition {
+			stmts = append(stmts, addIdentity(alter, c, table, seqName)...)
 			continue
 		}
 		if ownDefault(c) {
 			stmts = append(stmts, alter+" ALTER COLUMN "+col+" SET DEFAULT "+c.Default)
+		}
+		if ownGeneration(c) {
+			stmts = append(stmts, alter+" ALTER COLUMN "+col+" SET EXPRESSION AS ("+c.GenerationExpression+")")
 		}
 		switch nn := columnNotNull(c, constraints, table); {
 		case nn.name != "" || nn.noInherit:
@@ -236,8 +250,24 @@ func inheritedColumnStatements(alter string, columns []*Column, constraints []*C
 		case nn.write:
 			stmts = append(stmts, alter+" ALTER COLUMN "+col+" SET NOT NULL")
 		}
+		stmts = append(stmts, addIdentity(alter, c, table, seqName)...) // needs the NOT NULL
 	}
 	return stmts
+}
+
+// addIdentity makes the column c of the relation named table an identity
+// column over its own sequence, if it has one.
+func addIdentity(alter string, c *Column, table string, seqName func(*IdentitySequence) ObjectName) []string {
+	q := c.IdentitySequence
+	if q == nil {
+		return nil
+	}
+	var name ObjectName
+	if q.Name != defaultIdentityName(table, c.Name) {
+		name = seqName(q)
+	}
+	clause, _ := identityClause(c.Identity, name, identityOptions(q)) // refuses only what identityOptions never sets
+	return []string{alter + " ALTER COLUMN " + pgsql.QuoteIdent(c.Name) + " ADD" + clause}
 }
 
 // columnSettings are the ALTER COLUMN statements restating each column's

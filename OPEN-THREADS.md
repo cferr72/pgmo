@@ -79,13 +79,9 @@ table access method other than heap). Known gaps of P5.1
 - **A column's options** other than `n_distinct` and `n_distinct_inherited`
   are read (`Column.Options`) and not scripted: PostgreSQL has no others, and
   the lab's servers stamp every column with a `pg_attver` of their own.
-- **An inheritance child's** generation expression set by `ALTER COLUMN … SET
-  EXPRESSION` (17+) on a column it does not define itself is lost: the child
-  gets its parent's.
-- **A partition** is `CREATE TABLE … PARTITION OF … FOR VALUES`: an identity
-  or foreign column options of its own are lost, and so
-  is an index its parent's created as its replica identity or CLUSTER ON
-  index (the server names the index anew). When a dependency loop detaches
+- **A partition** is `CREATE TABLE … PARTITION OF … FOR VALUES`: an index its
+  parent's created is lost as its replica identity or CLUSTER ON index (the
+  server names the index anew). When a dependency loop detaches
   its parent's default (`ScriptedDefault`), that `ALTER TABLE`, run after the
   partition is created, sets the partition's too.
 - **Grantors** other than the owner are not restated (`pg_dump` uses SET

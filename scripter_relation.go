@@ -204,7 +204,8 @@ func (sc *Scripter) tableTail(p *tableParts, name string) []string {
 			stmts = append(stmts, addConstraint(t, name, c))
 		}
 	}
-	stmts = append(stmts, inheritedColumnStatements(alter, p.columns, p.constraints, t.Name, t.IsPartition)...)
+	seqName := o.identitySequenceName(t.Persistence == PersistenceTemporary)
+	stmts = append(stmts, inheritedColumnStatements(alter, p.columns, p.constraints, t.Name, t.IsPartition, seqName)...)
 	stmts = append(stmts, columnSettings(alter, p.columns, false)...)
 	// The catalogs' own default is NOTHING.
 	if (t.ReplicaIdentity == ReplicaIdentityFull || t.ReplicaIdentity == ReplicaIdentityNothing) && t.Schema != "pg_catalog" {
@@ -239,8 +240,7 @@ func (sc *Scripter) tableTail(p *tableParts, name string) []string {
 	for _, c := range p.columns {
 		stmts = append(stmts, o.comment("COLUMN "+name+"."+pgsql.QuoteIdent(c.Name), c.Comment))
 	}
-	seqComments, seqPrivileges := sc.identityStatements(p.columns, t.IsPartition, t.Owner,
-		o.identitySequenceName(t.Persistence == PersistenceTemporary))
+	seqComments, seqPrivileges := sc.identityStatements(p.columns, t.Owner, seqName)
 	stmts = append(stmts, seqComments...)
 	for _, c := range p.constraints {
 		if c.IsLocal {
@@ -946,7 +946,7 @@ func (sc *Scripter) foreignTableScript(p *foreignTableParts) (string, error) {
 		s.add(b.String())
 		s.add(later...)
 		alter := "ALTER FOREIGN TABLE ONLY " + fname
-		s.add(inheritedColumnStatements(alter, p.columns, p.constraints, f.Name, f.IsPartition)...)
+		s.add(inheritedColumnStatements(alter, p.columns, p.constraints, f.Name, f.IsPartition, seqName)...)
 		s.add(columnSettings(alter, p.columns, true)...)
 		for _, t := range p.triggers {
 			if !t.Inherited {
@@ -958,7 +958,7 @@ func (sc *Scripter) foreignTableScript(p *foreignTableParts) (string, error) {
 		for _, c := range p.columns {
 			s.add(o.comment("COLUMN "+fname+"."+pgsql.QuoteIdent(c.Name), c.Comment))
 		}
-		seqComments, seqPrivileges := sc.identityStatements(p.columns, f.IsPartition, f.Owner, seqName)
+		seqComments, seqPrivileges := sc.identityStatements(p.columns, f.Owner, seqName)
 		s.add(seqComments...)
 		for _, c := range p.constraints {
 			if c.IsLocal {
