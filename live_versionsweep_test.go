@@ -456,6 +456,13 @@ func sweepServerReads(sw *sweep, scratch string) {
 		}
 		return nil
 	})
+	sw.call("Server.SystemIdentifier", func(ctx context.Context) error {
+		id, err := sw.srv.SystemIdentifier(ctx)
+		if err == nil && id == 0 {
+			return errors.New("system identifier 0")
+		}
+		return err
+	})
 	sw.call("Server.Info(version)", func(ctx context.Context) error {
 		i, err := sw.srv.Info(ctx)
 		if err == nil && (i.Version != sw.srv.Version() || i.Banner == "" || i.StartTime.IsZero()) {

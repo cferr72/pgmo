@@ -3,7 +3,7 @@ package pgmo
 // server_info.go is what the connected server is: its version and build, its
 // role in replication, its limits and start time, where it keeps its files
 // (for a role allowed to see that) and which managed service runs it, if any
-// (Server.Info).
+// (Server.Info), and the cluster's identity (Server.SystemIdentifier).
 
 import (
 	"context"
@@ -178,4 +178,21 @@ func (s *Server) Info(ctx context.Context) (*ServerInfo, error) {
 	}
 	i.Managed = managedService(roles, aurora)
 	return &i, nil
+}
+
+// SystemIdentifier reads the cluster's system identifier, which initdb makes
+// and which tells one cluster from another whatever address reached it. A
+// physical copy — a standby, a base backup restored — keeps its original's,
+// before and after promotion; pg_upgrade's new cluster has one of its own.
+//
+// It is read apart from Info because EXECUTE on pg_control_system() is any
+// role's by default but can be revoked, and that must not fail Info.
+func (s *Server) SystemIdentifier(ctx context.Context) (uint64, error) {
+	// bigint on the wire, an unsigned 64-bit number in pg_control.
+	var id int64
+	err := queryRowScan(ctx, s.on(ctx), "SELECT c.system_identifier FROM pg_catalog.pg_control_system() c", nil, &id)
+	if err != nil {
+		return 0, fmt.Errorf("pgmo: read system identifier: %w", err)
+	}
+	return uint64(id), nil
 }

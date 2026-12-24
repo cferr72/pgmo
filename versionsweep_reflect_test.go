@@ -341,6 +341,7 @@ var sweepNotReads = map[string]string{
 var sweepReaders = map[string]string{
 	"newServer":                       "NewServer",
 	"Server.Info":                     "Server.Info",
+	"Server.SystemIdentifier":         "Server.SystemIdentifier",
 	"Server.Capabilities":             "Server.Capabilities",
 	"Server.DatabasePrivileges":       "Server.DatabasePrivileges",
 	"Server.passwordVerifier":         "Server.passwordVerifier",
@@ -565,12 +566,13 @@ var sweepReaders = map[string]string{
 // reports 0 failures because it made the call and one that reports it
 // because it never did read the same otherwise (checkCoverage).
 var sweepMustCall = []string{
-	// The reads sweepReaders maps: the connect-time version read; the three
+	// The reads sweepReaders maps: the connect-time version read; the four
 	// Server reads (reflective, listed in case that stops); the SCRAM
 	// iteration count a password write reads first; the any-kind routine
 	// lookup under Database.RoutineByName.
 	"NewServer",
 	"Server.Info",
+	"Server.SystemIdentifier",
 	"Server.Capabilities",
 	"Server.DatabasePrivileges",
 	"Server.passwordVerifier",

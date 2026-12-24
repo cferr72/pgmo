@@ -1059,6 +1059,10 @@ what is shown):
   `aurora_version` function. A hint, not proof; untested against a real
   service (none in the lab) — the P16.2 managed-PostgreSQL work confirms it.
 
+**`Server.SystemIdentifier(ctx) (uint64, error)`** is the cluster's identity
+whatever address reached it (`pg_control_system()`), shared by its physical
+copies. Apart from `Info` because EXECUTE on the function can be revoked.
+
 Tests: `server_info_test.go` (pgmotest: every field from its own column,
 `$1` is the sorted role names, NULL paths → hidden, each service, the error
 prefixed once, nil-safe `IsManaged`); mutations (two scan destinations
