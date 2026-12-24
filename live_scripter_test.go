@@ -622,6 +622,38 @@ func TestLiveScripterInTransaction(t *testing.T) {
 	}
 }
 
+// TestLiveScripterAlterView runs the ScriptAlter script of a view with a
+// trigger and a rule in place, twice: it replaces them with the view, and the
+// view scripts back unchanged.
+func TestLiveScripterAlterView(t *testing.T) {
+	l := newLiveScripter(t)
+	l.fixture()
+	l.exec(l.conn,
+		`CREATE FUNCTION "S s".av_f() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END'`,
+		`CREATE VIEW "S s".av AS SELECT 1 AS a`,
+		`CREATE TRIGGER "Av t" INSTEAD OF INSERT ON "S s".av FOR EACH ROW EXECUTE FUNCTION "S s".av_f()`,
+		`COMMENT ON TRIGGER "Av t" ON "S s".av IS 'trigger'`,
+		`CREATE RULE av_del AS ON DELETE TO "S s".av DO INSTEAD NOTHING`,
+	)
+	script := func(verb ScriptVerb) string {
+		t.Helper()
+		o := DefaultScriptOptions()
+		o.Verb = verb
+		s, err := NewScripter(l.s.DatabaseRef(l.db), o).ScriptView(l.ctx, "S s", "av")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return s
+	}
+	before := script(ScriptCreate)
+	for range 2 {
+		l.exec(l.conn, script(ScriptAlter))
+		if after := script(ScriptCreate); after != before {
+			t.Errorf("script after ALTER differs:\nbefore:\n%s\nafter:\n%s", before, after)
+		}
+	}
+}
+
 // TestLiveScripterRulesAndStatistics scripts a rule and a statistics object
 // alone (P5.2): each script restates the server's definition, its
 // state, owner and comment; DROP AND CREATE runs in place and scripts the

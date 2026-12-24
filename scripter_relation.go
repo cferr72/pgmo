@@ -912,8 +912,9 @@ type viewParts struct {
 }
 
 // ScriptView scripts the view schema.name: CREATE VIEW (OR REPLACE under
-// ScriptAlter) with its options and the server's rendering of its query,
-// column defaults, triggers, rules, owner, comments and privileges.
+// ScriptAlter, as its triggers and rules are) with its options and the
+// server's rendering of its query, column defaults, triggers, rules, owner,
+// comments and privileges.
 func (sc *Scripter) ScriptView(ctx context.Context, schema, name string) (string, error) {
 	return scriptOf(ctx, sc.in(schema), func(ctx context.Context) (*viewParts, error) {
 		return sc.readView(ctx, schema, name)
@@ -967,10 +968,10 @@ func (sc *Scripter) viewScript(p *viewParts) (string, error) {
 			}
 		}
 		for _, t := range p.triggers {
-			s.add(sc.triggerStatements(t, vname, false)...)
+			s.add(sc.triggerStatements(t, vname, o.Verb == ScriptAlter)...)
 		}
 		for _, r := range p.rules {
-			s.add(ruleStatements(r, vname, false)...)
+			s.add(ruleStatements(r, vname, o.Verb == ScriptAlter)...)
 		}
 		s.add(o.owner("VIEW", vname, v.Owner))
 		s.add(o.comment("VIEW "+vname, v.Comment))
