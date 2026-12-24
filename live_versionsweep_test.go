@@ -126,6 +126,12 @@ var sweepSchema = []string{
 	`CREATE STATISTICS app.parent_stats ON id, amount FROM app.parent`,
 	`ALTER TABLE app.child ENABLE ROW LEVEL SECURITY`,
 	`CREATE POLICY child_all ON app.child USING (true)`,
+	`CREATE ACCESS METHOD sweep_am TYPE INDEX HANDLER bthandler`,
+	`COMMENT ON ACCESS METHOD sweep_am IS 'sweep'`,
+	`CREATE OPERATOR FAMILY app.mood_f USING btree`,
+	`ALTER OPERATOR FAMILY app.mood_f USING btree ADD OPERATOR 3 app.=== (integer, app.mood), FUNCTION 4 (integer, integer) btequalimage(oid)`,
+	`COMMENT ON OPERATOR FAMILY app.mood_f USING btree IS 'sweep'`,
+	`CREATE OPERATOR CLASS app.mood_c FOR TYPE integer USING btree FAMILY app.mood_f AS OPERATOR 1 <, FUNCTION 1 btint4cmp(integer, integer)`,
 	`CREATE PUBLICATION sweep_pub FOR TABLE app.parent`,
 	`CREATE RULE parent_names_insert AS ON INSERT TO app.parent_names DO INSTEAD NOTHING`,
 	`COMMENT ON TABLE app.parent IS 'sweep'`,
@@ -1501,6 +1507,82 @@ func sweepCatalogObjects(sw *sweep, db *Database, mood OID) {
 			return err
 		}
 		return checkOperator(o)
+	})
+	checkMethod := func(a *AccessMethod) error {
+		if a.OID == 0 || a.Name != "sweep_am" || a.Origin != (Origin{}) || a.Kind != AccessMethodIndex ||
+			a.Handler != (ObjectName{"pg_catalog", "bthandler"}) || a.Comment != "sweep" || a.Database() != db {
+			return fmt.Errorf("%+v: want sweep_am over bthandler", a)
+		}
+		return nil
+	}
+	sw.call("Database.AccessMethods(user)", func(ctx context.Context) error {
+		no := false
+		as, err := db.AccessMethods(ctx, ObjectFilter{System: &no, ExtensionMember: &no})
+		if err != nil {
+			return err
+		}
+		if len(as) != 1 {
+			return fmt.Errorf("%d user access methods", len(as))
+		}
+		return checkMethod(as[0])
+	})
+	sw.call("Database.AccessMethodByName(sweep_am)", func(ctx context.Context) error {
+		a, err := db.AccessMethodByName(ctx, "sweep_am")
+		if err != nil {
+			return err
+		}
+		return checkMethod(a)
+	})
+	checkFamily := func(f *OperatorFamily) error {
+		if f.OID == 0 || f.Owner == "" || f.Origin != (Origin{}) || f.Comment != "sweep" || f.Database() != db ||
+			!slices.Equal(f.Classes, []ObjectName{{"app", "mood_c"}}) || len(f.Operators) != 1 || len(f.Functions) != 1 ||
+			f.Operators[0].Signature() != "app.=== (integer, app.mood)" || f.Operators[0].RightType != mood ||
+			f.Functions[0].FunctionSignature() != "pg_catalog.btequalimage(oid)" {
+			return fmt.Errorf("%+v: want app.mood_f with app.=== and btequalimage loose", f)
+		}
+		return nil
+	}
+	checkClass := func(c *OperatorClass) error {
+		if c.OID == 0 || c.Owner == "" || c.Origin != (Origin{}) || c.Database() != db || c.Family != (ObjectName{"app", "mood_f"}) ||
+			c.Default || c.InputType != 23 || c.Input != "integer" || c.Storage != "" || len(c.Operators) != 1 || len(c.Functions) != 1 ||
+			c.Operators[0].Signature() != "pg_catalog.< (integer, integer)" || c.Functions[0].FunctionSignature() != "pg_catalog.btint4cmp(integer, integer)" {
+			return fmt.Errorf("%+v: want app.mood_c with < and btint4cmp", c)
+		}
+		return nil
+	}
+	sw.call("Database.OperatorFamilies(app)", func(ctx context.Context) error {
+		fs, err := db.OperatorFamilies(ctx, app)
+		if err != nil {
+			return err
+		}
+		if len(fs) != 1 {
+			return fmt.Errorf("%d families in app", len(fs))
+		}
+		return checkFamily(fs[0])
+	})
+	sw.call("Database.OperatorFamilyByName(app.mood_f)", func(ctx context.Context) error {
+		f, err := db.OperatorFamilyByName(ctx, "app", "mood_f", "btree")
+		if err != nil {
+			return err
+		}
+		return checkFamily(f)
+	})
+	sw.call("Database.OperatorClasses(app)", func(ctx context.Context) error {
+		cs, err := db.OperatorClasses(ctx, app)
+		if err != nil {
+			return err
+		}
+		if len(cs) != 1 {
+			return fmt.Errorf("%d classes in app", len(cs))
+		}
+		return checkClass(cs[0])
+	})
+	sw.call("Database.OperatorClassByName(app.mood_c)", func(ctx context.Context) error {
+		c, err := db.OperatorClassByName(ctx, "app", "mood_c", "btree")
+		if err != nil {
+			return err
+		}
+		return checkClass(c)
 	})
 }
 

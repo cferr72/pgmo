@@ -56,6 +56,9 @@ var sweptTypes = map[string]reflect.Type{
 	"Language":                reflect.TypeFor[*Language](),
 	"Cast":                    reflect.TypeFor[*Cast](),
 	"Operator":                reflect.TypeFor[*Operator](),
+	"AccessMethod":            reflect.TypeFor[*AccessMethod](),
+	"OperatorFamily":          reflect.TypeFor[*OperatorFamily](),
+	"OperatorClass":           reflect.TypeFor[*OperatorClass](),
 
 	"StatStatements": reflect.TypeFor[*StatStatements](),
 
@@ -428,6 +431,14 @@ var sweepReaders = map[string]string{
 	"Database.Operators":         "Database.Operators",
 	"Database.OperatorByName":    "Database.OperatorByName",
 
+	"Database.AccessMethods":        "Database.AccessMethods",
+	"Database.AccessMethodByName":   "Database.AccessMethodByName",
+	"Database.OperatorFamilies":     "Database.OperatorFamilies",
+	"Database.OperatorFamilyByName": "Database.OperatorFamilyByName",
+	"Database.OperatorClasses":      "Database.OperatorClasses",
+	"Database.OperatorClassByName":  "Database.OperatorClassByName",
+	"Database.readFamilyMembers":    "Database.OperatorFamilies",
+
 	"Database.ForeignDataWrappers":      "Database.ForeignDataWrappers",
 	"Database.ForeignDataWrapperByName": "Database.ForeignDataWrapperByName",
 	"ForeignDataWrapper.Servers":        "ForeignDataWrapper.Servers",
@@ -710,7 +721,8 @@ var sweepMustCall = []string{
 	// The P4.11 families: tablespaces (reflective, and by hand: the
 	// listing with a filter, by name, and the size of pg_default — any
 	// role's, its session's database living there — and of pg_global,
-	// refused to the plain role); collations, languages, casts, operators
+	// refused to the plain role); collations, languages, casts, operators,
+	// operator families and classes
 	// and the four text search families (reflective on the scratch
 	// database, and by hand with a filter, each by-name read on a fixture
 	// object).
@@ -735,6 +747,12 @@ var sweepMustCall = []string{
 	"Database.CastByTypes",
 	"Database.Operators",
 	"Database.OperatorByName",
+	"Database.AccessMethods",
+	"Database.AccessMethodByName",
+	"Database.OperatorFamilies",
+	"Database.OperatorFamilyByName",
+	"Database.OperatorClasses",
+	"Database.OperatorClassByName",
 
 	// The P4.12 families: wrappers, servers, user mappings and foreign
 	// tables (reflective on the scratch database and the fixture's

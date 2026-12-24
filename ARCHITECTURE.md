@@ -2164,6 +2164,18 @@ below `jit_above_cost`.
   (left, right)`, `NONE` for a prefix operator's left. A shell operator (a
   COMMUTATOR/NEGATOR named before its definition) has no function and
   result type 0.
+- **Access methods** (`access_method.go`): `Database.AccessMethods`,
+  `AccessMethodByName(ctx, name)`, `AccessMethodRef(name)`; no schema, owner or
+  ACL. `IsSystem` is by OID.
+- **Operator classes and families** (`operator_class.go`):
+  `Database.OperatorClasses`, `OperatorFamilies`, `Operator{Class,Family}ByName(ctx,
+  schema, name, method)`, `Operator{Class,Family}Ref`; `Signature()` is
+  `schema.name USING method`. `pg_amop` and `pg_amproc` rows are a family's; a
+  class owns those with a `pg_depend` edge to it, and the rest are the family's
+  loose members (`OperatorFamily.Operators`, `Functions`) — a GiST or GIN class's
+  operators among them. initdb records no edges, so its classes own the rows on
+  their input type both sides (two classes on one type share them). Members are
+  one read each over every family listed, sorted by number and type names.
 
 | Type | Catalog | Notes |
 |---|---|---|
@@ -2174,6 +2186,8 @@ below `jit_above_cost`.
 | `Language` | `pg_language` | handler, inline, validator as `ObjectName`s |
 | `Cast` | `pg_cast` | `Context` (`e`/`a`/`i`), `Method` (`f`/`i`/`b`) as the catalog's letters |
 | `Operator` | `pg_operator` | operand and result types as OIDs and `typeName` text; commutator and negator as `ObjectName`s |
+| `AccessMethod` | `pg_am` | `Kind` (`i`/`t`) as the catalog's letters; handler as an `ObjectName` |
+| `OperatorClass`, `OperatorFamily` | `pg_opclass`, `pg_opfamily` + `pg_amop`, `pg_amproc` | `Storage` empty where it is the input type; `Classes` what `DROP OPERATOR FAMILY` takes along |
 
 Tests: one offline file per source file (pgmotest: every field of two
 rows with field-count guards; each join's fragment; the filter tail; the
@@ -2510,7 +2524,7 @@ operator's operand types, a table's part by table and name.
 | `ScriptStatisticsObject` | `pg_get_statisticsobjdef`, its name rewritten as the options write it (`IF NOT EXISTS` spliced after the keyword), `ALTER STATISTICS … SET STATISTICS` for a target ≥ 0, owner, comment; an extension's member left out of its table's script |
 | `ScriptFunction`, `ScriptProcedure`, `ScriptAggregate` | `pg_get_functiondef` (its `OR REPLACE` kept only under `ScriptAlter`); `CREATE AGGREGATE` from `pg_aggregate`, each option only when not the default |
 | `ScriptSequence`, `ScriptType`, `ScriptDomain` | every option stated; `OWNED BY` as `ALTER SEQUENCE`; enum, composite, range, base and shell types; domain constraints `pg_get_constraintdef`, `NOT VALID` ones after |
-| `ScriptExtension`, `ScriptEventTrigger`, `ScriptCollation`, `ScriptTextSearch{Parser,Template,Dictionary,Configuration}`, `ScriptLanguage`, `ScriptCast`, `ScriptOperator`, `ScriptForeignDataWrapper`, `ScriptForeignServer`, `ScriptUserMapping` | built from the P4.9–P4.12 fields |
+| `ScriptExtension`, `ScriptEventTrigger`, `ScriptCollation`, `ScriptTextSearch{Parser,Template,Dictionary,Configuration}`, `ScriptLanguage`, `ScriptCast`, `ScriptOperator`, `ScriptAccessMethod`, `ScriptOperatorClass`, `ScriptOperatorFamily` (`scripter_operator_class.go`), `ScriptForeignDataWrapper`, `ScriptForeignServer`, `ScriptUserMapping` | built from the P4.9–P4.12 fields |
 | `ScriptDatabase` | `CREATE DATABASE … TEMPLATE = template0` through `createDatabaseStatement`; `ALTER DATABASE … SET` |
 | `ScriptSelect`, `ScriptInsert`, `ScriptUpdate`, `ScriptDelete`, `ScriptFunctionCall`, `ScriptExecute` (`scripter_dml.go`) | gosmo's DML templates, `<name, type,>` placeholders that do not parse (42601): every column for SELECT (a table, view, materialized view, foreign table); INSERT/UPDATE leave out generated columns and `GENERATED ALWAYS` identities, a materialized view refused; a function's `SELECT f(…)`, `SELECT * FROM f(…)` for rows or OUT arguments (a column definition list placeholder for a bare `record`, `OVER` for a window function, a trigger function refused); a procedure's `CALL` with `NULL` for each OUT argument. No verb; `SchemaQualify` names the object (pgMS's Script As, P10.1) |
 | `ServerScripter.ScriptRole`, `ScriptTablespace` | every attribute stated; settings, memberships both ways (`grantMembershipStatement`, options by release); in-place tablespace as `LOCATION ''` |
@@ -2659,6 +2673,16 @@ only (`ErrInvalidRequest` for another verb, nothing sent).
   made, so a partitioned partition with its own gets a DO block first
   (`remakeAttached`, `dbScript.remakes`): DETACH, its indexes made anew, ATTACH,
   before the items of the partitions below (`linkAttached`).
+- **Operator families and classes** (`collectOperatorClasses`): the family's
+  item adds its loose members, the class's names the family, as pg_dump. The
+  members are parts of either (`memberParts`); a family's are detachable
+  (`familyMembersPart`), for one over a range type of the family's own class.
+  Members given to a family of initdb's or an extension's, which pg_dump loses,
+  are a `ScriptedOperatorFamilyMembers` item (`collectAddedMembers`). One
+  written by the transaction (`xmin`) that made an extension's members is that
+  extension's, unless its operator or function is the user's; one that is not
+  the user's is added in a `DO` block passing over `duplicate_object`, whose
+  subtransaction keeps a one-transaction replay telling them apart.
 - **Edges** (`readOrderGraph`): every `pg_depend` row between objects ≥
   16384, plus each part's relation or domain (`pg_attrdef`,
   `pg_constraint`, `pg_index`, `pg_trigger`, `pg_rewrite`, `pg_policy`,
@@ -2674,7 +2698,7 @@ only (`ErrInvalidRequest` for another verb, nothing sent).
   (`viewQueryPart`) carried as a detachable `orderPart`. Edges the other way: a sequence's `a` edge
   goes to its `OWNED BY` item; a base type's I/O function (a function the
   type also needs) needs the shell. An edge to an object no item creates
-  (OID ≥ 16384: an operator class, an access method …) is the item's
+  (OID ≥ 16384: a conversion, a transform …) is the item's
   `unscripted`, described by `describeObjects` (`pg_describe_object`).
 - **Sort** (`orderGraph.sort`): Kahn's, ties by rank (pg_dump's type
   order), schema, name with arguments, label. Stuck: `repair` walks from the
@@ -2720,8 +2744,8 @@ other verbs refused sending nothing). `TestLiveScriptDatabaseObjects`:
 through SQL-body functions, a view's and a domain's loops, two tables' foreign keys naming each other, a
 base type with internal I/O functions, a serial, a string-bodied function
 naming a later table, a function reading a view a view reads, a changed
-`public`, an index on an operator class) scripted whole, no Warning, one
-note (the index), the pairs that must be ordered checked; replayed as one
+`public`, an index on an operator class) scripted whole, no Warning, a
+transform, the function using it and a view calling that notes, the pairs that must be ordered checked; replayed as one
 multi-statement string into the database emptied and scripted again — same
 objects, order and SQL; `Kinds`; the same with `SchemaQualify` off. Green
 on pg15–pg18; sweep (`sweepScripter`, both roles) green on pg15 and pg18.
@@ -2742,10 +2766,7 @@ diff). Comparing the restores' dumps rather than the two texts normalises
 both, since `pg_dump` writes each. Normalised further: comments, blank
 lines and psql meta-commands (`\restrict`); `SET transaction_timeout`
 (pg_dump 18's, refused by 15–16); the lab clusters' own `pg_attver`
-attribute option. Every diff line must match a `fidelityGaps` entry (gated
-by server version) and every entry must match a line, so a closed gap fails
-the test until it is deleted there and in `OPEN-THREADS.md` § Scripter
-fidelity. The test shells out to `pg_dump` (pgmo never does, D12) and skips
+attribute option. Any difference fails the test. The test shells out to `pg_dump` (pgmo never does, D12) and skips
 without one on PATH; `-livedb` must be a keyword/value string (`dbname` is
 appended). The fixture's `plx` language is dropped first: `pg_dump` writes a
 language with system handler functions as a bare `CREATE LANGUAGE`, which

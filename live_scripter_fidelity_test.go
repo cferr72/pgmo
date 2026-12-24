@@ -18,41 +18,10 @@ import (
 // against pg_dump's: the fixture database is dumped with
 // pg_dump --schema-only and scripted with ScriptDatabaseObjects; each is
 // restored into a database of its own, and pg_dump of the two restores must
-// be the same but for the gaps fidelityGaps records. Comparing the restores'
+// be the same. Comparing the restores'
 // dumps, not the two texts, normalises both: pg_dump writes each the same
 // way. The test shells out to pg_dump — pgmo never does (PLAN.md D12) — and
 // skips without one on PATH.
-
-// fidelityGap is one known difference between pg_dump of pg_dump's restore
-// and pg_dump of pgmo's: every diff line must match a gap's pattern, and
-// every gap applying to the server must match a line, so a closed gap fails
-// the test until it is deleted here and in OPEN-THREADS.md § Scripter
-// fidelity.
-type fidelityGap struct {
-	why   string
-	since int              // server_version_num the gap starts at; 0 for all
-	lines []*regexp.Regexp // diff lines, '-' (pg_dump's only) or '+' (pgmo's only) first
-}
-
-func gap(why string, since int, lines ...string) fidelityGap {
-	g := fidelityGap{why: why, since: since}
-	for _, l := range lines {
-		g.lines = append(g.lines, regexp.MustCompile(l))
-	}
-	return g
-}
-
-// fidelityGaps are the differences OPEN-THREADS.md § Scripter fidelity
-// records, as the oracle sees them on the fixture.
-var fidelityGaps = []fidelityGap{
-	gap("operator classes and families are not scripted; an index on one is a note", 0,
-		`^-CREATE OPERATOR (FAMILY|CLASS) "S s"\.int_hash`,
-		`^-ALTER OPERATOR (FAMILY|CLASS) "S s"\.int_hash USING hash OWNER TO `,
-		`^-    FOR TYPE integer USING hash FAMILY "S s"\.int_hash AS$`,
-		`^-    OPERATOR 1 =\(integer,integer\) ,$`,
-		`^-    FUNCTION 1 \(integer, integer\) hashint4\(integer\);$`,
-		`^-CREATE INDEX oc_a ON "S s"\.oc USING hash \(a "S s"\.int_hash\);$`),
-}
 
 // fidelityFixture adds to the fixture one of each table and column option, so
 // the oracle shows any the script does not restate.
@@ -337,23 +306,8 @@ func TestLiveScriptFidelity(t *testing.T) {
 	// refuses.
 	l.exec(l.conn, `DROP LANGUAGE plx`, `DROP TABLE "S s".ald`)
 
-	diff := l.fidelityDiff(bin)
-
-	used := make([]bool, len(fidelityGaps))
-	for _, d := range diff {
-		i := slices.IndexFunc(fidelityGaps, func(g fidelityGap) bool {
-			return l.num >= g.since && slices.ContainsFunc(g.lines, func(re *regexp.Regexp) bool { return re.MatchString(d) })
-		})
-		if i < 0 {
-			t.Errorf("unrecorded difference: %s", d)
-			continue
-		}
-		used[i] = true
-	}
-	for i, g := range fidelityGaps {
-		if l.num >= g.since && !used[i] {
-			t.Errorf("gap %q no longer shows: delete it here and in OPEN-THREADS.md", g.why)
-		}
+	for _, d := range l.fidelityDiff(bin) {
+		t.Errorf("difference: %s", d)
 	}
 }
 

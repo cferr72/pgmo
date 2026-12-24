@@ -181,8 +181,8 @@ func TestLinkMapsEdges(t *testing.T) {
 		{addr("pg_class", 20000), addr("pg_type", 20002), "n"},       // t has a bt column
 		{addr("pg_class", 20004), addr("pg_class", 20000), "a"},      // q owned by t
 		{addr("pg_class", 20012), addr("pg_class", 20000), "S"},      // the partition index needs t
-		{addr("pg_class", 20005), addr("pg_opclass", 20030), "n"},    // i's operator class
-		{addr("pg_class", 20005), addr("pg_opclass", 20030), "a"},    // twice
+		{addr("pg_class", 20005), addr("pg_transform", 20030), "n"},  // i's transform
+		{addr("pg_class", 20005), addr("pg_transform", 20030), "a"},  // twice
 		{addr("pg_class", 20099), addr("pg_class", 20000), "n"},      // from nothing scripted
 		{addr("pg_class", 20000), addr("pg_namespace", 2200), "n"},   // never read: below 16384
 		{addr("pg_constraint", 20041), addr("pg_proc", 20001), "n"},  // a domain's constraint
@@ -224,7 +224,7 @@ func TestLinkMapsEdges(t *testing.T) {
 	if need(state, idx) == nil {
 		t.Error("the partition's index's settings do not wait for i")
 	}
-	if want := []ObjectAddress{addr("pg_opclass", 20030)}; !slices.Equal(b.g.items[idx].unscripted, want) {
+	if want := []ObjectAddress{addr("pg_transform", 20030)}; !slices.Equal(b.g.items[idx].unscripted, want) {
 		t.Errorf("i unscripted = %v, want %v", b.g.items[idx].unscripted, want)
 	}
 	if need(typ, fn) == nil {

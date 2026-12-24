@@ -62,13 +62,9 @@ reached through an ssh-forwarded socket). After the restart, run
 ## Scripter fidelity
 
 Measured against `pg_dump --schema-only` by `TestLiveScriptFidelity` and
-`TestLiveScriptFidelityMore` (a second fixture, no gap allowed)
-(`PLAN.md` P5.4, `ARCHITECTURE.md` § Scripter › Fidelity oracle): its
-`fidelityGaps` are the differences it sees — operator classes and families
-(and an index on one) — on pg15–pg18 (2026-12-24, pg_dump
-18.7); nothing else
-in the fixture differs. Closing a gap: delete its `fidelityGaps` entry and
-its line here. The fixture cannot show what pgmo does not read and pg_dump
+`TestLiveScriptFidelityMore` (a second fixture), neither allowing a
+difference (`PLAN.md` P5.4, `ARCHITECTURE.md` § Scripter › Fidelity oracle):
+none on pg15–pg18 (2026-12-24, pg_dump 18.7). The fixture cannot show what pgmo does not read and pg_dump
 writes only with options or providers the lab lacks (security labels). Known gaps of P5.1
 (`ARCHITECTURE.md` § Scripter):
 
@@ -125,8 +121,13 @@ first). Left, each broken with a Warning — the replay then fails
 at the object named:
 
 - **Only CREATE.** No DROP (reverse order) or DROP AND CREATE form.
-- **Not scripted**: operator classes and families, access methods,
-  conversions, transforms, publications, subscriptions (each a note, as is an
+- **A member over a built-in or an extension's operator or function, added by
+  hand to a built-in or an extension's operator family in the transaction that
+  created or updated an extension**, is not scripted: `pg_depend` does not name
+  its maker, and the transaction is what tells an extension's own
+  (`addedFamilyMembers`). One an extension added in another transaction is
+  scripted, in a block that passes over it where it is already there.
+- **Not scripted**: conversions, transforms, publications, subscriptions (each a note, as is an
   object needing one and everything needing that), security labels; the
   database's own comment, ACL and settings (`ScriptDatabase`), roles and
   tablespaces (`ServerScripter`). A dropped `public` schema is not
@@ -476,8 +477,7 @@ scripter (P5.1) writes a note for a member, never the member's DDL;
 - **A cast has no name filter.** `ObjectFilter.Name` takes one column; a
   cast is two type names. pgMS's Casts folder filters in Go, or a later
   filter field takes either type's name.
-- **Operator classes and families, access methods, conversions,
-  statistics objects, publications and subscriptions** have no family
+- **Conversions, statistics objects, publications and subscriptions** have no family
   yet; extension members of those kinds are named by `Extension.Members`
   alone.
 - **Writes:** tablespaces only (P4.13.3); collations, text search

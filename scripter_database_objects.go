@@ -30,6 +30,10 @@ const (
 	ScriptedProcedure               ScriptedKind = "procedure"
 	ScriptedAggregate               ScriptedKind = "aggregate"
 	ScriptedOperator                ScriptedKind = "operator"
+	ScriptedAccessMethod            ScriptedKind = "access method"
+	ScriptedOperatorFamily          ScriptedKind = "operator family"
+	ScriptedOperatorFamilyMembers   ScriptedKind = "operator family members" // ALTER OPERATOR FAMILY … ADD, on a family of initdb's or an extension's or to break a loop
+	ScriptedOperatorClass           ScriptedKind = "operator class"
 	ScriptedCast                    ScriptedKind = "cast"
 	ScriptedTextSearchParser        ScriptedKind = "text search parser"
 	ScriptedTextSearchTemplate      ScriptedKind = "text search template"
@@ -71,6 +75,9 @@ const (
 	rankType
 	rankFunction
 	rankOperator
+	rankAccessMethod
+	rankOperatorFamily
+	rankOperatorClass
 	rankCast
 	rankTextSearch
 	rankForeignData
@@ -190,7 +197,7 @@ func (sc *Scripter) ScriptDatabaseObjects(ctx context.Context, o ObjectScriptOpt
 //
 //  1. schemas, extensions, languages, collations, types (a base type's
 //     shell first), domains, functions, procedures, aggregates, operators,
-//     casts, text search objects, foreign data wrappers, servers and user
+//     access methods, operator families and classes, casts, text search objects, foreign data wrappers, servers and user
 //     mappings, sequences, tables (each with its columns, defaults and
 //     validated constraints but foreign keys, its row-level security
 //     switches, owner, comments and privileges), foreign tables, views and
@@ -218,7 +225,7 @@ func (sc *Scripter) ScriptDatabaseObjects(ctx context.Context, o ObjectScriptOpt
 //
 // An object that cannot be scripted (ErrUnsupported) is a comment with its
 // Note set, and so is everything needing it, transitively, as is an object
-// needing one pgmo does not script — an operator class, an access method, a
+// needing one pgmo does not script — a conversion, a transform, a
 // publication — and each of those itself (ScriptedUnsupported). Not scripted: the database itself (ScriptDatabase), roles
 // and tablespaces (ServerScripter: the script names them as owners and
 // grantees), system objects and extension members (CREATE EXTENSION makes
@@ -275,19 +282,21 @@ type dbItem struct {
 	// after is written after gen's SQL: DEPENDS ON EXTENSION, which only a
 	// whole-database script restates.
 	after []string
-	// table, domain and view are a table's, a domain's and a view's own
-	// item's: what a loop can detach from it, and has. An item with none of
-	// them has no detachable part.
+	// table, domain, view and family are a table's, a domain's, a view's and
+	// an operator family's own item's: what a loop can detach from it, and
+	// has. An item with none of them has no detachable part.
 	table  *tableItem
 	domain *domainItem
 	view   *viewItem
+	family *familyItem
 	// awaited reports that what needs this item is to follow its detached
 	// parts too, wherever it can. A domain's: ALTER DOMAIN … ADD CONSTRAINT
 	// is refused once a table has a column of its array. A view's: a
-	// materialized view would be filled from the dummy.
+	// materialized view would be filled from the dummy. An operator family's:
+	// an exclusion constraint needs its operator to be in the family.
 	awaited bool
 	// unscripted are objects after initdb the item needs which no item
-	// creates (operator classes, access methods …): it is a note.
+	// creates (conversions, transforms …): it is a note.
 	unscripted []ObjectAddress
 }
 
@@ -430,7 +439,7 @@ func userObjects() ObjectFilter {
 
 func (b *dbScript) collect() error {
 	for _, f := range []func() error{b.collectSchemas, b.collectCatalogObjects, b.collectTypes, b.collectRoutines,
-		b.collectRelations, b.collectForeignData, b.collectLate} {
+		b.collectOperatorClasses, b.collectRelations, b.collectForeignData, b.collectLate} {
 		if err := f(); err != nil {
 			return err
 		}
@@ -532,6 +541,17 @@ func (b *dbScript) collectCatalogObjects() error {
 		}
 		b.put(op.Address(), item(ScriptedOperator, rankOperator, op.Schema, op.Name, op.Signature(), "operator "+op.Signature(),
 			func() (string, error) { return sc.ScriptOperator(ctx, op.Schema, op.Name, op.LeftType, op.RightType) }))
+	}
+	methods, err := d.AccessMethods(ctx, userObjects())
+	if err != nil {
+		return err
+	}
+	for _, a := range methods {
+		if b.skip(a.Address(), a.Origin) {
+			continue
+		}
+		b.put(a.Address(), item(ScriptedAccessMethod, rankAccessMethod, "", a.Name, a.Name, "access method "+a.QualifiedName(),
+			func() (string, error) { return sc.ScriptAccessMethod(ctx, a.Name) }))
 	}
 	casts, err := d.Casts(ctx, userObjects())
 	if err != nil {
@@ -955,7 +975,7 @@ func (ti *tableItem) own() *tableParts {
 }
 
 // detach makes the item writing parts of the item t after it; nil when t is
-// not a table's, a domain's or a view's.
+// not a table's, a domain's, a view's or an operator family's.
 func (b *dbScript) detach(t *dbItem, parts []orderPart) *dbItem {
 	switch {
 	case t.table != nil:
@@ -964,6 +984,8 @@ func (b *dbScript) detach(t *dbItem, parts []orderPart) *dbItem {
 		return b.detachDomain(t.domain, parts)
 	case t.view != nil:
 		return b.detachView(t)
+	case t.family != nil:
+		return b.detachFamily(t.family)
 	}
 	return nil
 }
@@ -1229,8 +1251,8 @@ func (b *dbScript) dependOnExtensions(deps []extensionDependency) {
 
 // node is the item creating the object at a, and the part of it a is when
 // its item writes it inside its own statement (a table's default or
-// constraint, a domain's constraint, a view's query or default); ok false
-// when no item creates it.
+// constraint, a domain's constraint, a view's query or default, an operator
+// family's loose member); ok false when no item creates it.
 func (b *dbScript) node(a ObjectAddress) (int, *orderPart, bool) {
 	rewrite := a.Catalog == "pg_rewrite"
 	a = b.root(a)
@@ -1250,6 +1272,10 @@ func (b *dbScript) node(a ObjectAddress) (int, *orderPart, bool) {
 	}
 	it := b.g.items[i]
 	switch pr.part.Catalog {
+	case "pg_amop", "pg_amproc":
+		if it.family != nil {
+			return i, &familyMembersPart, true
+		}
 	case "pg_attrdef":
 		if it.view != nil {
 			return i, &viewQueryPart, true

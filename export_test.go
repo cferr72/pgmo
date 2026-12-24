@@ -158,6 +158,15 @@ func (c *Cast) SetDatabase(d *Database) { c.db = d }
 // the catalog fields of two Operators with reflect.DeepEqual.
 func (o *Operator) SetDatabase(d *Database) { o.db = d }
 
+// SetDatabase sets the access method's Database, as Operator.SetDatabase does.
+func (a *AccessMethod) SetDatabase(d *Database) { a.db = d }
+
+// SetDatabase sets the family's Database, as Operator.SetDatabase does.
+func (f *OperatorFamily) SetDatabase(d *Database) { f.db = d }
+
+// SetDatabase sets the class's Database, as Operator.SetDatabase does.
+func (c *OperatorClass) SetDatabase(d *Database) { c.db = d }
+
 // SetDatabase replaces the ForeignDataWrapper's back-pointer, so a test can
 // compare the catalog fields of two wrappers with reflect.DeepEqual.
 func (w *ForeignDataWrapper) SetDatabase(d *Database) { w.db = d }

@@ -8,7 +8,7 @@ import (
 )
 
 // TestLiveScriptFidelityMore is the fidelity oracle over objects and options
-// the first fixture lacks, with no gap allowed.
+// the first fixture lacks.
 func TestLiveScriptFidelityMore(t *testing.T) {
 	bin, err := exec.LookPath("pg_dump")
 	if err != nil {
@@ -200,6 +200,44 @@ func TestLiveScriptFidelityMore(t *testing.T) {
 		`ALTER SEQUENCE s.ul_a_seq SET LOGGED`,
 		`CREATE TABLE s.lg (a integer GENERATED ALWAYS AS IDENTITY)`,
 		`ALTER SEQUENCE s.lg_a_seq SET UNLOGGED`,
+	)
+	// Operator classes and families: one of the family's own, loose members
+	// and cross-type ones, an ordering operator, a storage type, a class with
+	// no members in a system family, one name in two access methods, and what
+	// needs a class: an index, an exclusion constraint, a partition key, a range.
+	l.exec(l.conn,
+		`CREATE TYPE s.oc_m AS ENUM ('a', 'b')`,
+		`CREATE FUNCTION s.oc_cmp(s.oc_m, integer) RETURNS integer LANGUAGE sql IMMUTABLE AS 'SELECT 0'`,
+		`CREATE FUNCTION s.oc_lt(s.oc_m, integer) RETURNS boolean LANGUAGE sql IMMUTABLE AS 'SELECT true'`,
+		`CREATE OPERATOR s.<<< (FUNCTION = s.oc_lt, LEFTARG = s.oc_m, RIGHTARG = integer)`,
+		`CREATE OPERATOR FAMILY s."oc F" USING btree`,
+		`COMMENT ON OPERATOR FAMILY s."oc F" USING btree IS 'a family''s'`,
+		`ALTER OPERATOR FAMILY s."oc F" USING btree OWNER TO pg_monitor`,
+		`CREATE OPERATOR CLASS s.oc_c FOR TYPE s.oc_m USING btree FAMILY s."oc F" AS
+			OPERATOR 1 < (anyenum, anyenum), OPERATOR 1 s.<<< (s.oc_m, integer), FUNCTION 1 (s.oc_m, s.oc_m) enum_cmp(anyenum, anyenum), FUNCTION 1 (s.oc_m, integer) s.oc_cmp(s.oc_m, integer)`,
+		`ALTER OPERATOR FAMILY s."oc F" USING btree ADD OPERATOR 2 <= (anyenum, anyenum), FUNCTION 4 (s.oc_m, s.oc_m) btequalimage(oid)`,
+		`CREATE OPERATOR CLASS s.oc_int DEFAULT FOR TYPE s.oc_m USING hash AS OPERATOR 1 = (anyenum, anyenum), FUNCTION 1 hashenum(anyenum)`,
+		`CREATE OPERATOR CLASS s.oc_int FOR TYPE integer USING btree AS OPERATOR 1 <, OPERATOR 2 <=, OPERATOR 3 =, OPERATOR 4 >=, OPERATOR 5 >, FUNCTION 1 btint4cmp(integer, integer)`,
+		`COMMENT ON OPERATOR CLASS s.oc_int USING btree IS 'a class''s'`,
+		`ALTER OPERATOR CLASS s.oc_int USING btree OWNER TO pg_monitor`,
+		`CREATE OPERATOR CLASS s.oc_bare FOR TYPE integer USING hash FAMILY integer_ops AS STORAGE integer`,
+		`CREATE OPERATOR CLASS s.oc_g FOR TYPE point USING gist AS STORAGE box,
+			OPERATOR 1 <<, OPERATOR 6 ~=, OPERATOR 15 <-> FOR ORDER BY float_ops,
+			FUNCTION 1 gist_point_consistent(internal, point, smallint, oid, internal), FUNCTION 2 gist_box_union(internal, internal),
+			FUNCTION 3 gist_point_compress(internal), FUNCTION 5 gist_box_penalty(internal, internal, internal),
+			FUNCTION 6 gist_box_picksplit(internal, internal), FUNCTION 7 gist_box_same(box, box, internal),
+			FUNCTION 8 gist_point_distance(internal, point, smallint, oid, internal)`,
+		`CREATE TABLE s.oc_t (p point, i integer, EXCLUDE USING gist (p s.oc_g WITH ~=))`,
+		`CREATE INDEX oc_i ON s.oc_t (i s.oc_int DESC)`,
+		`CREATE TABLE s.oc_p (i integer) PARTITION BY RANGE (i s.oc_int)`,
+		`CREATE ACCESS METHOD "My hash" TYPE INDEX HANDLER hashhandler`,
+		`COMMENT ON ACCESS METHOD "My hash" IS 'a method''s'`,
+		`CREATE OPERATOR CLASS s.oc_my DEFAULT FOR TYPE integer USING "My hash" AS OPERATOR 1 =, FUNCTION 1 hashint4(integer)`,
+		`CREATE INDEX oc_my_i ON s.oc_t USING "My hash" (i)`,
+		`CREATE ACCESS METHOD heap2 TYPE TABLE HANDLER heap_tableam_handler`,
+		`CREATE TABLE s.am_t (a integer) USING heap2`,
+		`CREATE MATERIALIZED VIEW s.am_m USING heap2 AS SELECT 1 AS a`,
+		`CREATE TYPE s.oc_r AS RANGE (SUBTYPE = integer, SUBTYPE_OPCLASS = s.oc_int)`,
 	)
 	// An index a failed CREATE INDEX CONCURRENTLY left.
 	if _, err := l.conn.Exec(l.ctx, `CREATE UNIQUE INDEX CONCURRENTLY fk_bad ON s.fk ((1))`); err == nil {

@@ -29,8 +29,10 @@ import (
 //     or a statistics object no item creates is its relation's (or its
 //     domain's) part: a table's CHECK constraints and defaults are written
 //     in its CREATE TABLE, a materialized view's indexes in its script;
-//   - an edge to anything else after initdb — an operator class, an access
-//     method, a publication, which pgmo does not script — makes the item
+//   - an operator or function of an operator class or family is that class's
+//     or family's part, as operator_class.go tells them apart;
+//   - an edge to anything else after initdb — a conversion, a
+//     transform, a publication, which pgmo does not script — makes the item
 //     needing it a note (scriptQueue), and everything needing that item in
 //     turn.
 //
@@ -44,7 +46,8 @@ import (
 // its CHECK constraint calls, which takes the domain, by detaching the
 // constraint into an ALTER DOMAIN; a view and a SQL-body function reading
 // each other by creating the view first as a dummy — its columns, all NULL —
-// and replacing it after the function; and any other loop is broken at its
+// and replacing it after the function; an operator family and a loose member
+// needing one of its classes, by adding the members after; and any other loop is broken at its
 // first item, with a Warning saying the replay may fail there.
 
 // FirstNormalObjectID is the first OID PostgreSQL gives an object created
@@ -190,10 +193,7 @@ func (d *Database) extensionDependencies(ctx context.Context) ([]extensionDepend
 // subscription's are the ones of this database.
 const unscriptedObjectsQuery = `SELECT o.description
 FROM (SELECT u.cls, u.obj, pg_catalog.pg_describe_object(u.cls, u.obj, 0) AS description
-	FROM (SELECT 'pg_catalog.pg_am'::pg_catalog.regclass::pg_catalog.oid AS cls, am.oid AS obj FROM pg_catalog.pg_am am
-		UNION ALL SELECT 'pg_catalog.pg_conversion'::pg_catalog.regclass, cv.oid FROM pg_catalog.pg_conversion cv
-		UNION ALL SELECT 'pg_catalog.pg_opclass'::pg_catalog.regclass, oc.oid FROM pg_catalog.pg_opclass oc
-		UNION ALL SELECT 'pg_catalog.pg_opfamily'::pg_catalog.regclass, f.oid FROM pg_catalog.pg_opfamily f
+	FROM (SELECT 'pg_catalog.pg_conversion'::pg_catalog.regclass::pg_catalog.oid AS cls, cv.oid AS obj FROM pg_catalog.pg_conversion cv
 		UNION ALL SELECT 'pg_catalog.pg_publication'::pg_catalog.regclass, p.oid FROM pg_catalog.pg_publication p
 		UNION ALL SELECT 'pg_catalog.pg_subscription'::pg_catalog.regclass, s.oid FROM pg_catalog.pg_subscription s
 			JOIN pg_catalog.pg_database db ON db.oid = s.subdbid WHERE db.datname = pg_catalog.current_database()
@@ -255,13 +255,15 @@ func (d *Database) describeObjects(ctx context.Context, addrs []ObjectAddress) (
 
 // orderPart is a part of an item whose edges the item carries: a column
 // default or a constraint written inside CREATE TABLE, a constraint inside
-// CREATE DOMAIN, a view's query (viewQueryPart). A detachable one can be
+// CREATE DOMAIN, a view's query (viewQueryPart), an operator family's loose
+// members (familyMembersPart). A detachable one can be
 // written as a statement of its own after the item instead, which breaks a
 // loop through it.
 type orderPart struct {
 	name       string // the column's or the constraint's
 	constraint bool
 	query      bool
+	members    bool
 	detachable bool
 }
 
