@@ -111,8 +111,11 @@ func (sc *Scripter) ScriptFunctionCall(ctx context.Context, schema, name string,
 	if err != nil {
 		return "", err
 	}
-	if f.ReturnType == "trigger" || f.ReturnType == "event_trigger" {
-		return "", invalidf("pgmo: %s: a %s function is called by its triggers alone", op, strings.ReplaceAll(f.ReturnType, "_", " "))
+	switch f.ReturnType {
+	case "trigger":
+		return "", invalidf("pgmo: %s: a trigger function is called by its triggers alone", op)
+	case "event_trigger":
+		return "", invalidf("pgmo: %s: an event trigger function is called by its triggers alone", op)
 	}
 	return buildFunctionCallScript(sc.opts.name(schema, name), f), nil
 }
