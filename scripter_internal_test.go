@@ -509,6 +509,35 @@ func TestInlineConstraint(t *testing.T) {
 	}
 }
 
+// A constraint inheritance children take is added and dropped without ONLY,
+// any other on the table alone.
+func TestConstraintStatements(t *testing.T) {
+	table, partitioned := &Table{Kind: RelationTable}, &Table{Kind: RelationPartitionedTable}
+	for _, tc := range []struct {
+		t     *Table
+		kind  ConstraintKind
+		alter string
+	}{
+		{table, ConstraintCheck, "ALTER TABLE t"},
+		{table, ConstraintNotNull, "ALTER TABLE t"},
+		{table, ConstraintPrimaryKey, "ALTER TABLE ONLY t"},
+		{table, ConstraintForeignKey, "ALTER TABLE ONLY t"},
+		{partitioned, ConstraintCheck, "ALTER TABLE t"},
+		{partitioned, ConstraintPrimaryKey, "ALTER TABLE t"},
+	} {
+		c := &Constraint{Name: "C k", Kind: tc.kind, Definition: "DEF"}
+		if got, want := addConstraint(tc.t, "t", c), tc.alter+` ADD CONSTRAINT "C k" DEF`; got != want {
+			t.Errorf("addConstraint(%q) = %q, want %q", tc.kind, got, want)
+		}
+		if got, want := (ScriptOptions{}).dropConstraint(tc.t, "t", c), tc.alter+` DROP CONSTRAINT "C k"`; got != want {
+			t.Errorf("dropConstraint(%q) = %q, want %q", tc.kind, got, want)
+		}
+		if got, want := (ScriptOptions{IfExists: true, Cascade: true}).dropConstraint(tc.t, "t", c), tc.alter+` DROP CONSTRAINT IF EXISTS "C k" CASCADE`; got != want {
+			t.Errorf("dropConstraint(%q) with options = %q, want %q", tc.kind, got, want)
+		}
+	}
+}
+
 func TestColumnDefinitionWithFDWOptions(t *testing.T) {
 	got, err := columnDefinition(&Column{Name: "a", Type: "integer",
 		FDWOptions: []ParameterSetting{{Name: "column_name", Value: "it's"}}}, notNull{write: true}, "t", 160000, nil)
