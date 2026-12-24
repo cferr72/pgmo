@@ -2737,10 +2737,11 @@ only (`ErrInvalidRequest` for another verb, nothing sent).
 Found building it (fixed in the shared builders): a CHECK constraint added
 after CREATE TABLE cannot be `ALTER TABLE ONLY` when the table has
 inheritance children (42P16) — `addConstraint` adds it without ONLY, so the
-child inherits it as it did; under `SchemaQualify` off a statistics object
-in another schema than its table was written bare into text rendered under
-the table's path, so it was created in the table's schema — `nameIn`
-qualifies it.
+child inherits it as it did, and `dropConstraint` (`ScriptConstraint`) drops
+it so, or the child would keep it as its own; under `SchemaQualify` off a
+statistics object in another schema than its table was written bare into text
+rendered under the table's path, so it was created in the table's schema —
+`nameIn` qualifies it.
 
 Tests: `scripter_database_objects_internal_test.go` (sort ties, a loop
 broken with its warning, detach and its refusals, only the loop's parts

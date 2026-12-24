@@ -407,16 +407,36 @@ func alterTable(t *Table, name string) string {
 	return "ALTER TABLE ONLY " + name
 }
 
-// addConstraint is ALTER TABLE … ADD CONSTRAINT restating c on t, named rel
-// in the script. A CHECK or NOT NULL constraint is added without ONLY: PostgreSQL
-// refuses ONLY for one an inheritance child must take too (42P16), and the
-// child then has it inherited, as it had.
-func addConstraint(t *Table, rel string, c *Constraint) string {
-	alter := alterTable(t, rel)
+// alterConstraint is alterTable for a statement on t's constraint c, t named
+// rel in the script. A CHECK or NOT NULL constraint is added and dropped
+// without ONLY: PostgreSQL refuses to add with it one an inheritance child must
+// take too (42P16), and to drop with it leaves the child's copy behind as the
+// child's own.
+func alterConstraint(t *Table, rel string, c *Constraint) string {
 	if c.Kind == ConstraintCheck || c.Kind == ConstraintNotNull {
-		alter = "ALTER TABLE " + rel
+		return "ALTER TABLE " + rel
 	}
-	return alter + " ADD CONSTRAINT " + pgsql.QuoteIdent(c.Name) + " " + c.Definition
+	return alterTable(t, rel)
+}
+
+// addConstraint is ALTER TABLE … ADD CONSTRAINT restating c on t, named rel
+// in the script.
+func addConstraint(t *Table, rel string, c *Constraint) string {
+	return alterConstraint(t, rel, c) + " ADD CONSTRAINT " + pgsql.QuoteIdent(c.Name) + " " + c.Definition
+}
+
+// dropConstraint is ALTER TABLE … DROP CONSTRAINT for c on t, named rel in the
+// script.
+func (o ScriptOptions) dropConstraint(t *Table, rel string, c *Constraint) string {
+	drop := alterConstraint(t, rel, c) + " DROP CONSTRAINT "
+	if o.IfExists {
+		drop += "IF EXISTS "
+	}
+	drop += pgsql.QuoteIdent(c.Name)
+	if o.Cascade {
+		drop += " CASCADE"
+	}
+	return drop
 }
 
 // tableTail is every statement after the CREATE TABLE.
@@ -714,8 +734,9 @@ func (sc *Scripter) ScriptIndex(ctx context.Context, schema, table, name string)
 // ScriptConstraint scripts the constraint name of the table schema.table as
 // ALTER TABLE … ADD CONSTRAINT with the server's definition (an index it
 // creates comes with it), and its comment; DROP is ALTER TABLE … DROP
-// CONSTRAINT. A constraint the table inherits is its parent's:
-// ErrInvalidRequest.
+// CONSTRAINT. Inheritance children take a CHECK or NOT NULL constraint with
+// the table, and lose it with it. A constraint the table inherits is its
+// parent's: ErrInvalidRequest.
 func (sc *Scripter) ScriptConstraint(ctx context.Context, schema, table, name string) (string, error) {
 	type found struct {
 		table      *Table
@@ -750,19 +771,9 @@ func (sc *Scripter) ScriptConstraint(ctx context.Context, schema, table, name st
 			return "", invalidf("pgmo: %s: the constraint is inherited; script the parent's", op)
 		}
 		tname := o.name(schema, table)
-		alter := alterTable(f.table, tname)
-		cname := pgsql.QuoteIdent(c.Name)
-		drop := alter + " DROP CONSTRAINT "
-		if o.IfExists {
-			drop += "IF EXISTS "
-		}
-		drop += cname
-		if o.Cascade {
-			drop += " CASCADE"
-		}
-		return o.script(op, drop, func(s *scriptText) error {
-			s.add(alter + " ADD CONSTRAINT " + cname + " " + c.Definition)
-			s.add(o.comment("CONSTRAINT "+cname+" ON "+tname, c.Comment))
+		return o.script(op, o.dropConstraint(f.table, tname, c), func(s *scriptText) error {
+			s.add(addConstraint(f.table, tname, c))
+			s.add(o.comment("CONSTRAINT "+pgsql.QuoteIdent(c.Name)+" ON "+tname, c.Comment))
 			return nil
 		})
 	})
