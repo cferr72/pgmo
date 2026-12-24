@@ -55,8 +55,7 @@ var livePasswords = []string{
 // for each password, the verifier the server computes from the cleartext,
 // recomputed here with its salt, is the same string, so the password pgmo
 // sets is the one the cleartext would have set; the one pgmo stores verifies
-// against it; a login with it succeeds (where pgx prepares it as the server
-// does), a wrong one fails; scram_iterations is honoured; and the cleartext
+// against it; a login with it succeeds, a wrong one fails; scram_iterations is honoured; and the cleartext
 // sent through pgmo reaches no pg_stat_statements entry.
 func TestLiveRolePasswordMatchesServer(t *testing.T) {
 	admin, ctx, done := liveDB(t)
@@ -104,7 +103,8 @@ func TestLiveRolePasswordMatchesServer(t *testing.T) {
 			}
 			return err
 		}
-		for _, pw := range []string{"pencil", "p\u00e4ss", `s3cr3t'quote`, `back\slash`} {
+		for _, pw := range []string{"pencil", "p\u00e4ss", `s3cr3t'quote`, `back\slash`,
+			"\uff21\ufb01\u00b2", "a\u200bb"} { // the last two as SASLprep alone prepares them
 			if err := s.alterRolePassword(ctx, role, pw); err != nil {
 				t.Fatal(err)
 			}

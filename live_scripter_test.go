@@ -424,6 +424,8 @@ func TestLiveScripterServerObjects(t *testing.T) {
 		"ALTER DATABASE "+q(l.db+"2")+" SET work_mem = '32MB'",
 		"ALTER DATABASE "+q(l.db+"2")+" OWNER TO "+q(l.own),
 		"COMMENT ON DATABASE "+q(l.db+"2")+" IS 'second'",
+		"REVOKE ALL ON DATABASE "+q(l.db+"2")+" FROM PUBLIC",
+		"GRANT CONNECT ON DATABASE "+q(l.db+"2")+" TO "+q(l.own2)+" WITH GRANT OPTION",
 	)
 	if l.num >= 160000 {
 		// The same role again, from another grantor and without ADMIN: the
@@ -459,6 +461,12 @@ func TestLiveScripterServerObjects(t *testing.T) {
 		return s
 	}
 	role, tbsp, db := scriptRole(), scriptTablespace(), scriptDatabase()
+	for _, want := range []string{"REVOKE ALL ON DATABASE " + q(l.db+"2") + " FROM PUBLIC;",
+		"GRANT CONNECT ON DATABASE " + q(l.db+"2") + " TO " + q(l.own2) + " WITH GRANT OPTION;"} {
+		if !strings.Contains(db, want) {
+			t.Errorf("the database's script lacks %q", want)
+		}
+	}
 	t.Logf("role:\n%s\ntablespace:\n%s\ndatabase:\n%s", role, tbsp, db)
 
 	// Each statement on its own: CREATE DATABASE and CREATE TABLESPACE refuse

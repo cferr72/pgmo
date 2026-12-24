@@ -19,6 +19,13 @@ import (
 // privileges, and the default privileges set in it (ALTER DEFAULT
 // PRIVILEGES … IN SCHEMA). The objects in it are scripted on their own.
 func (sc *Scripter) ScriptSchema(ctx context.Context, name string) (string, error) {
+	return sc.scriptSchema(ctx, name, true)
+}
+
+// scriptSchema is ScriptSchema, with the default privileges when defaults: a
+// database script writes them once every object is created, or they would
+// add to those objects' own.
+func (sc *Scripter) scriptSchema(ctx context.Context, name string, defaults bool) (string, error) {
 	op := "script schema " + pgsql.QuoteIdent(name)
 	return scriptOf(ctx, sc.in(""), func(ctx context.Context) (*Schema, error) {
 		return sc.db.SchemaByName(ctx, name)
@@ -33,7 +40,7 @@ func (sc *Scripter) ScriptSchema(ctx context.Context, name string) (string, erro
 			t.add(o.owner("SCHEMA", sname, s.Owner))
 			t.add(o.comment("SCHEMA "+sname, s.Comment))
 			t.add(o.privileges("SCHEMA "+sname, SecurableSchema, s.Owner, s.Privileges, s.PrivilegesDefault, sc.db.server.version)...)
-			if o.IncludePrivileges {
+			if o.IncludePrivileges && defaults {
 				stmts, err := defaultPrivilegeStatements(s.DefaultPrivileges, sc.db.server.version)
 				if err != nil {
 					return wrapScript(op, err)

@@ -209,7 +209,7 @@ func TestLiveViews(t *testing.T) {
 		return m
 	}
 	m1 := mat("m1")
-	if m1.Populated || m1.RowEstimate != -1 || m1.Tablespace != "" || !m1.PrivilegesDefault ||
+	if m1.Populated || m1.AccessMethod != "heap" || m1.RowEstimate != -1 || m1.Tablespace != "" || !m1.PrivilegesDefault ||
 		!reflect.DeepEqual(m1.Options, []ParameterSetting{{"fillfactor", "70"}, {"toast.autovacuum_enabled", "false"}}) {
 		t.Errorf("app.m1 = %+v: want unpopulated, never analyzed, with its own and its TOAST table's parameters", m1)
 	}

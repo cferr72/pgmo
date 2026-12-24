@@ -188,12 +188,17 @@ func TestDefaultPrivilegeStatements(t *testing.T) {
 		{Role: "own", Schema: "S s", ObjectType: DefaultPrivilegeTables, Grants: []PrivilegeGrant{
 			grant("x", PrivilegeSelect, false), grant("x", PrivilegeInsert, true), grant("", PrivilegeSelect, false)}},
 		{Role: "own", ObjectType: DefaultPrivilegeFunctions, Grants: []PrivilegeGrant{grant("x", PrivilegeExecute, false)}},
+		{Role: "own", ObjectType: DefaultPrivilegeTypes, Grants: []PrivilegeGrant{
+			grant("", PrivilegeUsage, false), grant("own", PrivilegeUsage, false), grant("x", PrivilegeUsage, false)}},
 	}, 160000)
 	want := []string{
 		`ALTER DEFAULT PRIVILEGES FOR ROLE own IN SCHEMA "S s" GRANT SELECT ON TABLES TO x`,
 		`ALTER DEFAULT PRIVILEGES FOR ROLE own IN SCHEMA "S s" GRANT INSERT ON TABLES TO x WITH GRANT OPTION`,
 		`ALTER DEFAULT PRIVILEGES FOR ROLE own IN SCHEMA "S s" GRANT SELECT ON TABLES TO PUBLIC`,
+		`ALTER DEFAULT PRIVILEGES FOR ROLE own REVOKE ALL PRIVILEGES ON FUNCTIONS FROM PUBLIC`,
+		`ALTER DEFAULT PRIVILEGES FOR ROLE own REVOKE ALL PRIVILEGES ON FUNCTIONS FROM own`,
 		`ALTER DEFAULT PRIVILEGES FOR ROLE own GRANT EXECUTE ON FUNCTIONS TO x`,
+		`ALTER DEFAULT PRIVILEGES FOR ROLE own GRANT USAGE ON TYPES TO x`,
 	}
 	if err != nil || !slices.Equal(got, want) {
 		t.Errorf("got %q, %v\nwant %q", got, err, want)
@@ -212,6 +217,10 @@ func TestIndexStatistics(t *testing.T) {
 	x.Parent = ObjectName{Schema: "s", Name: "p"}
 	if got := indexStatistics(x, "s.i"); got != nil {
 		t.Errorf("a partition's index: %q", got)
+	}
+	ex := &Index{Name: "i", Exclusion: true, Tablespace: "T s"}
+	if got := indexStatistics(ex, "s.i"); !slices.Equal(got, []string{`ALTER INDEX s.i SET TABLESPACE "T s"`}) {
+		t.Errorf("exclusion constraint's index: %q", got)
 	}
 }
 
@@ -701,6 +710,34 @@ func TestRuleEventAndStatisticsKindStrings(t *testing.T) {
 		StatisticsMCV: "mcv", StatisticsExpressions: "expressions", "x": `StatisticsKind("x")`} {
 		if got := k.String(); got != want {
 			t.Errorf("StatisticsKind(%q) = %q, want %q", string(k), got, want)
+		}
+	}
+}
+
+// A key's constraint carries what the server's definition of it leaves out of
+// its index: parameters and tablespace, before DEFERRABLE.
+func TestWithIndexParameters(t *testing.T) {
+	fill := []ParameterSetting{{Name: "fillfactor", Value: "60"}}
+	cs := []*Constraint{
+		{Name: "plain", Kind: ConstraintPrimaryKey, Definition: "PRIMARY KEY (a)"},
+		{Name: "u", Kind: ConstraintUnique, Definition: "UNIQUE (a) INCLUDE (b)"},
+		{Name: "d", Kind: ConstraintPrimaryKey, Definition: "PRIMARY KEY (a) DEFERRABLE", Deferrable: true},
+		{Name: "i", Kind: ConstraintUnique, Definition: "UNIQUE (a) DEFERRABLE INITIALLY DEFERRED", Deferrable: true, InitiallyDeferred: true},
+		{Name: "x", Kind: ConstraintExclusion, Definition: "EXCLUDE USING gist (a WITH =) WITH (fillfactor='60')"},
+	}
+	if err := withIndexParameters(cs, []*Index{{Name: "plain", Constraint: "plain"}, {Constraint: "u", Options: fill},
+		{Constraint: "d", Tablespace: "T s"}, {Constraint: "i", Options: fill, Tablespace: "ts"}, {Constraint: "x", Options: fill}}); err != nil {
+		t.Fatal(err)
+	}
+	for i, want := range []string{
+		"PRIMARY KEY (a)",
+		"UNIQUE (a) INCLUDE (b) WITH (fillfactor = '60')",
+		`PRIMARY KEY (a) USING INDEX TABLESPACE "T s" DEFERRABLE`,
+		"UNIQUE (a) WITH (fillfactor = '60') USING INDEX TABLESPACE ts DEFERRABLE INITIALLY DEFERRED",
+		"EXCLUDE USING gist (a WITH =) WITH (fillfactor='60')",
+	} {
+		if cs[i].Definition != want {
+			t.Errorf("%s: %s, want %s", cs[i].Name, cs[i].Definition, want)
 		}
 	}
 }

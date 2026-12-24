@@ -748,6 +748,7 @@ var sweepMustCall = []string{
 	"ForeignTable.Columns",
 	"ForeignTable.Constraints",
 	"ForeignTable.Triggers",
+	"ForeignTable.StatisticsObjects",
 
 	// The query fragments the P4 families will build their listings from.
 	// No read sends them yet, so the sweep runs each in a query of its own,

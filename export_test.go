@@ -56,6 +56,14 @@ func (s *Schema) SetDatabase(d *Database) { s.db = d }
 // catalog fields of two Tables with reflect.DeepEqual.
 func (t *Table) SetDatabase(d *Database) { t.db = d }
 
+// TakeParentAccessMethod returns and clears the partition's parent's access
+// method, for the same comparison.
+func (t *Table) TakeParentAccessMethod() string {
+	am := t.parentAccessMethod
+	t.parentAccessMethod = ""
+	return am
+}
+
 // SetDatabase replaces the View's back-pointer, so a test can compare the
 // catalog fields of two Views with reflect.DeepEqual.
 func (v *View) SetDatabase(d *Database) { v.db = d }

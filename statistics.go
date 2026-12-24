@@ -190,6 +190,16 @@ func (m *MaterializedView) StatisticsObjects(ctx context.Context) ([]*Statistics
 	return relationStatisticsObjects(ctx, m.db, m.OID, "list statistics objects of materialized view "+m.QualifiedName())
 }
 
+// StatisticsObjects reads the extended statistics objects on the foreign
+// table, as a table's are read (Table.StatisticsObjects). A ForeignTableRef is
+// refused (ErrHandleNotLoaded).
+func (f *ForeignTable) StatisticsObjects(ctx context.Context) ([]*StatisticsObject, error) {
+	if err := f.requireLoaded("list statistics objects of foreign table"); err != nil {
+		return nil, err
+	}
+	return relationStatisticsObjects(ctx, f.db, f.OID, "list statistics objects of foreign table "+f.QualifiedName())
+}
+
 // StatisticsObjectByName reads the statistics object schema.name — stored
 // names, matched exactly (fold typed input with pgsql.FoldIdent first).
 // schema is required (ErrSchemaRequired); one the database does not hold is

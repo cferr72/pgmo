@@ -52,12 +52,6 @@ var fidelityGaps = []fidelityGap{
 		`^-    OPERATOR 1 =\(integer,integer\) ,$`,
 		`^-    FUNCTION 1 \(integer, integer\) hashint4\(integer\);$`,
 		`^-CREATE INDEX oc_a ON "S s"\.oc USING hash \(a "S s"\.int_hash\);$`),
-	gap("a typed table (OF type)", 0,
-		`^-CREATE TABLE "S s"\.typed OF "S s"\.pair;$`,
-		`^\+CREATE TABLE "S s"\.typed \($`,
-		`^\+    a integer,$`,
-		`^\+    "B" text COLLATE pg_catalog\."C"$`,
-		`^\+\);$`),
 }
 
 // fidelityFixture adds to the fixture one of each table and column option, so
@@ -84,6 +78,11 @@ func (l *liveScripter) fidelityFixture() {
 		`ALTER INDEX "S s".opts_x ALTER COLUMN 2 SET STATISTICS 0`,
 		`ALTER INDEX "S s".opts_x ALTER COLUMN 3 SET STATISTICS 500`,
 		`CREATE TABLE "S s".typed OF "S s".pair`,
+		`CREATE TABLE "S s".typed_own OF "S s".pair (a WITH OPTIONS CONSTRAINT "a nn" NOT NULL, "B" DEFAULT 'x', PRIMARY KEY (a), CHECK (a > 0)) WITH (fillfactor = 70)`,
+		`ALTER TABLE "S s".typed_own ALTER COLUMN a ADD GENERATED ALWAYS AS IDENTITY (START WITH 5)`,
+		`COMMENT ON COLUMN "S s".typed_own.a IS 'typed'`,
+		`CREATE TABLE "S s".typed_top OF "S s".pair PARTITION BY LIST (a)`,
+		`CREATE TABLE "S s".typed_1 PARTITION OF "S s".typed_top FOR VALUES IN (1)`,
 		`CREATE TABLE "S s".meas_2027 PARTITION OF "S s".meas (v DEFAULT 7) FOR VALUES FROM ('2027-01-01') TO ('2028-01-01')`,
 		// Each level's state is not its parent's, and the names sort the other
 		// way round.
@@ -297,6 +296,25 @@ func lineDiff(a, b []string) []string {
 	return out
 }
 
+// fidelityDiff restores pg_dump's dump of the throwaway database and pgmo's
+// script of it, and is the lines pg_dump of the two restores differ by.
+func (l *liveScripter) fidelityDiff(bin string) []string {
+	l.t.Helper()
+	dump := l.pgDump(bin, l.db)
+	r := l.scriptDatabase(DefaultScriptOptions(), ObjectScriptOptions{})
+	if len(r.Warnings) != 0 {
+		l.t.Errorf("warnings: %q", r.Warnings)
+	}
+	fromDump, fromPgmo := l.db+" dump", l.db+" pgmo"
+	l.restore(fromDump, dump)
+	l.restore(fromPgmo, r.String())
+	a := strings.Split(l.pgDump(bin, fromDump), "\n")
+	b := strings.Split(l.pgDump(bin, fromPgmo), "\n")
+	diff := lineDiff(a, b)
+	l.t.Logf("%d lines, %d differ:\n%s", len(a), len(diff), strings.Join(diff, "\n"))
+	return diff
+}
+
 // TestLiveScriptFidelity is the fidelity oracle (PLAN.md P5.4) over
 // TestLiveScriptDatabaseObjects's fixture and fidelityFixture.
 func TestLiveScriptFidelity(t *testing.T) {
@@ -319,18 +337,7 @@ func TestLiveScriptFidelity(t *testing.T) {
 	// refuses.
 	l.exec(l.conn, `DROP LANGUAGE plx`, `DROP TABLE "S s".ald`)
 
-	dump := l.pgDump(bin, l.db)
-	r := l.scriptDatabase(DefaultScriptOptions(), ObjectScriptOptions{})
-	if len(r.Warnings) != 0 {
-		t.Errorf("warnings: %q", r.Warnings)
-	}
-	fromDump, fromPgmo := l.db+" dump", l.db+" pgmo"
-	l.restore(fromDump, dump)
-	l.restore(fromPgmo, r.String())
-	a := strings.Split(l.pgDump(bin, fromDump), "\n")
-	b := strings.Split(l.pgDump(bin, fromPgmo), "\n")
-	diff := lineDiff(a, b)
-	t.Logf("%d lines, %d differ:\n%s", len(a), len(diff), strings.Join(diff, "\n"))
+	diff := l.fidelityDiff(bin)
 
 	used := make([]bool, len(fidelityGaps))
 	for _, d := range diff {
@@ -398,5 +405,64 @@ func TestLiveScriptInheritedNotNull(t *testing.T) {
 	}
 	if got := state(); !slices.Equal(got, want) {
 		t.Errorf("replayed %q, want %q", got, want)
+	}
+}
+
+// TestLiveScriptTableAccessMethod: a table, a materialized view and, where the
+// server has it (17+), a partitioned table and its partitions come back with
+// the access method they had, whatever the parent's.
+func TestLiveScriptTableAccessMethod(t *testing.T) {
+	l := newLiveScripter(t)
+	l.exec(l.conn,
+		`CREATE ACCESS METHOD "Heap 2" TYPE TABLE HANDLER pg_catalog.heap_tableam_handler`,
+		`CREATE TABLE public.h2 (a integer) USING "Heap 2" WITH (fillfactor = 70)`,
+		`CREATE TABLE public.plain (a integer)`,
+		`CREATE MATERIALIZED VIEW public.m2 USING "Heap 2" WITH (fillfactor = 70) AS SELECT 1 AS x`,
+		`CREATE TABLE public.lp (a integer) PARTITION BY LIST (a)`,
+		`CREATE TABLE public.lp1 PARTITION OF public.lp FOR VALUES IN (1) USING "Heap 2"`,
+	)
+	tables := []string{"h2", "plain", "lp", "lp1"}
+	if l.num >= 170000 {
+		l.exec(l.conn,
+			`CREATE TABLE public.pt (a integer) PARTITION BY LIST (a) USING "Heap 2"`,
+			`CREATE TABLE public.pt1 PARTITION OF public.pt FOR VALUES IN (1)`,
+			`CREATE TABLE public.pt2 PARTITION OF public.pt FOR VALUES IN (2) USING heap`,
+		)
+		tables = append(tables, "pt", "pt1", "pt2")
+	}
+	state := func() []string {
+		t.Helper()
+		rows, err := l.conn.Query(l.ctx, `SELECT pg_catalog.format('%s %s', c.relname, am.amname) FROM pg_catalog.pg_class c
+			LEFT JOIN pg_catalog.pg_am am ON am.oid = c.relam WHERE c.relkind IN ('r', 'p', 'm') AND c.relnamespace = 'public'::pg_catalog.regnamespace ORDER BY 1`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	want := state()
+	sc := NewScripter(l.s.DatabaseRef(l.db), DefaultScriptOptions())
+	var scripts []string
+	for _, n := range tables {
+		s, err := sc.ScriptTable(l.ctx, "public", n)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if n == "plain" && strings.Contains(s, "USING") {
+			t.Errorf("a heap table names its access method:\n%s", s)
+		}
+		scripts = append(scripts, s)
+	}
+	s, err := sc.ScriptMaterializedView(l.ctx, "public", "m2")
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.exec(l.conn, append([]string{`DROP TABLE public.h2, public.plain, public.lp`, `DROP MATERIALIZED VIEW public.m2`,
+		`DROP TABLE IF EXISTS public.pt`}, append(scripts, s)...)...)
+	if got := state(); !slices.Equal(got, want) {
+		t.Errorf("after the replay %q, want %q", got, want)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"slices"
 	"strconv"
 	"strings"
 	"unicode"
@@ -42,6 +43,9 @@ func (sc *Scripter) readTable(ctx context.Context, schema, name string) (*tableP
 		return nil, err
 	}
 	if p.indexes, err = t.Indexes(ctx); err != nil {
+		return nil, err
+	}
+	if err := withIndexParameters(p.constraints, p.indexes); err != nil {
 		return nil, err
 	}
 	if p.triggers, err = t.Triggers(ctx); err != nil {
@@ -85,7 +89,10 @@ func (sc *Scripter) tableScript(p *tableParts) (string, error) {
 			return wrapScript(op, err)
 		}
 		s.add(create)
-		s.add(sc.tableTail(p, name)...)
+		own := *p
+		own.indexes = dropFailedIndexes(s, p.indexes, t.Kind == RelationPartitionedTable,
+			func(i *Index) string { return o.name(t.Schema, i.Name) })
+		s.add(sc.tableTail(&own, name)...)
 		return nil
 	})
 }
@@ -100,7 +107,8 @@ func wrapScript(op string, err error) error {
 func (sc *Scripter) createTable(p *tableParts, name string) (string, error) {
 	o, t := sc.opts, p.table
 	partition := t.IsPartition && len(t.Parents) == 1
-	elems, err := columnElements(p.columns, p.constraints, t.Name, partition, int(sc.db.server.version),
+	typed := t.OfType.Name != ""
+	elems, err := columnElements(p.columns, p.constraints, t.Name, partition || typed, int(sc.db.server.version),
 		o.identitySequenceName(t.Persistence == PersistenceTemporary))
 	if err != nil {
 		return "", err
@@ -120,12 +128,18 @@ func (sc *Scripter) createTable(p *tableParts, name string) (string, error) {
 		name = pgsql.QuoteIdent(t.Name) // a temporary table is created in the session's own schema
 	}
 	b.WriteString("TABLE" + o.ifNotExists() + " " + name)
-	if partition {
-		b.WriteString(" PARTITION OF " + t.Parents[0].QualifiedName())
+	if partition || typed {
+		if partition {
+			b.WriteString(" PARTITION OF " + t.Parents[0].QualifiedName())
+		} else {
+			b.WriteString(" OF " + t.OfType.QualifiedName())
+		}
 		if len(elems) > 0 {
 			b.WriteString(" (\n    " + strings.Join(elems, ",\n    ") + "\n)")
 		}
-		b.WriteString("\n" + t.PartitionBound)
+		if partition {
+			b.WriteString("\n" + t.PartitionBound)
+		}
 	} else {
 		b.WriteString(" (")
 		if len(elems) > 0 {
@@ -143,6 +157,11 @@ func (sc *Scripter) createTable(p *tableParts, name string) (string, error) {
 	if t.PartitionKey != "" {
 		b.WriteString("\nPARTITION BY " + t.PartitionKey)
 	}
+	inherited := t.parentAccessMethod
+	if inherited == "" {
+		inherited = defaultAccessMethod
+	}
+	b.WriteString(usingClause("\n", t.AccessMethod, inherited))
 	opts, err := storageParameters(t.Options)
 	if err != nil {
 		return "", err
@@ -156,6 +175,19 @@ func (sc *Scripter) createTable(p *tableParts, name string) (string, error) {
 	return b.String(), nil
 }
 
+// defaultAccessMethod is the table access method a script leaves unsaid.
+const defaultAccessMethod = "heap"
+
+// usingClause is a CREATE's USING for the table access method am, after sep;
+// "" for def, what the relation gets without one, and for none (a partitioned
+// table's, before 17 or unset).
+func usingClause(sep, am, def string) string {
+	if am == "" || am == def {
+		return ""
+	}
+	return sep + "USING " + pgsql.QuoteIdent(am)
+}
+
 // inlineConstraint reports a constraint written inside CREATE TABLE: the
 // table's own (not inherited), validated, and not a foreign key — those
 // follow the CREATE, so a script of several tables can create them all
@@ -163,6 +195,45 @@ func (sc *Scripter) createTable(p *tableParts, name string) (string, error) {
 // writes (columnNotNull).
 func inlineConstraint(c *Constraint) bool {
 	return c.IsLocal && c.Validated && c.Kind != ConstraintForeignKey && c.Kind != ConstraintNotNull
+}
+
+// withIndexParameters adds to the definitions of the primary key and unique
+// constraints among cs the storage parameters and tablespace of their
+// indexes, which pg_get_constraintdef leaves out (an exclusion constraint's
+// has the first).
+func withIndexParameters(cs []*Constraint, indexes []*Index) error {
+	for _, c := range cs {
+		if c.Kind != ConstraintPrimaryKey && c.Kind != ConstraintUnique {
+			continue
+		}
+		k := slices.IndexFunc(indexes, func(i *Index) bool { return i.Constraint == c.Name })
+		if k < 0 {
+			continue
+		}
+		opts, err := storageParameters(indexes[k].Options)
+		if err != nil {
+			return err
+		}
+		params := ""
+		if opts != "" {
+			params += " WITH " + opts
+		}
+		if ts := indexes[k].Tablespace; ts != "" {
+			params += " USING INDEX TABLESPACE " + pgsql.QuoteIdent(ts)
+		}
+		// They come before DEFERRABLE, the last the definition can have.
+		def, tail := c.Definition, ""
+		if c.Deferrable {
+			if c.InitiallyDeferred {
+				tail = " INITIALLY DEFERRED"
+			}
+			tail = " DEFERRABLE" + tail
+		}
+		if head, ok := strings.CutSuffix(def, tail); ok {
+			c.Definition = head + params + tail
+		}
+	}
+	return nil
 }
 
 // separateConstraint reports a constraint of the table's own that ALTER TABLE
@@ -205,6 +276,12 @@ func (sc *Scripter) tableTail(p *tableParts, name string) []string {
 		}
 	}
 	seqName := o.identitySequenceName(t.Persistence == PersistenceTemporary)
+	if t.OfType.Name != "" {
+		// Its CREATE cannot make an identity column (0A000); ALTER TABLE can.
+		for _, c := range p.columns {
+			stmts = append(stmts, addIdentity(alter, c, t.Name, seqName)...)
+		}
+	}
 	stmts = append(stmts, inheritedColumnStatements(alter, p.columns, p.constraints, t.Name, t.IsPartition, seqName)...)
 	stmts = append(stmts, columnSettings(alter, p.columns, false)...)
 	// The catalogs' own default is NOTHING.
@@ -304,7 +381,25 @@ func (sc *Scripter) indexStatements(indexes []*Index, rel string, partitioned bo
 	return stmts
 }
 
-// indexStatistics are the statistics targets of the index's expressions.
+// failedIndex reports an index a failed CREATE INDEX CONCURRENTLY left, which
+// a relation's script leaves out as pg_dump does: nothing uses it. A
+// partitioned table's is invalid until every partition has its own.
+func failedIndex(i *Index, partitioned bool) bool { return !i.Valid && !partitioned }
+
+// dropFailedIndexes is indexes without the failed ones, each noted in s.
+func dropFailedIndexes(s *scriptText, indexes []*Index, partitioned bool, name func(*Index) string) []*Index {
+	return slices.DeleteFunc(slices.Clone(indexes), func(i *Index) bool {
+		if !failedIndex(i, partitioned) {
+			return false
+		}
+		s.notef("index %s is invalid, left by a CREATE INDEX CONCURRENTLY that failed: not scripted", name(i))
+		return true
+	})
+}
+
+// indexStatistics are the statistics targets of the index's expressions, and
+// an exclusion constraint's index's tablespace, which its definition leaves
+// out.
 // iname is its name as the script writes it. A partition's index created with
 // its parent's gets a name of the server's choosing: none for it.
 func indexStatistics(i *Index, iname string) []string {
@@ -312,6 +407,10 @@ func indexStatistics(i *Index, iname string) []string {
 		return nil
 	}
 	var stmts []string
+	if i.Exclusion && i.Tablespace != "" {
+		// Its place in the constraint's definition is before WHERE: moved here.
+		stmts = append(stmts, "ALTER INDEX "+iname+" SET TABLESPACE "+pgsql.QuoteIdent(i.Tablespace))
+	}
 	for _, c := range i.ColumnStatistics {
 		stmts = append(stmts, "ALTER INDEX "+iname+" ALTER COLUMN "+strconv.Itoa(c.Column)+" SET STATISTICS "+strconv.Itoa(c.Target))
 	}
@@ -459,6 +558,13 @@ func (sc *Scripter) ScriptConstraint(ctx context.Context, schema, table, name st
 		}
 		cs, err := t.Constraints(ctx)
 		if err != nil {
+			return found{}, err
+		}
+		indexes, err := t.Indexes(ctx)
+		if err != nil {
+			return found{}, err
+		}
+		if err := withIndexParameters(cs, indexes); err != nil {
 			return found{}, err
 		}
 		for _, c := range cs {
@@ -806,7 +912,7 @@ func (sc *Scripter) materializedViewScript(p *materializedViewParts) (string, er
 		if err != nil {
 			return wrapScript(op, err)
 		}
-		stmt := "CREATE MATERIALIZED VIEW" + o.ifNotExists() + " " + mname
+		stmt := "CREATE MATERIALIZED VIEW" + o.ifNotExists() + " " + mname + usingClause(" ", m.AccessMethod, defaultAccessMethod)
 		if opts != "" {
 			stmt += " WITH " + opts
 		}
@@ -821,8 +927,9 @@ func (sc *Scripter) materializedViewScript(p *materializedViewParts) (string, er
 		}
 		s.add(stmt)
 		s.add(columnSettings("ALTER MATERIALIZED VIEW "+mname, p.columns, false)...)
-		s.add(sc.indexStatements(p.indexes, mname, false)...)
-		for _, i := range p.indexes {
+		indexes := dropFailedIndexes(s, p.indexes, false, func(i *Index) string { return o.name(m.Schema, i.Name) })
+		s.add(sc.indexStatements(indexes, mname, false)...)
+		for _, i := range indexes {
 			s.add(indexStatistics(i, o.name(m.Schema, i.Name))...)
 		}
 		s.add(o.relationStatistics(p.statistics, m.Schema)...)
@@ -862,12 +969,13 @@ type foreignTableParts struct {
 	columns     []*Column
 	constraints []*Constraint
 	triggers    []*Trigger
+	statistics  []*StatisticsObject
 }
 
 // ScriptForeignTable scripts the foreign table schema.name: CREATE FOREIGN
 // TABLE with its columns (and their OPTIONS), constraints, SERVER and
-// OPTIONS — or PARTITION OF its parent — then triggers, owner, comments and
-// privileges.
+// OPTIONS — or PARTITION OF its parent — then extended statistics objects,
+// triggers, owner, comments and privileges.
 func (sc *Scripter) ScriptForeignTable(ctx context.Context, schema, name string) (string, error) {
 	return scriptOf(ctx, sc.in(schema), func(ctx context.Context) (*foreignTableParts, error) {
 		return sc.readForeignTable(ctx, schema, name)
@@ -889,11 +997,15 @@ func (sc *Scripter) readForeignTable(ctx context.Context, schema, name string) (
 	if p.triggers, err = f.Triggers(ctx); err != nil {
 		return nil, err
 	}
+	if p.statistics, err = f.StatisticsObjects(ctx); err != nil {
+		return nil, err
+	}
 	return p, nil
 }
 
 // foreignTableScript is ScriptForeignTable's script of p.table; it writes
-// the triggers p holds, so a copy without them is the foreign table alone.
+// the triggers and statistics objects p holds, so a copy without them is the
+// foreign table alone.
 func (sc *Scripter) foreignTableScript(p *foreignTableParts) (string, error) {
 	o, f := sc.opts, p.table
 	op := "script foreign table " + pgsql.QualifiedName(f.Schema, f.Name)
@@ -948,10 +1060,13 @@ func (sc *Scripter) foreignTableScript(p *foreignTableParts) (string, error) {
 		alter := "ALTER FOREIGN TABLE ONLY " + fname
 		s.add(inheritedColumnStatements(alter, p.columns, p.constraints, f.Name, f.IsPartition, seqName)...)
 		s.add(columnSettings(alter, p.columns, true)...)
+		s.add(o.relationStatistics(p.statistics, f.Schema)...)
 		for _, t := range p.triggers {
-			if !t.Inherited {
-				s.add(sc.triggerStatements(t, fname, false)...)
+			if t.Inherited {
+				s.add(inheritedTriggerState(t, fname))
+				continue
 			}
+			s.add(sc.triggerStatements(t, fname, false)...)
 		}
 		s.add(o.owner("FOREIGN TABLE", fname, f.Owner))
 		s.add(o.comment("FOREIGN TABLE "+fname, f.Comment))
@@ -970,6 +1085,7 @@ func (sc *Scripter) foreignTableScript(p *foreignTableParts) (string, error) {
 				s.add(o.comment("TRIGGER "+pgsql.QuoteIdent(t.Name)+" ON "+fname, t.Comment))
 			}
 		}
+		s.add(o.relationStatisticsTail(p.statistics, f.Schema)...)
 		s.add(o.privileges("TABLE "+fname, SecurableTable, f.Owner, f.Privileges, f.PrivilegesDefault, sc.db.server.version)...)
 		if o.IncludePrivileges {
 			s.add(columnACLStatements(fname, p.columns)...)

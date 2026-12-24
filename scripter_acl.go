@@ -81,7 +81,31 @@ func aclStatements(on string, kind SecurableKind, owner string, grants []Privile
 	if isDefault {
 		return nil
 	}
-	def := aclDefaultOf(kind, v)
+	var stmts []string
+	for _, c := range aclChanges(aclDefaultOf(kind, v), owner, grants) {
+		to := roleSpec(c.Grantees[0])
+		if c.Action == ActionRevoke {
+			stmts = append(stmts, "REVOKE ALL ON "+on+" FROM "+to)
+			continue
+		}
+		privs := make([]string, len(c.Privileges))
+		for i, p := range c.Privileges {
+			privs[i] = string(p)
+		}
+		stmt := "GRANT " + strings.Join(privs, ", ") + " ON " + on + " TO " + to
+		if c.GrantOption {
+			stmt += " WITH GRANT OPTION"
+		}
+		stmts = append(stmts, stmt)
+	}
+	return stmts
+}
+
+// aclChanges are the changes, each for one grantee, turning the ACL def of an
+// object of owner into grants: REVOKE ALL from PUBLIC and the owner where
+// they lack some of their default, then the GRANTs of what each grantee
+// holds beyond what it was left.
+func aclChanges(def aclDefault, owner string, grants []PrivilegeGrant) []PrivilegeChange {
 	held := aclByGrantee(grants)
 	find := func(grantee string) *aclHeld {
 		if i := slices.IndexFunc(held, func(h *aclHeld) bool { return h.grantee == grantee }); i >= 0 {
@@ -91,7 +115,7 @@ func aclStatements(on string, kind SecurableKind, owner string, grants []Privile
 	}
 	// left is what a grantee still holds of its default after the REVOKEs.
 	left := map[string][]Privilege{}
-	var stmts []string
+	var changes []PrivilegeChange
 	type defaultEntry struct {
 		grantee string
 		privs   []Privilege
@@ -106,29 +130,29 @@ func aclStatements(on string, kind SecurableKind, owner string, grants []Privile
 		}
 		h := find(d.grantee)
 		if slices.ContainsFunc(d.privs, func(p Privilege) bool { return !h.holds(p) }) {
-			stmts = append(stmts, "REVOKE ALL ON "+on+" FROM "+roleSpec(d.grantee))
+			changes = append(changes, PrivilegeChange{Action: ActionRevoke, All: true, Grantees: []string{d.grantee}})
 			continue
 		}
 		left[d.grantee] = d.privs
 	}
 	for _, h := range held {
-		var plain, grantable []string
+		var plain, grantable []Privilege
 		for _, p := range h.privs {
 			switch {
 			case h.grant[p]:
-				grantable = append(grantable, string(p))
+				grantable = append(grantable, p)
 			case !slices.Contains(left[h.grantee], p):
-				plain = append(plain, string(p))
+				plain = append(plain, p)
 			}
 		}
 		if len(plain) > 0 {
-			stmts = append(stmts, "GRANT "+strings.Join(plain, ", ")+" ON "+on+" TO "+roleSpec(h.grantee))
+			changes = append(changes, PrivilegeChange{Action: ActionGrant, Privileges: plain, Grantees: []string{h.grantee}})
 		}
 		if len(grantable) > 0 {
-			stmts = append(stmts, "GRANT "+strings.Join(grantable, ", ")+" ON "+on+" TO "+roleSpec(h.grantee)+" WITH GRANT OPTION")
+			changes = append(changes, PrivilegeChange{Action: ActionGrant, Privileges: grantable, Grantees: []string{h.grantee}, GrantOption: true})
 		}
 	}
-	return stmts
+	return changes
 }
 
 // columnACLStatements are the GRANTs of columns' privileges on the table
@@ -165,34 +189,38 @@ func (o ScriptOptions) privileges(on string, kind SecurableKind, owner string, g
 	return aclStatements(on, kind, owner, grants, isDefault, v)
 }
 
-// defaultPrivilegeStatements are a schema's default privileges as ALTER
-// DEFAULT PRIVILEGES FOR ROLE … IN SCHEMA … GRANT: in a schema an entry
-// only adds to the database-wide default, so each is a GRANT.
+// defaultPrivilegeSecurables are the kinds whose hard-wired default ACL a
+// default-privilege object type's is.
+var defaultPrivilegeSecurables = map[DefaultPrivilegeObjectType]SecurableKind{
+	DefaultPrivilegeTables:       SecurableTable,
+	DefaultPrivilegeSequences:    SecurableSequence,
+	DefaultPrivilegeFunctions:    SecurableFunction,
+	DefaultPrivilegeTypes:        SecurableType,
+	DefaultPrivilegeSchemas:      SecurableSchema,
+	DefaultPrivilegeLargeObjects: SecurableLargeObject,
+}
+
+// defaultPrivilegeStatements restate entries as ALTER DEFAULT PRIVILEGES
+// FOR ROLE …. In a schema an entry only adds to the database-wide default, so
+// each is a GRANT; a database-wide one replaces the type's hard-wired
+// default, so it is written as the statements turning that into it, a REVOKE
+// where it holds less (aclChanges).
 func defaultPrivilegeStatements(entries []DefaultPrivileges, v ServerVersion) ([]string, error) {
 	var stmts []string
 	for _, e := range entries {
 		scope := DefaultPrivilegeScope{Roles: []string{e.Role}, ObjectType: e.ObjectType}
+		var def aclDefault
 		if e.Schema != "" {
 			scope.Schemas = []string{e.Schema}
+		} else if kind, ok := defaultPrivilegeSecurables[e.ObjectType]; ok {
+			def = aclDefaultOf(kind, v)
 		}
-		for _, h := range aclByGrantee(e.Grants) {
-			for _, grantable := range []bool{false, true} {
-				var privs []Privilege
-				for _, p := range h.privs {
-					if h.grant[p] == grantable {
-						privs = append(privs, p)
-					}
-				}
-				if len(privs) == 0 {
-					continue
-				}
-				stmt, err := defaultPrivilegeStatement(scope, PrivilegeChange{Action: ActionGrant, Privileges: privs,
-					Grantees: []string{h.grantee}, GrantOption: grantable}, v)
-				if err != nil {
-					return nil, err
-				}
-				stmts = append(stmts, stmt)
+		for _, c := range aclChanges(def, e.Role, e.Grants) {
+			stmt, err := defaultPrivilegeStatement(scope, c, v)
+			if err != nil {
+				return nil, err
 			}
+			stmts = append(stmts, stmt)
 		}
 	}
 	return stmts, nil

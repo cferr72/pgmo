@@ -58,7 +58,8 @@ const Prefix = "SCRAM-SHA-256$"
 // pgx's own SCRAM login prepares a password with PRECIS OpaqueString (NFC),
 // which differs from this for a password NFKC changes (full-width letters,
 // ligatures, superscripts): such a password set through pgmo, like one set
-// in the clear, logs in with psql and not with pgx.
+// in the clear, logs in with psql and not with pgx, unless it is given
+// prepared (pgmo.Connect).
 func Normalize(password string) string {
 	ascii := true
 	for i := 0; i < len(password); i++ {

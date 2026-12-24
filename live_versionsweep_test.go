@@ -1653,6 +1653,13 @@ func sweepForeignData(sw *sweep, db *Database) {
 		}
 		return err
 	})
+	sw.call("ForeignTable.StatisticsObjects(app.remote)", func(ctx context.Context) error {
+		ss, err := remote.StatisticsObjects(ctx)
+		if err == nil && len(ss) != 0 {
+			err = fmt.Errorf("%d statistics objects, want none", len(ss))
+		}
+		return err
+	})
 }
 
 // sweepTextSearch drives the four text search families' reads with an
