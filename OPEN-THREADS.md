@@ -72,8 +72,7 @@ writes only with options or providers the lab lacks (security labels). Known gap
 (`ARCHITECTURE.md` § Scripter):
 
 - **Not restated, because not read:** a foreign table's extended statistics objects (read on
-  tables and materialized views only), security labels, a database's ACL
-  (`datacl`), view column options.
+  tables and materialized views only), security labels, view column options.
 - **A column's options** other than `n_distinct` and `n_distinct_inherited`
   are read (`Column.Options`) and not scripted: PostgreSQL has no others, and
   the lab's servers stamp every column with a `pg_attver` of their own.
@@ -281,8 +280,7 @@ scripter (P5.1) writes a note for a member, never the member's DDL;
   `TableSizeRow` field for it if a caller needs the tree's total.
 - **Not read yet:** `pg_database_collation_actual_version(oid)` (the
   version mismatch `ALTER DATABASE … REFRESH COLLATION VERSION` fixes),
-  `age(datfrozenxid)` (wraparound, P6/P14), `datacl` (privileges, P8 — written
-  by `Server.ApplyPrivileges` since P4.13.4, read back by hand in its test), `dathasloginevt` (17+; a flag the server keeps so a login can skip
+  `age(datfrozenxid)` (wraparound, P6/P14), `dathasloginevt` (17+; a flag the server keeps so a login can skip
   the event trigger lookup — `Database.EventTriggers` filtered on
   `EventTriggerLogin` is the answer, so it stays unread).
 - **`diagram/`** is still empty: no family through P4.1 has its class

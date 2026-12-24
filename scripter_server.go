@@ -15,11 +15,10 @@ import (
 // ScriptDatabase scripts the Scripter's database: CREATE DATABASE from
 // template0 with its encoding, locale provider and locales, tablespace and
 // connection settings, its stored parameter defaults (ALTER DATABASE … SET),
-// owner and comment. It is read through the Server's own database, so a
+// owner, comment and privileges. It is read through the Server's own database, so a
 // database that takes no connections is scripted too. CREATE DATABASE runs outside a transaction block, on a
 // session of another database: the script says so in a note. The objects in
-// it are scripted on their own; its own ACL is not read yet
-// (OPEN-THREADS.md § Privilege writes).
+// it are scripted on their own.
 func (sc *Scripter) ScriptDatabase(ctx context.Context) (string, error) {
 	d := sc.db
 	op := "script database " + pgsql.QuoteIdent(d.Name)
@@ -66,6 +65,7 @@ func (sc *Scripter) ScriptDatabase(ctx context.Context) (string, error) {
 			}
 			s.add(o.owner("DATABASE", dname, db.Owner))
 			s.add(o.comment("DATABASE "+dname, db.Comment))
+			s.add(o.privileges("DATABASE "+dname, SecurableDatabase, db.Owner, db.Privileges, db.PrivilegesDefault, d.server.version)...)
 			return nil
 		})
 	})
