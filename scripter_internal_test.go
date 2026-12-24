@@ -214,10 +214,6 @@ func TestIndexStatistics(t *testing.T) {
 	if got := indexStatistics(x, "s.i"); !slices.Equal(got, want) {
 		t.Errorf("got %q\nwant %q", got, want)
 	}
-	x.Parent = ObjectName{Schema: "s", Name: "p"}
-	if got := indexStatistics(x, "s.i"); got != nil {
-		t.Errorf("a partition's index: %q", got)
-	}
 	ex := &Index{Name: "i", Exclusion: true, Tablespace: "T s"}
 	if got := indexStatistics(ex, "s.i"); !slices.Equal(got, []string{`ALTER INDEX s.i SET TABLESPACE "T s"`}) {
 		t.Errorf("exclusion constraint's index: %q", got)
@@ -277,11 +273,9 @@ func TestIndexCreate(t *testing.T) {
 			t.Errorf("got  %q\nwant %q", got, tc.want)
 		}
 	}
-	// A constraint's index and a partition's attached one are not written,
-	// and CLUSTER ON follows the clustered one.
+	// A constraint's index is not written, and CLUSTER ON follows the clustered one.
 	sc.opts = ScriptOptions{}
 	got := sc.indexStatements([]*Index{{Name: "pk", Definition: "CREATE UNIQUE INDEX pk ON t (a)", Constraint: "pk"},
-		{Name: "att", Definition: "CREATE INDEX att ON t (a)", Parent: ObjectName{"s", "p_a"}},
 		{Name: "C c", Definition: "CREATE INDEX \"C c\" ON t (b)", Clustered: true}}, "t", false)
 	if pk := sc.indexStatements([]*Index{{Name: "pk", Constraint: "pk", Clustered: true}}, "t", false); !slices.Equal(pk, []string{"ALTER TABLE t CLUSTER ON pk"}) {
 		t.Errorf("clustered on a primary key: %q", pk)

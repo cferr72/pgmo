@@ -159,6 +159,13 @@ func TestLinkMapsEdges(t *testing.T) {
 	owned := b.put(ObjectAddress{}, item(ScriptedSequenceOwnedBy, rankOwnedBy, "s", "q", "q", "sequence s.q owned by", nil))
 	b.ownedBy[seq] = owned
 	idx := b.put(addr("pg_class", 20005), item(ScriptedIndex, rankIndex, "s", "i", "i", "index s.i", nil))
+	state := b.put(ObjectAddress{}, item(ScriptedIndex, rankIndex, "s", "a", "a", "index s.a", nil))
+	b.indexStates = map[ObjectAddress]int{addr("pg_class", 20012): state}
+	b.g.items[state].obj.Table = "low"
+	mid := b.put(ObjectAddress{}, item(ScriptedIndex, rankIndex, "s", "", "mid", "indexes of s.mid", nil))
+	top := b.put(ObjectAddress{}, item(ScriptedIndex, rankIndex, "s", "", "top", "indexes of s.top", nil))
+	b.partitionOf = map[string]string{"s.low": "s.mid", "s.mid": "s.top", "s.top": "s.t"}
+	b.remakes = map[string]indexRemake{"s.mid": {item: mid}, "s.top": {item: top, indexes: []ObjectAddress{addr("pg_class", 20012)}}}
 
 	edges := []orderEdgeRow{
 		{addr("pg_type", 20010), addr("pg_class", 20000), "i"},       // t's rowtype
@@ -210,6 +217,12 @@ func TestLinkMapsEdges(t *testing.T) {
 	}
 	if need(idx, tbl) == nil {
 		t.Error("the partition's index folded into i: i → t missing")
+	}
+	if need(state, mid) == nil || need(state, top) == nil || need(mid, top) == nil || need(top, mid) != nil || need(top, idx) == nil {
+		t.Error("indexes made anew: want i, then top's, then mid's, then the settings")
+	}
+	if need(state, idx) == nil {
+		t.Error("the partition's index's settings do not wait for i")
 	}
 	if want := []ObjectAddress{addr("pg_opclass", 20030)}; !slices.Equal(b.g.items[idx].unscripted, want) {
 		t.Errorf("i unscripted = %v, want %v", b.g.items[idx].unscripted, want)
@@ -546,7 +559,8 @@ func TestAddTableParts(t *testing.T) {
 			{OID: 30005, Name: "own", Valid: true, Definition: "CREATE INDEX own ON s.t USING btree (a)"},
 			{OID: 30006, Name: "pk", Valid: true, Constraint: "pk"},
 			{OID: 30014, Name: "failed", Definition: "CREATE INDEX failed ON s.t USING btree (a)"},
-			{OID: 30007, Name: "attached", Valid: true, Parent: ObjectName{Schema: "s", Name: "p_i"}},
+			{OID: 30007, Name: "t_a_idx", KeyColumns: []string{"a"}, Valid: true, Parent: ObjectName{Schema: "s", Name: "p_i"}},
+			{OID: 30015, Name: "state", Valid: true, Clustered: true, Parent: ObjectName{Schema: "s", Name: "p_j"}, Root: ObjectName{Schema: "s", Name: "p_j"}},
 		},
 		statistics: []*StatisticsObject{member, {OID: 30009, Schema: "s", Name: "st", Definition: "CREATE STATISTICS s.st ON a, b FROM s.t", StatisticsTarget: -1}},
 		rules:      []*Rule{{OID: 30010, Name: "r", Definition: "CREATE RULE r AS ON DELETE TO s.t DO INSTEAD NOTHING;"}},
@@ -561,7 +575,7 @@ func TestAddTableParts(t *testing.T) {
 		}
 	}
 	want := []string{"table table s.t", "foreign key foreign key fk on s.t", "constraint constraint nv on s.t",
-		"index index s.own", "index index s.failed", "statistics object statistics object s.st", "rule rule r on s.t", "trigger trigger tr on s.t",
+		"index index s.own", "index index s.failed", "index index s.state", "statistics object statistics object s.st", "rule rule r on s.t", "trigger trigger tr on s.t",
 		"policy policy pol on s.t"}
 	if !slices.Equal(got, want) {
 		t.Errorf("items\n%q\nwant\n%q", got, want)

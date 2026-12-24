@@ -107,7 +107,16 @@ func identityOptions(q *IdentitySequence) SequenceOptions {
 // (makeObjectName). It is "" where that is not certain — names to cut that
 // are not ASCII, which the server cuts by the database's encoding.
 func defaultIdentityName(table, column string) string {
-	const room = 63 - len("_") - len("_seq")
+	return defaultObjectName(table, column, "seq")
+}
+
+// defaultObjectName is table_column_label, or table_label for no column, cut as
+// defaultIdentityName says.
+func defaultObjectName(table, column, label string) string {
+	room := 63 - len("_") - len(label)
+	if column != "" {
+		room -= len("_")
+	}
 	if len(table)+len(column) > room {
 		for _, s := range []string{table, column} {
 			for i := range len(s) {
@@ -125,7 +134,10 @@ func defaultIdentityName(table, column string) string {
 			c--
 		}
 	}
-	return table[:t] + "_" + column[:c] + "_seq"
+	if column == "" {
+		return table[:t] + "_" + label
+	}
+	return table[:t] + "_" + column[:c] + "_" + label
 }
 
 // identitySequenceName gives an identity sequence's name as the script

@@ -40,7 +40,8 @@ var (
 	indexTypes = []uint32{pgtype.OIDOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID,
 		pgtype.BoolOID, pgtype.BoolOID, pgtype.BoolOID, pgtype.BoolOID, pgtype.BoolOID, pgtype.BoolOID,
 		pgtype.TextArrayOID, pgtype.TextArrayOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID,
-		pgtype.TextArrayOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.Int4ArrayOID, pgtype.Int4ArrayOID, pgtype.BoolOID}
+		pgtype.TextArrayOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.Int4ArrayOID, pgtype.Int4ArrayOID, pgtype.BoolOID,
+		pgtype.TextOID, pgtype.TextOID}
 	policyTypes = []uint32{pgtype.OIDOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.BoolOID, pgtype.TextArrayOID,
 		pgtype.TextOID, pgtype.TextOID, pgtype.TextOID}
 	childTypes = append([]uint32{pgtype.OIDOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.BoolOID,
@@ -411,9 +412,9 @@ func TestTableIndexes(t *testing.T) {
 		"FROM pg_catalog.pg_index i": rowsOf(indexTypes,
 			[]any{uint32(50001), "kid_expr", "CREATE INDEX kid_expr ON app.kid USING gist (b) INCLUDE (c) WHERE (a > 0)", "gist",
 				true, true, true, true, true, false, []string{"lower(b::text)", "a"}, []string{"c"}, "a > 0", "kid_pk", "fast",
-				[]string{"fillfactor=80"}, "idx", "app", "mom_expr", []int32{1, 2}, []int32{500, 0}, true},
+				[]string{"fillfactor=80"}, "idx", "app", "mom_expr", []int32{1, 2}, []int32{500, 0}, true, "top", "gran_expr"},
 			[]any{uint32(50002), "plain", "CREATE INDEX plain ON app.kid USING btree (a)", "btree",
-				false, false, false, false, false, true, []string{"a"}, []string{}, "", "", "", nil, "", "", "", nil, nil, false}),
+				false, false, false, false, false, true, []string{"a"}, []string{}, "", "", "", nil, "", "", "", nil, nil, false, "", ""}),
 	})
 	xs, err := tb.Indexes(t.Context())
 	if err != nil {
@@ -425,19 +426,19 @@ func TestTableIndexes(t *testing.T) {
 			KeyColumns: []string{"lower(b::text)", "a"}, IncludedColumns: []string{"c"}, Predicate: "a > 0", Constraint: "kid_pk",
 			Tablespace: "fast", Options: []pgmo.ParameterSetting{{Name: "fillfactor", Value: "80"}}, Comment: "idx",
 			ColumnStatistics: []pgmo.IndexColumnStatistics{{Column: 1, Target: 500}, {Column: 2, Target: 0}},
-			Parent:           pgmo.ObjectName{Schema: "app", Name: "mom_expr"}},
+			Parent:           pgmo.ObjectName{Schema: "app", Name: "mom_expr"}, Root: pgmo.ObjectName{Schema: "top", Name: "gran_expr"}},
 		{OID: 50002, Name: "plain", Definition: "CREATE INDEX plain ON app.kid USING btree (a)", Method: "btree", Valid: true,
 			KeyColumns: []string{"a"}},
 	}
 	if len(xs) != 2 || !reflect.DeepEqual(*xs[0], want[0]) || !reflect.DeepEqual(*xs[1], want[1]) {
 		t.Errorf("Indexes =\n%+v\n%+v\nwant\n%+v", xs[0], xs[1], want)
 	}
-	if n := reflect.TypeFor[pgmo.Index]().NumField(); n != 20 {
-		t.Errorf("Index has %d fields; this test checks 20 — add the new one", n)
+	if n := reflect.TypeFor[pgmo.Index]().NumField(); n != 21 {
+		t.Errorf("Index has %d fields; this test checks 21 — add the new one", n)
 	}
 	last := lastQuery(other)
 	for _, w := range []string{"pg_catalog.generate_series(1, i.indnkeyatts)", "pg_catalog.generate_series(i.indnkeyatts + 1, i.indnatts)",
-		"st.targets, i.indisreplident\n", "AND co.contype IN ('p', 'u', 'x')", "LEFT JOIN pg_catalog.pg_inherits ih ON ih.inhrelid = i.indexrelid",
+		"st.targets, i.indisreplident,\n", "rc.oid = pg_catalog.pg_partition_root(i.indexrelid)", "AND co.contype IN ('p', 'u', 'x')", "LEFT JOIN pg_catalog.pg_inherits ih ON ih.inhrelid = i.indexrelid",
 		"WHERE i.indrelid = $1\nORDER BY ic.relname"} {
 		if !strings.Contains(last.Text, w) {
 			t.Errorf("no %q in\n%s", w, last.Text)

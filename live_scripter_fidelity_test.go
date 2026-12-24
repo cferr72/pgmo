@@ -504,3 +504,108 @@ func TestLiveScriptTableAccessMethod(t *testing.T) {
 		t.Errorf("after the replay %q, want %q", got, want)
 	}
 }
+
+// TestLiveScriptAttachedIndexState: a partition scripted alone comes back with
+// the names, tablespaces, replica identity and CLUSTER ON index of the indexes
+// made with its parents'.
+func TestLiveScriptAttachedIndexState(t *testing.T) {
+	l := newLiveScripter(t)
+	ts := pgsql.QuoteIdent(l.tbsp)
+	l.exec(l.admin, "SET allow_in_place_tablespaces = on", "CREATE TABLESPACE "+ts+" LOCATION ''")
+	l.exec(l.conn, `CREATE SCHEMA "S s"`,
+		`CREATE TABLE "S s".top (k integer NOT NULL, v integer NOT NULL, CONSTRAINT "it's" PRIMARY KEY (k)) PARTITION BY LIST (k)`,
+		`CREATE UNIQUE INDEX "V k" ON "S s".top (v, k) TABLESPACE `+ts,
+		`CREATE TABLE "S s".mid PARTITION OF "S s".top FOR VALUES IN (1, 2) PARTITION BY LIST (k)`,
+		`CREATE TABLE "S s"."a$$%s" PARTITION OF "S s".mid FOR VALUES IN (1)`,
+		`ALTER INDEX "S s"."a$$%s_v_k_idx" RENAME TO mine`,
+		`ALTER INDEX "S s".mid_v_k_idx RENAME TO between`,
+		`ALTER TABLE "S s"."a$$%s" REPLICA IDENTITY USING INDEX mine`,
+		`ALTER TABLE "S s"."a$$%s" CLUSTER ON "a$$%s_pkey"`,
+		`ALTER INDEX "S s".mine SET TABLESPACE pg_default`,
+		`ALTER INDEX "S s"."a$$%s_pkey" SET TABLESPACE `+ts)
+	state := func() string {
+		var got string
+		if err := l.conn.QueryRow(l.ctx, `SELECT pg_catalog.string_agg(pg_catalog.format('%s %s %s %s %s', pg_catalog.pg_partition_root(indexrelid), indexrelid::pg_catalog.regclass, c.reltablespace <> 0, indisclustered, indisreplident), ', ' ORDER BY indisclustered)
+			FROM pg_catalog.pg_index JOIN pg_catalog.pg_class c ON c.oid = indexrelid WHERE indrelid = '"S s"."a$$%s"'::pg_catalog.regclass`).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	want := `"S s"."V k" "S s".mine f f t, "S s"."it's" "S s"."a$$%s_pkey" t t f`
+	if got := state(); got != want {
+		t.Fatalf("fixture %s, want %s", got, want)
+	}
+	for _, qualify := range []bool{true, false} {
+		o := DefaultScriptOptions()
+		o.SchemaQualify = qualify
+		script, err := NewScripter(l.s.DatabaseRef(l.db), o).ScriptTable(l.ctx, "S s", "a$$%s")
+		if err != nil {
+			t.Fatal(err)
+		}
+		l.exec(l.conn, `SET search_path = "S s"`, `DROP TABLE "S s"."a$$%s"`, script, `RESET search_path`)
+		if got := state(); got != want {
+			t.Errorf("replayed %s, want %s\n%s", got, want, script)
+		}
+	}
+}
+
+// TestLiveScriptRemadeIndexes: a partitioned partition scripted alone comes
+// back with its indexes' storage parameters; where making them anew would drop
+// something else, the script runs through and leaves the parent's.
+func TestLiveScriptRemadeIndexes(t *testing.T) {
+	l := newLiveScripter(t)
+	l.exec(l.conn, `CREATE SCHEMA "S s"`,
+		`CREATE TABLE "S s".top (k integer NOT NULL, v integer) PARTITION BY LIST (k)`,
+		`CREATE TABLE "S s"."M m" PARTITION OF "S s".top FOR VALUES IN (1) PARTITION BY LIST (k)`,
+		`CREATE INDEX "I i" ON "S s"."M m" (v) WITH (fillfactor = 50)`,
+		`CREATE INDEX top_v ON "S s".top (v)`,
+		`ALTER TABLE "S s"."M m" ADD CONSTRAINT mpk PRIMARY KEY (k) WITH (fillfactor = 60)`,
+		`ALTER TABLE "S s".top ADD PRIMARY KEY (k)`)
+	const query = `SELECT pg_catalog.string_agg(pg_catalog.format('%s %s', c.relname, c.reloptions), ', ' ORDER BY c.relname)
+		FROM pg_catalog.pg_index i JOIN pg_catalog.pg_class c ON c.oid = i.indexrelid
+		JOIN pg_catalog.pg_inherits h ON h.inhrelid = c.oid WHERE i.indrelid = '"S s"."M m"'::pg_catalog.regclass`
+	options := func(conn *pgx.Conn) (got string) {
+		if err := conn.QueryRow(l.ctx, query).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	want := "I i {fillfactor=50}, mpk {fillfactor=60}"
+	if got := options(l.conn); got != want {
+		t.Fatalf("fixture %s, want %s", got, want)
+	}
+	for _, qualify := range []bool{true, false} {
+		o := DefaultScriptOptions()
+		o.SchemaQualify = qualify
+		script, err := NewScripter(l.s.DatabaseRef(l.db), o).ScriptTable(l.ctx, "S s", "M m")
+		if err != nil {
+			t.Fatal(err)
+		}
+		l.exec(l.conn, `SET search_path = "S s"`, `DROP TABLE "S s"."M m"`, script, `RESET search_path`)
+		if got := options(l.conn); got != want {
+			t.Errorf("replayed %s, want %s\n%s", got, want, script)
+		}
+	}
+	replay := func(why, want string) {
+		t.Helper()
+		name := l.db + " " + why
+		l.restore(name, l.scriptDatabase(DefaultScriptOptions(), ObjectScriptOptions{}).String())
+		cfg := l.conn.Config().Copy()
+		cfg.Database = name
+		conn, err := pgx.ConnectConfig(l.ctx, cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer conn.Close(l.ctx)
+		if got := options(conn); got != want {
+			t.Errorf("%s: %q, want %q: the names and no parameters", why, got, want)
+		}
+	}
+	l.exec(l.conn, `CREATE VIEW "S s".v AS SELECT k, v FROM "S s"."M m" GROUP BY k`)
+	replay("view", "I i , mpk ")
+	l.exec(l.conn, `DROP VIEW "S s".v`, `CREATE UNIQUE INDEX top_u ON "S s".top (k, v)`,
+		`CREATE TABLE "S s".low (k integer NOT NULL, v integer, CONSTRAINT low_own UNIQUE (k, v))`,
+		`ALTER TABLE "S s"."M m" ATTACH PARTITION "S s".low FOR VALUES IN (1)`,
+		`ALTER INDEX "S s"."M m_k_v_idx" RENAME TO zu`)
+	replay("own", "I i , mpk , zu ")
+}

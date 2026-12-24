@@ -76,9 +76,11 @@ writes only with options or providers the lab lacks (security labels). Known gap
 - **A column's options** other than `n_distinct` and `n_distinct_inherited`
   are read (`Column.Options`) and not scripted: PostgreSQL has no others, and
   the lab's servers stamp every column with a `pg_attver` of their own.
-- **A partition** is `CREATE TABLE … PARTITION OF … FOR VALUES`: an index its
-  parent's created is lost as its replica identity or CLUSTER ON index (the
-  server names the index anew). When a dependency loop detaches
+- **A partition** is `CREATE TABLE … PARTITION OF … FOR VALUES`. Where it is
+  itself partitioned, storage parameters of its own on an index made with its
+  parent's are lost, with a warning on replay, when a view needs its primary
+  key or a partition below has a constraint of its own on that index: making
+  the index anew (`remakeAttached`) would drop either. When a dependency loop detaches
   its parent's default (`ScriptedDefault`), that `ALTER TABLE`, run after the
   partition is created, sets the partition's too.
 - **Grantors** other than the owner are not restated (`pg_dump` uses SET

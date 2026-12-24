@@ -28,6 +28,8 @@ type tableParts struct {
 	policies    []*Policy
 	rules       []*Rule
 	statistics  []*StatisticsObject
+	// attached is what differs in the indexes made with a parent's, by OID.
+	attached map[OID]attachedChange
 	// sequences are what its columns own (a serial's), which DROP TABLE drops
 	// and a default may call; partitions are every relation DROP TABLE of a
 	// partitioned one drops with it. ScriptTable reads both; a database script
@@ -49,6 +51,9 @@ func (sc *Scripter) readTable(ctx context.Context, schema, name string) (*tableP
 		return nil, err
 	}
 	if p.indexes, err = t.Indexes(ctx); err != nil {
+		return nil, err
+	}
+	if p.attached, err = t.attachedChanges(ctx, p.indexes); err != nil {
 		return nil, err
 	}
 	if err := withIndexParameters(p.constraints, p.indexes); err != nil {
@@ -344,8 +349,19 @@ func (sc *Scripter) tableTail(p *tableParts, name string) []string {
 	if (t.ReplicaIdentity == ReplicaIdentityFull || t.ReplicaIdentity == ReplicaIdentityNothing) && t.Schema != "pg_catalog" {
 		stmts = append(stmts, "ALTER TABLE ONLY "+name+" REPLICA IDENTITY "+t.ReplicaIdentity.String())
 	}
-	stmts = append(stmts, sc.indexStatements(p.indexes, name, t.Kind == RelationPartitionedTable)...)
+	if s := sc.remakeAttached(p, name); s != "" {
+		stmts = append(stmts, s)
+	}
+	var own []*Index
 	for _, i := range p.indexes {
+		if p.madeWithParent(i) {
+			stmts = append(stmts, sc.attachedIndexStatements(p, i, name)...)
+		} else {
+			own = append(own, i)
+		}
+	}
+	stmts = append(stmts, sc.indexStatements(own, name, t.Kind == RelationPartitionedTable)...)
+	for _, i := range own {
 		stmts = append(stmts, indexStatistics(i, o.name(t.Schema, i.Name))...)
 	}
 	stmts = append(stmts, o.relationStatistics(p.statistics, t.Schema)...)
@@ -380,10 +396,8 @@ func (sc *Scripter) tableTail(p *tableParts, name string) []string {
 			stmts = append(stmts, o.comment("CONSTRAINT "+pgsql.QuoteIdent(c.Name)+" ON "+name, c.Comment))
 		}
 	}
-	for _, i := range p.indexes {
-		if i.Parent.Name == "" {
-			stmts = append(stmts, o.comment("INDEX "+o.name(t.Schema, i.Name), i.Comment))
-		}
+	for _, i := range own {
+		stmts = append(stmts, o.comment("INDEX "+o.name(t.Schema, i.Name), i.Comment))
 	}
 	for _, pol := range p.policies {
 		stmts = append(stmts, o.comment("POLICY "+pgsql.QuoteIdent(pol.Name)+" ON "+name, pol.Comment))
@@ -411,7 +425,8 @@ func (sc *Scripter) tableTail(p *tableParts, name string) []string {
 // indexStatements are the CREATE INDEX statements of a relation's indexes
 // that no constraint creates, and CLUSTER ON for the clustered one and
 // REPLICA IDENTITY USING INDEX for the replica identity, a constraint's (a
-// primary key's) included. rel is
+// primary key's) included. One made with a partitioned
+// table's is attachedIndexStatements' to write. rel is
 // the relation's name as the script writes it; partitioned says it is a
 // partitioned table, whose indexes the server renders ON ONLY — created on
 // the parent alone and invalid until each partition's is attached. The
@@ -421,18 +436,23 @@ func (sc *Scripter) tableTail(p *tableParts, name string) []string {
 func (sc *Scripter) indexStatements(indexes []*Index, rel string, partitioned bool) []string {
 	var stmts []string
 	for _, i := range indexes {
-		if i.Parent.Name != "" {
-			continue // the parent's index's: created with it
-		}
 		if i.Constraint == "" { // the constraint's is created with it
 			stmts = append(stmts, sc.indexCreate(i, partitioned))
 		}
-		if i.Clustered {
-			stmts = append(stmts, "ALTER TABLE "+rel+" CLUSTER ON "+pgsql.QuoteIdent(i.Name))
-		}
-		if i.ReplicaIdentity {
-			stmts = append(stmts, "ALTER TABLE ONLY "+rel+" REPLICA IDENTITY USING INDEX "+pgsql.QuoteIdent(i.Name))
-		}
+		stmts = append(stmts, indexMarks(i, rel)...)
+	}
+	return stmts
+}
+
+// indexMarks are CLUSTER ON and REPLICA IDENTITY USING INDEX for the index i of
+// rel that is either.
+func indexMarks(i *Index, rel string) []string {
+	var stmts []string
+	if i.Clustered {
+		stmts = append(stmts, "ALTER TABLE "+rel+" CLUSTER ON "+pgsql.QuoteIdent(i.Name))
+	}
+	if i.ReplicaIdentity {
+		stmts = append(stmts, "ALTER TABLE ONLY "+rel+" REPLICA IDENTITY USING INDEX "+pgsql.QuoteIdent(i.Name))
 	}
 	return stmts
 }
@@ -456,17 +476,19 @@ func dropFailedIndexes(s *scriptText, indexes []*Index, partitioned bool, name f
 // indexStatistics are the statistics targets of the index's expressions, and
 // an exclusion constraint's index's tablespace, which its definition leaves
 // out.
-// iname is its name as the script writes it. A partition's index created with
-// its parent's gets a name of the server's choosing: none for it.
+// iname is its name as the script writes it.
 func indexStatistics(i *Index, iname string) []string {
-	if i.Parent.Name != "" {
-		return nil
-	}
 	var stmts []string
 	if i.Exclusion && i.Tablespace != "" {
 		// Its place in the constraint's definition is before WHERE: moved here.
 		stmts = append(stmts, "ALTER INDEX "+iname+" SET TABLESPACE "+pgsql.QuoteIdent(i.Tablespace))
 	}
+	return append(stmts, columnStatistics(i, iname)...)
+}
+
+// columnStatistics are the statistics targets of the index's expressions.
+func columnStatistics(i *Index, iname string) []string {
+	var stmts []string
 	for _, c := range i.ColumnStatistics {
 		stmts = append(stmts, "ALTER INDEX "+iname+" ALTER COLUMN "+strconv.Itoa(c.Column)+" SET STATISTICS "+strconv.Itoa(c.Target))
 	}

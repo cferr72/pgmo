@@ -342,6 +342,14 @@ type dbScript struct {
 	// triggerStates are the items setting the state of a partition's copy of
 	// a trigger, by the copy.
 	triggerStates map[ObjectAddress]int
+	// indexStates are the items restating what a partition's index, made with
+	// its parent's, has of its own, by that index.
+	indexStates map[ObjectAddress]int
+	// remakes are the items making a partition's indexes anew (remakeAttached),
+	// by its table, and partitionOf is each partition's parent; both by
+	// qualified name.
+	remakes     map[string]indexRemake
+	partitionOf map[string]string
 	// ownedBy is a sequence's OWNED BY item, shells a base type's shell
 	// item, by item.
 	ownedBy, shells map[int]int
@@ -762,8 +770,32 @@ func (b *dbScript) addTable(p *tableParts) {
 		b.part(i, c.Address(), kind, rank, t.Schema, t.Name, c.Name, string(kind)+" "+cname+" on "+qrel,
 			statements(addConstraint(t, rel, c), o.comment("CONSTRAINT "+cname+" ON "+rel, c.Comment)))
 	}
+	if t.IsPartition && len(t.Parents) == 1 {
+		if b.partitionOf == nil {
+			b.partitionOf = map[string]string{}
+		}
+		b.partitionOf[qrel] = t.Parents[0].QualifiedName()
+	}
+	if s := sc.remakeAttached(p, rel); s != "" {
+		b.part(i, ObjectAddress{}, ScriptedIndex, rankIndex, t.Schema, t.Name, "", "indexes of "+qrel, statements(s))
+		r := indexRemake{item: len(b.g.items) - 1}
+		for _, x := range p.indexes {
+			if p.madeWithParent(x) {
+				r.indexes = append(r.indexes, x.Address())
+			}
+		}
+		if b.remakes == nil {
+			b.remakes = map[string]indexRemake{}
+		}
+		b.remakes[qrel] = r
+	}
 	for _, x := range p.indexes {
-		if x.Parent.Name != "" {
+		if p.madeWithParent(x) {
+			if stmts := sc.attachedIndexStatements(p, x, rel); len(stmts) > 0 {
+				b.part(i, ObjectAddress{}, ScriptedIndex, rankIndex, t.Schema, t.Name, x.Name,
+					"index "+pgsql.QualifiedName(t.Schema, x.Name), statements(stmts...))
+				b.setIndexState(x.Address(), len(b.g.items)-1)
+			}
 			continue
 		}
 		if failedIndex(x, t.Kind == RelationPartitionedTable) {
@@ -796,6 +828,49 @@ func (b *dbScript) addTable(p *tableParts) {
 		pname := pgsql.QuoteIdent(pol.Name)
 		b.part(i, pol.Address(), ScriptedPolicy, rankPolicy, t.Schema, t.Name, pol.Name, "policy "+pname+" on "+qrel,
 			statements(policyCreate(pol, rel), o.comment("POLICY "+pname+" ON "+rel, pol.Comment)))
+	}
+}
+
+// indexRemake is an item making indexes anew, and those.
+type indexRemake struct {
+	item    int
+	indexes []ObjectAddress
+}
+
+// setIndexState records i as the item restating what the index at a has of its
+// own.
+func (b *dbScript) setIndexState(a ObjectAddress, i int) {
+	if b.indexStates == nil {
+		b.indexStates = map[ObjectAddress]int{}
+	}
+	b.indexStates[a] = i
+}
+
+// linkAttached orders the items over partitions' indexes: each after what makes
+// the topmost index, and after those making anew the indexes of its table and
+// of the tables above, which take the partitions' along.
+func (b *dbScript) linkAttached() {
+	after := func(i int, table string) {
+		for ; table != ""; table = b.partitionOf[table] {
+			if r, ok := b.remakes[table]; ok {
+				b.g.add(i, r.item, nil)
+			}
+		}
+	}
+	for a, i := range b.indexStates {
+		if maker, _, ok := b.node(a); ok && maker != i {
+			b.g.add(i, maker, nil)
+		}
+		o := b.g.items[i].obj
+		after(i, pgsql.QualifiedName(o.Schema, o.Table))
+	}
+	for table, r := range b.remakes {
+		for _, a := range r.indexes {
+			if maker, _, ok := b.node(a); ok {
+				b.g.add(r.item, maker, nil)
+			}
+		}
+		after(r.item, b.partitionOf[table])
 	}
 }
 
@@ -1118,6 +1193,13 @@ func (b *dbScript) dependOnExtensions(deps []extensionDependency) {
 		if !ok {
 			continue
 		}
+		if i, ok := b.indexStates[x.obj]; ok { // which gives it its name
+			b.g.items[i].after = append(b.g.items[i].after, x.statement)
+			if ext, ok := b.byAddr[x.extension]; ok {
+				b.g.add(i, ext, nil)
+			}
+			continue
+		}
 		kind, rank := ScriptedIndex, rankIndex
 		if x.obj.Catalog == "pg_trigger" {
 			kind, rank = ScriptedTrigger, rankTrigger
@@ -1128,6 +1210,9 @@ func (b *dbScript) dependOnExtensions(deps []extensionDependency) {
 		it.obj.Table = table.Name
 		maker, _, made := b.node(x.obj)
 		i := b.put(ObjectAddress{}, it)
+		if kind == ScriptedIndex {
+			b.setIndexState(x.obj, i)
+		}
 		b.g.add(i, rel, nil)
 		if made && maker != rel {
 			b.g.add(i, maker, nil)
@@ -1221,6 +1306,7 @@ func (b *dbScript) link(edges []orderEdgeRow) error {
 		}
 		b.g.add(e.from, e.to, e.part)
 	}
+	b.linkAttached()
 	// Setting a trigger's state sets it on every partition's copy too, so a
 	// copy's own state follows each of its parents'.
 	for copied, i := range b.triggerStates {

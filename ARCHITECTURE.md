@@ -1674,7 +1674,7 @@ none:
 | `Columns` → `[]*Column` | `pg_attribute` (`attnum > 0`, not dropped) + `pg_attrdef`, `pg_type`, `pg_collation`, `attacl` | `Type` is `format_type(atttypid, atttypmod)` for a `pg_catalog` type and schema-qualified otherwise (the element's schema for an array), whatever the path; `Default` vs `GenerationExpression` split on `attgenerated` (`v`, virtual, 18+); `Collation` only when not the type's own (psql's rule); `StatisticsTarget` `COALESCE(attstattarget, -1)` — the column is `int4` on 15–16 and a nullable `int2` from 17, the same read on both; `IsLocal`/`InheritCount`; `DefaultStorage` (`typstorage`), `Compression`, `Options` (`attoptions`); `IdentitySequence`, the sequence depending on the column (`pg_depend` `i`), its ACL and comment included; `Inherited`, the first parent's column of the name; the column ACL with no default (NULL is none) |
 | `Constraints` → `[]*Constraint` | `pg_constraint` (`contype <> 't'`) | `pg_get_constraintdef`; `conkey`/`confkey` named in key order; `Enforced` is `conenforced` from 18 and `true` before (`colSince`, golden `constraint.sql`); 18's NOT NULL rows (`contype 'n'`) are listed; `Index` for `p`/`u`/`x`; FK actions and match type as `ForeignKeyAction`/`ForeignKeyMatch`, empty for other kinds |
 | `ReferencingForeignKeys` → `[]*Constraint` (`Database.ForeignKeysReferencing(ctx, oids)` for several tables) | `pg_constraint` (`contype = 'f'`, `confrelid = ANY($1)`) | the keys on other tables, and a self-reference; `Constraint.Table` is the one each is on; a referencing partition's copy of its parent's key is left out, a referenced partition's kept; golden `referencing_foreign_keys.sql` |
-| `Indexes` → `[]*Index` | `pg_index` + `pg_class`, `pg_am`, `pg_constraint`, `pg_tablespace`, `pg_inherits` | `pg_get_indexdef` (table always qualified); `KeyColumns`/`IncludedColumns` per column from `pg_get_indexdef(oid, k, true)` over `indnkeyatts`/`indnatts`; `Predicate`; `Valid`; `NullsNotDistinct` (15); `Constraint` it enforces; `Parent`, the partitioned index a partition's is attached to (P5.1); `ColumnStatistics`, the `attstattarget` set on its expressions |
+| `Indexes` → `[]*Index` | `pg_index` + `pg_class`, `pg_am`, `pg_constraint`, `pg_tablespace`, `pg_inherits` | `pg_get_indexdef` (table always qualified); `KeyColumns`/`IncludedColumns` per column from `pg_get_indexdef(oid, k, true)` over `indnkeyatts`/`indnatts`; `Predicate`; `Valid`; `NullsNotDistinct` (15); `Constraint` it enforces; `Parent`, the partitioned index a partition's is attached to (P5.1), and `Root`, the topmost one (`pg_partition_root`); `ColumnStatistics`, the `attstattarget` set on its expressions |
 | `Triggers` → `[]*Trigger` | `pg_trigger` (`NOT tgisinternal`) + `pg_proc` | the trigger family's read keyed by the table's OID (§ Triggers and event triggers) |
 | `Policies` → `[]*Policy` | `pg_policy` | `Schema`/`Table` (the table's), `Command`, `Permissive`, `Roles` in stored order (PUBLIC `""`), `Using`/`WithCheck`; one by name: `Database.PolicyByName(schema, table, name)`, `PolicyRef` (P4.13.4) |
 | `Rules` → `[]*Rule` (`rule.go`, P5.2) | `pg_rewrite` (`ev_type <> '1'`: a view's `_RETURN` rule is its definition) | `Event` (`RuleEvent`), `Instead`, `Enabled` in a trigger's codes (`TriggerEnabled`), `Definition` = `pg_get_ruledef` (relation always qualified, `;` included), the relation's `Origin`; also `View.Rules`; one by name: `Database.RuleByName(schema, table, name)`, `RuleRef` |
@@ -2646,6 +2646,19 @@ only (`ErrInvalidRequest` for another verb, nothing sent).
 - **DEPENDS ON EXTENSION** (`extensionDependencies`, deptype `x`) follows the
   item creating its object (`dbItem.after`); a constraint's index and a
   partition's copy of a trigger get an item (`dependOnExtensions`).
+- **A partition's index made with its parent's** (`scripter_attached_index.go`)
+  has no CREATE. What it has of its own — name, tablespace, storage parameters,
+  statistics targets, comments, replica identity, CLUSTER ON — is an item
+  (`indexStates`) after what makes the topmost index; nothing for one as the
+  server makes it, its default name (`defaultIndexName`) included. The item
+  opens with a DO block (`renameAttached`) that finds the index by the topmost
+  one's name (`Index.Root`) and gives it its own, swapping with an index the
+  server gave that name; plain statements follow. `ScriptTable` writes the same.
+  `attachedChanges` reads the settings of the indexes above, to write only what
+  differs. The server refuses storage parameters on a partitioned index once
+  made, so a partitioned partition with its own gets a DO block first
+  (`remakeAttached`, `dbScript.remakes`): DETACH, its indexes made anew, ATTACH,
+  before the items of the partitions below (`linkAttached`).
 - **Edges** (`readOrderGraph`): every `pg_depend` row between objects ≥
   16384, plus each part's relation or domain (`pg_attrdef`,
   `pg_constraint`, `pg_index`, `pg_trigger`, `pg_rewrite`, `pg_policy`,

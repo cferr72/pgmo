@@ -459,6 +459,7 @@ var sweepReaders = map[string]string{
 	"Database.describeObjects":       "Scripter.ScriptDatabaseObjects",
 	"Database.extensionDependencies": "Scripter.ScriptDatabaseObjects",
 	"Database.ownedSequences":        "Scripter.ScriptTable",
+	"Table.attachedChanges":          "Scripter.ScriptTable",
 	"Database.unscriptedObjects":     "Scripter.ScriptDatabaseObjects",
 	"Database.startingACLs":          "Scripter.ScriptDatabaseObjects",
 	"Scripter.dmlRelation":           "Scripter.ScriptSelect",

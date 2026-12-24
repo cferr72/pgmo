@@ -85,6 +85,10 @@ type Index struct {
 	// partition's own index for its parent's (pg_inherits), created and
 	// dropped with it; zero for none.
 	Parent ObjectName
+
+	// Root is the topmost partitioned index above this one: Parent, or where
+	// that is attached to another, the one the chain ends in; zero for none.
+	Root ObjectName
 }
 
 // IndexColumnStatistics is ALTER INDEX … ALTER COLUMN n SET STATISTICS on one
@@ -113,7 +117,8 @@ var indexesQuery = `SELECT i.indexrelid, ic.relname::pg_catalog.text, pg_catalog
 	ic.reloptions,
 	COALESCE(pg_catalog.obj_description(i.indexrelid, 'pg_class'), ''),
 	COALESCE(pn.nspname::pg_catalog.text, ''), COALESCE(pc.relname::pg_catalog.text, ''),
-	st.columns, st.targets, i.indisreplident
+	st.columns, st.targets, i.indisreplident,
+	COALESCE(rn.nspname::pg_catalog.text, ''), COALESCE(rc.relname::pg_catalog.text, '')
 FROM pg_catalog.pg_index i
 JOIN pg_catalog.pg_class ic ON ic.oid = i.indexrelid
 JOIN pg_catalog.pg_am am ON am.oid = ic.relam
@@ -123,6 +128,8 @@ LEFT JOIN pg_catalog.pg_tablespace ts ON ts.oid = ic.reltablespace
 LEFT JOIN pg_catalog.pg_inherits ih ON ih.inhrelid = i.indexrelid
 LEFT JOIN pg_catalog.pg_class pc ON pc.oid = ih.inhparent
 LEFT JOIN pg_catalog.pg_namespace pn ON pn.oid = pc.relnamespace
+LEFT JOIN pg_catalog.pg_class rc ON ih.inhrelid IS NOT NULL AND rc.oid = pg_catalog.pg_partition_root(i.indexrelid)
+LEFT JOIN pg_catalog.pg_namespace rn ON rn.oid = rc.relnamespace
 LEFT JOIN LATERAL (SELECT pg_catalog.array_agg(ia.attnum::integer ORDER BY ia.attnum) AS columns,
 		pg_catalog.array_agg(ia.attstattarget::integer ORDER BY ia.attnum) AS targets
 	FROM pg_catalog.pg_attribute ia
@@ -138,7 +145,8 @@ func scanIndex(scan func(...any) error) (*Index, error) {
 	if err := scan(&x.OID, &x.Name, &x.Definition, &x.Method,
 		&x.Unique, &x.Primary, &x.Exclusion, &x.NullsNotDistinct, &x.Clustered, &x.Valid,
 		&x.KeyColumns, &x.IncludedColumns, &x.Predicate, &x.Constraint, &x.Tablespace,
-		&options, &x.Comment, &x.Parent.Schema, &x.Parent.Name, &columns, &targets, &x.ReplicaIdentity); err != nil {
+		&options, &x.Comment, &x.Parent.Schema, &x.Parent.Name, &columns, &targets, &x.ReplicaIdentity,
+		&x.Root.Schema, &x.Root.Name); err != nil {
 		return nil, err
 	}
 	if len(x.IncludedColumns) == 0 {
