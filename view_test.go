@@ -20,7 +20,7 @@ var (
 		pgtype.TextOID, pgtype.TextOID, pgtype.BoolOID, pgtype.BoolOID, pgtype.TextArrayOID, pgtype.BoolOID},
 		append(aclTypes, pgtype.TextOID)...)
 	matviewTypes = append([]uint32{pgtype.OIDOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.BoolOID, pgtype.TextOID,
-		pgtype.TextOID, pgtype.BoolOID, pgtype.TextOID, pgtype.TextArrayOID, pgtype.Int8OID, pgtype.TextOID, pgtype.BoolOID},
+		pgtype.TextOID, pgtype.BoolOID, pgtype.BoolOID, pgtype.TextOID, pgtype.TextArrayOID, pgtype.Int8OID, pgtype.TextOID, pgtype.BoolOID},
 		append(aclTypes, pgtype.TextOID)...)
 )
 
@@ -32,7 +32,7 @@ var (
 		[]string{"own", ""}, []string{"own", "own"}, []string{"SELECT", "SELECT"}, []bool{true, false},
 		"the names"}
 	rowMatview = []any{uint32(32001), "app", "totals", "own", true, "",
-		" SELECT count(*) AS n\n   FROM app.t;", false, "fast", []string{"fillfactor=70", "toast.autovacuum_enabled=false"},
+		" SELECT count(*) AS n\n   FROM app.t;", false, true, "fast", []string{"fillfactor=70", "toast.autovacuum_enabled=false"},
 		int64(42), "columnar", false,
 		[]string{"B b"}, []string{"own"}, []string{"SELECT"}, []bool{false},
 		"the totals"}
@@ -89,7 +89,7 @@ func TestViewByNameFillsEveryField(t *testing.T) {
 	}
 	wantMatview := pgmo.MaterializedView{
 		Origin: pgmo.Origin{IsSystem: true}, OID: 32001, Schema: "app", Name: "totals", Owner: "own",
-		Definition: " SELECT count(*) AS n\n   FROM app.t;", AccessMethod: "columnar", Tablespace: "fast",
+		Definition: " SELECT count(*) AS n\n   FROM app.t;", ConcurrentKey: true, AccessMethod: "columnar", Tablespace: "fast",
 		Options:     []pgmo.ParameterSetting{{Name: "fillfactor", Value: "70"}, {Name: "toast.autovacuum_enabled", Value: "false"}},
 		RowEstimate: 42,
 		Privileges:  []pgmo.PrivilegeGrant{{Grantee: "B b", Grantor: "own", Privilege: pgmo.PrivilegeSelect}},
@@ -103,8 +103,8 @@ func TestViewByNameFillsEveryField(t *testing.T) {
 	if n := reflect.TypeFor[pgmo.View]().NumField(); n != 14 {
 		t.Errorf("View has %d fields; this test checks 14 — add the new one", n)
 	}
-	if n := reflect.TypeFor[pgmo.MaterializedView]().NumField(); n != 15 {
-		t.Errorf("MaterializedView has %d fields; this test checks 15 — add the new one", n)
+	if n := reflect.TypeFor[pgmo.MaterializedView]().NumField(); n != 16 {
+		t.Errorf("MaterializedView has %d fields; this test checks 16 — add the new one", n)
 	}
 	if n := len(f.Queries()); n != 1 {
 		t.Errorf("%d statements on the Server's own database, want 1: the view reads went to appdb", n)
@@ -166,7 +166,7 @@ func TestViewsFiltered(t *testing.T) {
 				return err == nil && len(vs) == 1 && vs[0].Options == nil && vs[0].Privileges == nil && vs[0].PrivilegesDefault &&
 					vs[0].CheckOption == pgmo.CheckOptionNone, err
 			}},
-		{"m", matviewTypes, []any{uint32(32002), "app", "Names", "own", false, "", " SELECT 1;", true, "", []string{}, int64(-1), "heap", true,
+		{"m", matviewTypes, []any{uint32(32002), "app", "Names", "own", false, "", " SELECT 1;", true, false, "", []string{}, int64(-1), "heap", true,
 			nil, nil, nil, nil, ""},
 			func(ctx context.Context, d *pgmo.Database) (bool, error) {
 				ms, err := d.MaterializedViews(ctx, filter)

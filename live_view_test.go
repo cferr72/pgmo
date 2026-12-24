@@ -209,12 +209,12 @@ func TestLiveViews(t *testing.T) {
 		return m
 	}
 	m1 := mat("m1")
-	if m1.Populated || m1.AccessMethod != "heap" || m1.RowEstimate != -1 || m1.Tablespace != "" || !m1.PrivilegesDefault ||
+	if m1.Populated || m1.ConcurrentKey || m1.AccessMethod != "heap" || m1.RowEstimate != -1 || m1.Tablespace != "" || !m1.PrivilegesDefault ||
 		!reflect.DeepEqual(m1.Options, []ParameterSetting{{"fillfactor", "70"}, {"toast.autovacuum_enabled", "false"}}) {
 		t.Errorf("app.m1 = %+v: want unpopulated, never analyzed, with its own and its TOAST table's parameters", m1)
 	}
 	m2 := mat("m2")
-	if !m2.Populated || m2.RowEstimate != 50 || m2.Options != nil || m2.PrivilegesDefault || m2.Comment != "the totals" ||
+	if !m2.Populated || !m2.ConcurrentKey || m2.RowEstimate != 50 || m2.Options != nil || m2.PrivilegesDefault || m2.Comment != "the totals" ||
 		!strings.Contains(m2.Definition, "FROM app.t") ||
 		!slices.ContainsFunc(m2.Privileges, func(g PrivilegeGrant) bool { return g.Grantee == b && g.Privilege == PrivilegeSelect }) {
 		t.Errorf("app.m2 = %+v: want populated, 50 rows, SELECT granted, commented", m2)

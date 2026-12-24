@@ -135,6 +135,11 @@ type MaterializedView struct {
 	// NO DATA, when reading it is an error until it is refreshed.
 	Populated bool
 
+	// ConcurrentKey reports that the view has the index REFRESH …
+	// CONCURRENTLY needs: unique, valid, not partial, not deferrable, over
+	// plain columns. That refresh needs Populated as well.
+	ConcurrentKey bool
+
 	// AccessMethod is the table access method's name (relam: heap, or an
 	// extension's).
 	AccessMethod string
@@ -217,6 +222,8 @@ WHERE c.relkind = 'v'`
 // from, ending in its WHERE on the kind; scanMaterializedView reads its row.
 var materializedViewSelect = relationHead + `
 	c.relispopulated,
+	EXISTS (SELECT FROM pg_catalog.pg_index i WHERE i.indrelid = c.oid AND i.indisunique AND i.indimmediate
+		AND i.indisvalid AND i.indpred IS NULL AND 0 <> ALL (i.indkey::pg_catalog.int2[])),
 	COALESCE(ts.spcname::pg_catalog.text, ''),
 	` + relationOptions + `,
 	c.reltuples::bigint, COALESCE(am.amname::pg_catalog.text, ''),` + relationTail + `
@@ -255,7 +262,7 @@ func scanMaterializedView(d *Database, scan func(...any) error) (*MaterializedVi
 	var acl privilegeArrays
 	dest := []any{&m.OID, &m.Schema, &m.Name, &m.Owner}
 	dest = append(dest, scanOrigin(&m.Origin)...)
-	dest = append(dest, &m.Definition, &m.Populated, &m.Tablespace, &options, &m.RowEstimate, &m.AccessMethod, &m.PrivilegesDefault)
+	dest = append(dest, &m.Definition, &m.Populated, &m.ConcurrentKey, &m.Tablespace, &options, &m.RowEstimate, &m.AccessMethod, &m.PrivilegesDefault)
 	dest = append(dest, acl.dest()...)
 	dest = append(dest, &m.Comment)
 	if err := scan(dest...); err != nil {
