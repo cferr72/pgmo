@@ -89,3 +89,84 @@ func TestLiveScriptPartitionedTrigger(t *testing.T) {
 		t.Errorf("other:\n%s", s)
 	}
 }
+
+// TestLiveScriptTriggerCopyComments: every script making a partition's copy
+// of its parent's trigger again, the trigger's own, the partition's and the
+// database's, leaves the copy its comment.
+func TestLiveScriptTriggerCopyComments(t *testing.T) {
+	l := newLiveScripter(t)
+	l.exec(l.conn,
+		`CREATE FUNCTION public.f() RETURNS trigger LANGUAGE plpgsql AS $$BEGIN RETURN NULL; END$$`,
+		`CREATE SCHEMA "A a"`, // sorts before its parent's
+		`CREATE FOREIGN DATA WRAPPER w`,
+		`CREATE SERVER srv FOREIGN DATA WRAPPER w`,
+		`CREATE TABLE public.p (k integer) PARTITION BY LIST (k)`,
+		`CREATE TABLE public.mid PARTITION OF public.p FOR VALUES IN (1, 2) PARTITION BY LIST (k)`,
+		`CREATE TABLE "A a"."L l" PARTITION OF public.mid FOR VALUES IN (1)`,
+		`CREATE TABLE public.state PARTITION OF public.p FOR VALUES IN (3)`,
+		`CREATE TABLE public.plain PARTITION OF public.p FOR VALUES IN (4)`,
+		`CREATE FOREIGN TABLE public.ft PARTITION OF public.p FOR VALUES IN (5) SERVER srv`,
+		`CREATE TRIGGER "T t" AFTER INSERT ON public.p FOR EACH ROW EXECUTE FUNCTION public.f()`,
+		`ALTER TABLE public.state DISABLE TRIGGER "T t"`,
+		`COMMENT ON TRIGGER "T t" ON public.p IS 'root'`,
+		`COMMENT ON TRIGGER "T t" ON "A a"."L l" IS 'it''s deep'`,
+		`COMMENT ON TRIGGER "T t" ON public.state IS 'disabled'`,
+		`COMMENT ON TRIGGER "T t" ON public.ft IS 'foreign'`)
+	triggers := func() []string {
+		t.Helper()
+		rows, err := l.conn.Query(l.ctx, `SELECT pg_catalog.format('%s.%I %s %s', c.relnamespace::pg_catalog.regnamespace::pg_catalog.text,
+				c.relname, tg.tgenabled, pg_catalog.obj_description(tg.oid, 'pg_trigger'))
+			FROM pg_catalog.pg_trigger tg JOIN pg_catalog.pg_class c ON c.oid = tg.tgrelid
+			WHERE NOT tg.tgisinternal ORDER BY 1`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	want := triggers()
+	check := func(name, script string, err error) {
+		t.Helper()
+		if err != nil {
+			t.Fatalf("%s: %v", name, err)
+		}
+		if _, err := l.conn.Exec(l.ctx, script); err != nil {
+			t.Fatalf("%s: %v\n%s", name, err, script)
+		}
+		if got := triggers(); !slices.Equal(got, want) {
+			t.Errorf("%s:\ngot  %q\nwant %q\n%s", name, got, want, script)
+		}
+	}
+	scripter := func(verb ScriptVerb) *Scripter {
+		o := DefaultScriptOptions()
+		o.Verb = verb
+		return NewScripter(l.s.DatabaseRef(l.db), o)
+	}
+	for _, verb := range []ScriptVerb{ScriptAlter, ScriptDropAndCreate} {
+		s, err := scripter(verb).ScriptTrigger(l.ctx, "public", "p", "T t")
+		check("trigger, "+verb.String(), s, err)
+	}
+	again := scripter(ScriptDropAndCreate)
+	s, err := again.ScriptTable(l.ctx, "A a", "L l")
+	check("partition", s, err)
+	s, err = again.ScriptTable(l.ctx, "public", "state")
+	check("disabled partition", s, err)
+	s, err = again.ScriptForeignTable(l.ctx, "public", "ft")
+	check("foreign partition", s, err)
+
+	if s, err = scripter(ScriptDrop).ScriptTrigger(l.ctx, "public", "p", "T t"); err != nil || strings.Contains(s, "COMMENT") {
+		t.Errorf("DROP: %v\n%s", err, s)
+	}
+	o := DefaultScriptOptions()
+	o.IncludeComments = false
+	if s, err = NewScripter(l.s.DatabaseRef(l.db), o).ScriptTrigger(l.ctx, "public", "p", "T t"); err != nil || strings.Contains(s, "COMMENT") {
+		t.Errorf("without comments: %v\n%s", err, s)
+	}
+
+	r := l.scriptDatabase(DefaultScriptOptions(), ObjectScriptOptions{})
+	l.recreate()
+	check("database", r.String(), nil)
+}

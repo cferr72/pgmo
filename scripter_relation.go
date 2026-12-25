@@ -64,6 +64,11 @@ func (sc *Scripter) readTable(ctx context.Context, schema, name string) (*tableP
 	if err := withIndexParameters(p.constraints, p.indexes); err != nil {
 		return nil, err
 	}
+	if sc.opts.IncludeComments {
+		if err := t.dropRenamedKeyComments(ctx, p.constraints); err != nil {
+			return nil, err
+		}
+	}
 	if p.triggers, err = t.Triggers(ctx); err != nil {
 		return nil, err
 	}
@@ -151,11 +156,7 @@ func (sc *Scripter) tableScript(p *tableParts) (string, error) {
 	}
 	op := "script table " + pgsql.QualifiedName(t.Schema, t.Name)
 	script, err := o.script(op, o.drop("TABLE", name), func(s *scriptText) error {
-		made := p
-		attach := p.reordered() || p.keyAttached()
-		if attach {
-			made = p.standalone()
-		}
+		made, attach := p.made()
 		create, err := sc.createTable(made, name)
 		if err != nil {
 			return wrapScript(op, err)
@@ -218,14 +219,6 @@ func (p *tableParts) repeatsKey(c *Constraint) bool {
 	return false
 }
 
-// writtenNotNull reports c a NOT NULL constraint that p's CREATE writes though
-// the column inherits it (columnNotNull).
-func (p *tableParts) writtenNotNull(c *Constraint) bool {
-	return c.Kind == ConstraintNotNull && c.Validated && slices.ContainsFunc(p.columns, func(x *Column) bool {
-		return len(c.Columns) == 1 && x.Name == c.Columns[0] && differsFromInherited(x, c)
-	})
-}
-
 // reordered reports a partition whose columns are in another order than its
 // parent's. PARTITION OF gives it the parent's, which would change what an
 // INSERT without a column list and SELECT * mean, so it is made as a table of
@@ -256,6 +249,14 @@ func reorderedColumns(columns []*Column) bool {
 		last = c.Inherited.Number
 	}
 	return false
+}
+
+// made is p as its CREATE TABLE writes it, and whether ATTACH PARTITION follows.
+func (p *tableParts) made() (*tableParts, bool) {
+	if p.reordered() || p.keyAttached() {
+		return p.standalone(), true
+	}
+	return p, false
 }
 
 // standalone is p as the table to attach: no parent, and every column and CHECK
@@ -541,7 +542,7 @@ func (sc *Scripter) tableTail(p *tableParts, name string) []string {
 	seqComments, seqPrivileges := sc.identityStatements(p.columns, t.Persistence, t.Owner, seqName)
 	stmts = append(stmts, seqComments...)
 	for _, c := range p.constraints {
-		if c.IsLocal || p.writtenNotNull(c) {
+		if c.IsLocal || writtenNotNull(p.columns, c) || inheritedComment(p.columns, c) {
 			stmts = append(stmts, o.comment("CONSTRAINT "+pgsql.QuoteIdent(c.Name)+" ON "+name, c.Comment))
 		}
 	}
@@ -552,9 +553,7 @@ func (sc *Scripter) tableTail(p *tableParts, name string) []string {
 		stmts = append(stmts, o.comment("POLICY "+pgsql.QuoteIdent(pol.Name)+" ON "+name, pol.Comment))
 	}
 	for _, tr := range p.triggers {
-		if !tr.Inherited {
-			stmts = append(stmts, o.comment("TRIGGER "+pgsql.QuoteIdent(tr.Name)+" ON "+name, tr.Comment))
-		}
+		stmts = append(stmts, o.comment("TRIGGER "+pgsql.QuoteIdent(tr.Name)+" ON "+name, tr.Comment))
 	}
 	for _, r := range p.rules {
 		stmts = append(stmts, o.comment("RULE "+pgsql.QuoteIdent(r.Name)+" ON "+name, r.Comment))
@@ -773,12 +772,16 @@ func (sc *Scripter) ScriptIndex(ctx context.Context, schema, table, name string)
 // ALTER TABLE … ADD CONSTRAINT with the server's definition (an index it
 // creates comes with it), and its comment; DROP is ALTER TABLE … DROP
 // CONSTRAINT. Inheritance children take a CHECK or NOT NULL constraint with
-// the table, and lose it with it. A constraint the table inherits is its
-// parent's: ErrInvalidRequest.
+// the table, and lose it with it, as partitions do a foreign key: the comments
+// of their copies follow. DROP and CREATE of a partitioned table's foreign key
+// leaves partitions the keys of their own like it (keepPartitionKeys). A
+// constraint the table inherits is its parent's: ErrInvalidRequest.
 func (sc *Scripter) ScriptConstraint(ctx context.Context, schema, table, name string) (string, error) {
 	type found struct {
 		table      *Table
 		constraint *Constraint
+		copies     []*Constraint
+		own        []*Constraint // partitions' foreign keys like it
 	}
 	op := "script constraint " + pgsql.QuoteIdent(name) + " on " + pgsql.QualifiedName(schema, table)
 	return scriptOf(ctx, sc.in(schema), func(ctx context.Context) (found, error) {
@@ -799,7 +802,16 @@ func (sc *Scripter) ScriptConstraint(ctx context.Context, schema, table, name st
 		}
 		for _, c := range cs {
 			if c.Name == name {
-				return found{t, c}, nil
+				f := found{table: t, constraint: c}
+				if c.IsLocal && sc.opts.Verb != ScriptDrop && sc.opts.IncludeComments {
+					if f.copies, err = t.constraintCopyComments(ctx, c); err != nil {
+						return found{}, err
+					}
+				}
+				if c.IsLocal && sc.opts.Verb == ScriptDropAndCreate {
+					f.own, err = t.partitionForeignKeys(ctx, c)
+				}
+				return f, err
 			}
 		}
 		return found{}, notFoundf("pgmo: %s: no such constraint", op)
@@ -809,9 +821,14 @@ func (sc *Scripter) ScriptConstraint(ctx context.Context, schema, table, name st
 			return "", invalidf("pgmo: %s: the constraint is inherited; script the parent's", op)
 		}
 		tname := o.name(schema, table)
-		return o.script(op, o.dropConstraint(f.table, tname, c), func(s *scriptText) error {
+		before, after := o.keepPartitionKeys(schema, f.own)
+		return o.scriptDrops(op, append(before, o.dropConstraint(f.table, tname, c)), func(s *scriptText) error {
 			s.add(addConstraint(f.table, tname, c))
+			s.add(after...)
 			s.add(o.comment("CONSTRAINT "+pgsql.QuoteIdent(c.Name)+" ON "+tname, c.Comment))
+			for _, x := range f.copies {
+				s.add(o.comment("CONSTRAINT "+pgsql.QuoteIdent(x.Name)+" ON "+o.nameIn(schema, x.Table.Schema, x.Table.Name), x.Comment))
+			}
 			return nil
 		})
 	})
@@ -871,8 +888,9 @@ func triggerState(t *Trigger, rel string) string {
 // ScriptTrigger scripts the trigger name on the table, view or foreign
 // table schema.table: the server's CREATE TRIGGER (OR REPLACE under
 // ScriptAlter, but for a constraint trigger), its enabled state, that of each
-// partition's copy of it whose state is not its parent's, and its comment. A
-// partition's copy of its parent's trigger is the parent's: ErrInvalidRequest.
+// partition's copy of it whose state is not its parent's, its comment and its
+// copies'. A partition's copy of its parent's trigger is the parent's:
+// ErrInvalidRequest.
 func (sc *Scripter) ScriptTrigger(ctx context.Context, schema, table, name string) (string, error) {
 	op := "script trigger " + pgsql.QuoteIdent(name) + " on " + pgsql.QualifiedName(schema, table)
 	type parts struct {
@@ -905,6 +923,9 @@ func (sc *Scripter) ScriptTrigger(ctx context.Context, schema, table, name strin
 				s.add(inheritedTriggerState(c, o.nameIn(t.Schema, c.Schema, c.Table)))
 			}
 			s.add(o.comment("TRIGGER "+pgsql.QuoteIdent(t.Name)+" ON "+rel, t.Comment))
+			for _, c := range p.copies {
+				s.add(o.comment("TRIGGER "+pgsql.QuoteIdent(c.Name)+" ON "+o.nameIn(t.Schema, c.Schema, c.Table), c.Comment))
+			}
 			return nil
 		})
 	})
@@ -1337,14 +1358,12 @@ func (sc *Scripter) foreignTableScript(p *foreignTableParts) (string, error) {
 		seqComments, seqPrivileges := sc.identityStatements(columns, PersistencePermanent, f.Owner, seqName)
 		s.add(seqComments...)
 		for _, c := range constraints {
-			if c.IsLocal {
+			if c.IsLocal || writtenNotNull(columns, c) || inheritedComment(columns, c) {
 				s.add(o.comment("CONSTRAINT "+pgsql.QuoteIdent(c.Name)+" ON "+fname, c.Comment))
 			}
 		}
 		for _, t := range p.triggers {
-			if !t.Inherited {
-				s.add(o.comment("TRIGGER "+pgsql.QuoteIdent(t.Name)+" ON "+fname, t.Comment))
-			}
+			s.add(o.comment("TRIGGER "+pgsql.QuoteIdent(t.Name)+" ON "+fname, t.Comment))
 		}
 		s.add(o.relationStatisticsTail(p.statistics, f.Schema)...)
 		s.add(o.privileges("TABLE "+fname, SecurableTable, f.Owner, f.Privileges, f.PrivilegesDefault, sc.db.server.version)...)

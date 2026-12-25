@@ -472,6 +472,11 @@ func (g *orderGraph) repair(detach detacher, push func(int)) []string {
 			if g.items[t].awaited {
 				g.awaitDetached(t, n)
 			}
+			for _, d := range g.dependents[t] {
+				if g.items[d].awaits && g.needs[d][t] != nil {
+					g.add(d, n, nil)
+				}
+			}
 			if len(g.needs[t]) == 0 {
 				push(t)
 			}

@@ -301,6 +301,9 @@ type dbItem struct {
 	// materialized view would be filled from the dummy. An operator family's:
 	// an exclusion constraint needs its operator to be in the family.
 	awaited bool
+	// awaits reports that this item is to follow the detached parts of each
+	// item it needs, awaited or not. Nothing may need it.
+	awaits bool
 	// unscripted are objects after initdb the item needs which no item
 	// creates (a subscription): it is a note.
 	unscripted []ObjectAddress
@@ -354,8 +357,8 @@ type dbScript struct {
 	byAddr map[ObjectAddress]int
 	owner  map[ObjectAddress]ObjectAddress
 	parts  map[ObjectAddress]orderPartRow
-	// triggerStates are the items setting the state of a partition's copy of
-	// a trigger, by the copy.
+	// triggerStates are the items setting the state and the comment of a
+	// partition's copy of a trigger, by the copy.
 	triggerStates map[ObjectAddress]int
 	// indexStates are the items restating what a partition's index, made with
 	// its parent's, has of its own, by that index.
@@ -365,9 +368,16 @@ type dbScript struct {
 	// qualified name.
 	remakes     map[string]indexRemake
 	partitionOf map[string]string
+	// lineages are the tables and foreign tables, by qualified name, and
+	// inherited the items commenting on a constraint one takes from a parent.
+	lineages  map[string]*lineage
+	inherited []inheritedItem
 	// ownedBy is a sequence's OWNED BY item, shells a base type's shell
 	// item, by item.
 	ownedBy, shells map[int]int
+	// foreignKeys are the items adding each table's own foreign keys, by the
+	// table's qualified name.
+	foreignKeys map[string][]foreignKeyItem
 }
 
 func (b *dbScript) want(k ScriptedKind) bool {
@@ -801,11 +811,17 @@ func (b *dbScript) addTable(p *tableParts) {
 	rel := o.name(t.Schema, t.Name)
 	qrel := pgsql.QualifiedName(t.Schema, t.Name)
 	ti := &tableItem{parts: p, rel: rel}
+	made, _ := ti.own().made()
+	comments := inheritedComments(made.columns, made.constraints)
+	bare := *p
+	bare.constraints = withoutComments(p.constraints, comments)
+	ti.parts = &bare
 	it := item(ScriptedTable, rankTable, t.Schema, t.Name, t.Name, "table "+qrel, func() (string, error) {
 		return sc.tableScript(ti.own())
 	})
 	it.table = ti
 	i := b.put(t.Address(), it)
+	line := b.addLineage(i, t.Schema, t.Name, t.Parents)
 	for _, c := range p.constraints {
 		if !separateConstraint(c) {
 			continue
@@ -813,11 +829,17 @@ func (b *dbScript) addTable(p *tableParts) {
 		kind, rank := ScriptedConstraint, rankConstraint
 		if c.Kind == ConstraintForeignKey {
 			kind, rank = ScriptedForeignKey, rankForeignKey
+			if b.foreignKeys == nil {
+				b.foreignKeys = map[string][]foreignKeyItem{}
+			}
+			b.foreignKeys[qrel] = append(b.foreignKeys[qrel], foreignKeyItem{len(b.g.items), c}) // the part added next
 		}
 		cname := pgsql.QuoteIdent(c.Name)
 		b.part(i, c.Address(), kind, rank, t.Schema, t.Name, c.Name, string(kind)+" "+cname+" on "+qrel,
 			statements(addConstraint(t, rel, c), o.comment("CONSTRAINT "+cname+" ON "+rel, c.Comment)))
+		line.added = append(line.added, addedConstraint{c, len(b.g.items) - 1})
 	}
+	b.addInheritedComments(i, t.Schema, t.Name, rel, comments)
 	if t.IsPartition && len(t.Parents) == 1 {
 		if b.partitionOf == nil {
 			b.partitionOf = map[string]string{}
@@ -940,15 +962,17 @@ func (b *dbScript) addStatistics(rel int, schema, table string, stats []*Statist
 }
 
 // addTriggers adds an item for each trigger on the relation item rel; for a
-// partition's copy of its parent's, only one setting a state of its own.
+// partition's copy of its parent's, only one setting a state of its own or a
+// comment.
 func (b *dbScript) addTriggers(rel int, schema, table, relName string, triggers []*Trigger) {
 	o := b.sc.opts
 	for _, tr := range triggers {
 		tname := pgsql.QuoteIdent(tr.Name)
+		comment := o.comment("TRIGGER "+tname+" ON "+relName, tr.Comment)
 		if tr.Inherited {
-			if state := inheritedTriggerState(tr, relName); state != "" {
+			if state := inheritedTriggerState(tr, relName); state != "" || comment != "" {
 				b.part(rel, ObjectAddress{}, ScriptedTrigger, rankTrigger, schema, table, tr.Name,
-					"trigger "+tname+" on "+pgsql.QualifiedName(schema, table), statements(state))
+					"trigger "+tname+" on "+pgsql.QualifiedName(schema, table), statements(state, comment))
 				if b.triggerStates == nil {
 					b.triggerStates = map[ObjectAddress]int{}
 				}
@@ -958,7 +982,7 @@ func (b *dbScript) addTriggers(rel int, schema, table, relName string, triggers 
 		}
 		b.part(rel, tr.Address(), ScriptedTrigger, rankTrigger, schema, table, tr.Name,
 			"trigger "+tname+" on "+pgsql.QualifiedName(schema, table),
-			statements(append(b.sc.triggerStatements(tr, relName, false), o.comment("TRIGGER "+tname+" ON "+relName, tr.Comment))...))
+			statements(append(b.sc.triggerStatements(tr, relName, false), comment)...))
 	}
 }
 
@@ -1166,9 +1190,17 @@ func (b *dbScript) collectForeignData() error {
 		}
 		own := *p
 		own.triggers, own.statistics = nil, nil
+		columns, constraints := p.columns, p.constraints
+		if f.IsPartition && len(f.Parents) == 1 && reorderedColumns(columns) { // as foreignTableScript's
+			columns, constraints = standaloneParts(columns, constraints)
+		}
+		comments := inheritedComments(columns, constraints)
+		own.constraints = withoutComments(p.constraints, comments)
 		i := b.put(f.Address(), item(ScriptedForeignTable, rankTable+1, f.Schema, f.Name, f.Name,
 			"foreign table "+pgsql.QualifiedName(f.Schema, f.Name),
 			func() (string, error) { return sc.foreignTableScript(&own) }))
+		b.addLineage(i, f.Schema, f.Name, f.Parents)
+		b.addInheritedComments(i, f.Schema, f.Name, sc.opts.name(f.Schema, f.Name), comments)
 		b.addStatistics(i, f.Schema, f.Name, p.statistics)
 		b.addTriggers(i, f.Schema, f.Name, sc.opts.name(f.Schema, f.Name), p.triggers)
 	}
@@ -1369,6 +1401,7 @@ func (b *dbScript) link(edges []orderEdgeRow) error {
 		b.g.add(e.from, e.to, e.part)
 	}
 	b.linkAttached()
+	b.linkInheritedComments()
 	// Setting a trigger's state sets it on every partition's copy too, so a
 	// copy's own state follows each of its parents'.
 	for copied, i := range b.triggerStates {
@@ -1380,6 +1413,7 @@ func (b *dbScript) link(edges []orderEdgeRow) error {
 			}
 		}
 	}
+	b.linkPartitionKeys()
 	return nil
 }
 

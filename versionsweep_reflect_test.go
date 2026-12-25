@@ -477,14 +477,17 @@ var sweepReaders = map[string]string{
 	"Database.readExtensionDependencies": "Scripter.ScriptDatabaseObjects",
 	"Database.ownedSequences":            "Scripter.ScriptTable",
 	"Table.attachedChanges":              "Scripter.ScriptTable",
+	"Table.dropRenamedKeyComments":       "Scripter.ScriptTable",
 	"Table.publications":                 "Scripter.ScriptTable",
-	"Table.subscriptions":                "Scripter.ScriptTable",
+	"Table.constraintCopyComments":       "Scripter.ScriptConstraint",
+	"Table.partitionForeignKeys":         "Scripter.ScriptConstraint",
 	"Trigger.copyStates":                 "Scripter.ScriptTrigger",
 	"Function.constructedType":           "Scripter.ScriptFunction",
 	"Database.unscriptedObjects":         "Scripter.ScriptDatabaseObjects",
 	"Database.startingACLs":              "Scripter.ScriptDatabaseObjects",
 	"Scripter.dmlRelation":               "Scripter.ScriptSelect",
 	"Server.DependentDatabases":          "Server.DependentDatabases",
+	"Table.subscriptions":                "Scripter.ScriptTable",
 	// A role's privileges: both forms share one reader.
 	"readRolePrivileges": "Database.RolePrivileges",
 	// A role's effective privileges: both forms share one reader.
@@ -819,6 +822,7 @@ var sweepMustCall = []string{
 	"Scripter.ScriptDatabaseObjects",
 	// A table with the sequences its columns own, by hand on the fixture.
 	"Scripter.ScriptTable",
+	"Scripter.ScriptConstraint",
 	"Scripter.ScriptTrigger",
 	"Scripter.ScriptFunction",
 	// The DML templates' relation read (P10.1), by hand on the fixture.

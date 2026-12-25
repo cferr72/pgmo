@@ -119,6 +119,9 @@ var sweepSchema = []string{
 	// A partitioned table's, with a partition's copy in a state of its own.
 	`CREATE TRIGGER part_touch BEFORE INSERT ON app.part FOR EACH ROW EXECUTE FUNCTION app.touch()`,
 	`ALTER TABLE app.part_2026 DISABLE TRIGGER part_touch`,
+	// A commented partition's copy of a key.
+	`ALTER TABLE app.part ADD CONSTRAINT part_child FOREIGN KEY (id) REFERENCES app.child`,
+	`COMMENT ON CONSTRAINT part_child ON app.part_2026 IS 'sweep'`,
 	// A view's INSTEAD OF trigger with arguments, and a commented event
 	// trigger narrowed to one command tag.
 	`CREATE TRIGGER names_update INSTEAD OF UPDATE ON app.parent_names FOR EACH ROW EXECUTE FUNCTION app.touch('a', '')`,
@@ -2447,9 +2450,32 @@ func sweepScripter(sw *sweep, db *Database) {
 		}
 		return err
 	})
+	sw.call("Scripter.ScriptTable(app.part_2026)", func(ctx context.Context) error {
+		s, err := NewScripter(db, DefaultScriptOptions()).ScriptTable(ctx, "app", "part_2026")
+		if err == nil && !strings.Contains(s, "\nCOMMENT ON CONSTRAINT part_child ON app.part_2026 IS 'sweep';\n") {
+			err = fmt.Errorf("script:\n%s", s)
+		}
+		return err
+	})
 	sw.call("Scripter.ScriptTrigger(app.part)", func(ctx context.Context) error {
 		s, err := NewScripter(db, DefaultScriptOptions()).ScriptTrigger(ctx, "app", "part", "part_touch")
 		if err == nil && !strings.HasSuffix(s, "\nALTER TABLE app.part_2026 DISABLE TRIGGER part_touch;\n") {
+			err = fmt.Errorf("script:\n%s", s)
+		}
+		return err
+	})
+	sw.call("Scripter.ScriptConstraint(app.child)", func(ctx context.Context) error {
+		s, err := NewScripter(db, DefaultScriptOptions()).ScriptConstraint(ctx, "app", "child", "child_id_positive")
+		if err == nil && !strings.HasPrefix(s, "ALTER TABLE app.child ADD CONSTRAINT child_id_positive CHECK ((id > 0));\n") {
+			err = fmt.Errorf("script:\n%s", s)
+		}
+		return err
+	})
+	sw.call("Scripter.ScriptConstraint(app.part)", func(ctx context.Context) error {
+		o := DefaultScriptOptions()
+		o.Verb = ScriptDropAndCreate
+		s, err := NewScripter(db, o).ScriptConstraint(ctx, "app", "part", "part_child")
+		if err == nil && !strings.HasPrefix(s, "ALTER TABLE app.part DROP CONSTRAINT part_child;\n") {
 			err = fmt.Errorf("script:\n%s", s)
 		}
 		return err
