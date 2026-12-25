@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -616,5 +617,44 @@ func TestRoutineCodeStrings(t *testing.T) {
 		if m.IsInput() != want {
 			t.Errorf("%v.IsInput() = %v, want %v", m, !want, want)
 		}
+	}
+}
+
+// A function made with a range type is scripted as a note under every verb;
+// another internal one as itself, and one of another language without asking.
+func TestScriptFunctionConstructor(t *testing.T) {
+	const match = "d.deptype = 'i'"
+	for _, tc := range []struct {
+		name, language string
+		types          [][]any
+		verb           pgmo.ScriptVerb
+		want           string
+		read           bool
+	}{
+		{"create", "internal", [][]any{{"O o", "r"}}, pgmo.ScriptCreate, "-- function app.f(integer, app.mood[]) is a constructor of type \"O o\".r: created and dropped with it\n", true},
+		{"alter", "internal", [][]any{{"O o", "r"}}, pgmo.ScriptAlter, "-- function app.f(integer, app.mood[]) is a constructor of type \"O o\".r: created and dropped with it\n", true},
+		{"drop", "internal", [][]any{{"O o", "r"}}, pgmo.ScriptDrop, "-- function app.f(integer, app.mood[]) is a constructor of type \"O o\".r: created and dropped with it\n", true},
+		{"the user's", "internal", nil, pgmo.ScriptDrop, "DROP FUNCTION app.f(integer, app.mood[]);\n", true},
+		{"sql", "sql", nil, pgmo.ScriptDrop, "DROP FUNCTION app.f(integer, app.mood[]);\n", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := pgmotest.New(t)
+			app := f.Database("appdb")
+			row := slices.Clone(rowFunction)
+			row[7] = "" // no extension's
+			row[slices.Index(row, any("plpgsql"))] = tc.language
+			app.On(functionMatch, rowsOf(functionTypes, row))
+			app.On(bodyMatch, rowsOf(routineBodyTypes, []any{"x", "CREATE OR REPLACE FUNCTION app.f()"}))
+			app.On(match, rowsOf(txt(2), tc.types...))
+			got, err := pgmo.NewScripter(f.Server().DatabaseRef("appdb"), pgmo.ScriptOptions{Verb: tc.verb, SchemaQualify: true}).
+				ScriptFunction(t.Context(), "app", "f", nil)
+			if err != nil || got != tc.want {
+				t.Errorf("err %v, script\n%s\nwant\n%s", err, got, tc.want)
+			}
+			read := slices.ContainsFunc(app.Queries(), func(q pgmotest.Query) bool { return strings.Contains(q.Text, match) })
+			if read != tc.read {
+				t.Errorf("type read: %v, want %v", read, tc.read)
+			}
+		})
 	}
 }
