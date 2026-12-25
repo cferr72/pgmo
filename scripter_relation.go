@@ -769,21 +769,24 @@ func (sc *Scripter) ScriptIndex(ctx context.Context, schema, table, name string)
 // ------------------------------------------------------------
 
 // ScriptConstraint scripts the constraint name of the table schema.table as
-// ALTER TABLE … ADD CONSTRAINT with the server's definition (an index it
-// creates comes with it), and its comment; DROP is ALTER TABLE … DROP
-// CONSTRAINT. Inheritance children take a CHECK or NOT NULL constraint with
-// the table, and lose it with it, as partitions do a foreign key: the comments
-// of their copies follow. So does what a partition's index for a primary key,
-// unique or exclusion constraint has of its own (copyIndexStatements). DROP and
-// CREATE of a partitioned table's foreign key leaves partitions the keys of
-// their own like it (keepPartitionKeys). A constraint the table inherits is its
-// parent's: ErrInvalidRequest.
+// ALTER TABLE … ADD CONSTRAINT with the server's definition, and its comment;
+// DROP is ALTER TABLE … DROP CONSTRAINT. The index a primary key, unique or
+// exclusion constraint creates comes and goes with it: what the definition does
+// not say of the index follows, as in ScriptTable. Inheritance children take a
+// CHECK or NOT NULL constraint with the table, and lose it with it, as
+// partitions do a foreign key: the comments of their copies follow. So does
+// what a partition's index for a primary key, unique or exclusion constraint
+// has of its own (copyIndexStatements). DROP and CREATE of a partitioned
+// table's foreign key leaves partitions the keys of their own like it
+// (keepPartitionKeys). A constraint the table inherits is its parent's:
+// ErrInvalidRequest.
 func (sc *Scripter) ScriptConstraint(ctx context.Context, schema, table, name string) (string, error) {
 	type found struct {
 		table      *Table
 		constraint *Constraint
 		copies     []*Constraint
 		own        []*Constraint // partitions' foreign keys like it
+		index      *Index        // the one it creates, nil for none
 		indexes    []copyIndex
 	}
 	op := "script constraint " + pgsql.QuoteIdent(name) + " on " + pgsql.QualifiedName(schema, table)
@@ -806,6 +809,9 @@ func (sc *Scripter) ScriptConstraint(ctx context.Context, schema, table, name st
 		for _, c := range cs {
 			if c.Name == name {
 				f := found{table: t, constraint: c}
+				if k := slices.IndexFunc(indexes, func(i *Index) bool { return i.Constraint == name }); k >= 0 {
+					f.index = indexes[k]
+				}
 				if !c.IsLocal || sc.opts.Verb == ScriptDrop {
 					return f, nil
 				}
@@ -834,6 +840,12 @@ func (sc *Scripter) ScriptConstraint(ctx context.Context, schema, table, name st
 		return o.scriptDrops(op, append(before, o.dropConstraint(f.table, tname, c)), func(s *scriptText) error {
 			s.add(addConstraint(f.table, tname, c))
 			s.add(after...)
+			if i := f.index; i != nil {
+				iname := o.name(schema, i.Name)
+				s.add(indexMarks(i, tname)...)
+				s.add(indexStatistics(i, iname)...)
+				s.add(o.comment("INDEX "+iname, i.Comment))
+			}
 			s.add(o.comment("CONSTRAINT "+pgsql.QuoteIdent(c.Name)+" ON "+tname, c.Comment))
 			for _, x := range f.copies {
 				s.add(o.comment("CONSTRAINT "+pgsql.QuoteIdent(x.Name)+" ON "+o.nameIn(schema, x.Table.Schema, x.Table.Name), x.Comment))

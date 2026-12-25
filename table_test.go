@@ -648,6 +648,49 @@ func TestScriptConstraintCopyComments(t *testing.T) {
 	}
 }
 
+// ScriptConstraint restates what the definition of a key does not say of the
+// key's index, and nothing of the table's other indexes.
+func TestScriptConstraintIndex(t *testing.T) {
+	index := func(oid int, name, constraint string, exclusion bool) []any {
+		return []any{uint32(oid), name, "DEF", "btree", true, false, exclusion, false, true, true,
+			[]string{"id", "lower(b)"}, []string{}, "", constraint, "fast", nil, name + "'s", "", "", []int32{2}, []int32{7}, true, "", ""}
+	}
+	const (
+		drop  = "ALTER TABLE ONLY kid DROP CONSTRAINT \"C c\";\n"
+		marks = "\nALTER TABLE kid CLUSTER ON \"C c\";\n\nALTER TABLE ONLY kid REPLICA IDENTITY USING INDEX \"C c\";\n"
+		space = "\nALTER INDEX \"C c\" SET TABLESPACE fast;\n"
+		stats = "\nALTER INDEX \"C c\" ALTER COLUMN 2 SET STATISTICS 7;\n"
+		notes = "\nCOMMENT ON INDEX \"C c\" IS 'C c''s';\n\nCOMMENT ON CONSTRAINT \"C c\" ON kid IS 'own';\n"
+	)
+	unique := "ALTER TABLE ONLY kid ADD CONSTRAINT \"C c\" DEF USING INDEX TABLESPACE fast;\n"
+	exclude := "ALTER TABLE ONLY kid ADD CONSTRAINT \"C c\" DEF;\n"
+	for _, tc := range []struct {
+		name, kind string
+		o          pgmo.ScriptOptions
+		want       string
+	}{
+		{"unique", "u", pgmo.ScriptOptions{IncludeComments: true}, unique + marks + stats + notes},
+		{"exclusion", "x", pgmo.ScriptOptions{IncludeComments: true}, exclude + marks + space + stats + notes},
+		{"drop and create", "u", pgmo.ScriptOptions{Verb: pgmo.ScriptDropAndCreate, IncludeComments: true}, drop + "\n" + unique + marks + stats + notes},
+		{"no comments", "u", pgmo.ScriptOptions{}, unique + marks + stats},
+		{"drop", "u", pgmo.ScriptOptions{Verb: pgmo.ScriptDrop, IncludeComments: true}, drop},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := pgmotest.New(t)
+			other := f.Database("appdb")
+			other.On("FROM pg_catalog.pg_class c\nJOIN", rowsOf(tableTypes, rowTable))
+			other.On("WHERE co.conrelid = $1", rowsOf(constraintTypes, []any{uint32(40001), "C c", tc.kind, "app", "kid", "DEF", []string{"id"},
+				false, false, true, true, true, int32(0), true, "", "", "", []string{}, "", "", "", "own"}))
+			other.On("FROM pg_catalog.pg_index i", rowsOf(indexTypes, index(50001, "A a", "", false),
+				index(50002, "B b", "other", false), index(50003, "C c", "C c", tc.kind == "x")))
+			got, err := pgmo.NewScripter(f.Server().DatabaseRef("appdb"), tc.o).ScriptConstraint(t.Context(), "app", "kid", "C c")
+			if err != nil || got != tc.want {
+				t.Errorf("err %v, script\n%s\nwant\n%s", err, got, tc.want)
+			}
+		})
+	}
+}
+
 // Under DROP and CREATE, ScriptConstraint gives the keys partitions have of
 // their own like a partitioned table's foreign key another deferrability before
 // the DROP and theirs again after the ADD, and leaves out those not like it.
