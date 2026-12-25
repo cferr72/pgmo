@@ -46,3 +46,23 @@ func TestWithPartitionsNote(t *testing.T) {
 		t.Errorf("twelve partitions: %q", got)
 	}
 }
+
+// A partition is attached after its CREATE when its own key is attached to its
+// parent's index, and made PARTITION OF its parent when only the parent's keys
+// and indexes are.
+func TestScriptPartitionKeyAttached(t *testing.T) {
+	sc := NewScripter((&Server{}).DatabaseRef("d"), ScriptOptions{SchemaQualify: true})
+	for _, local := range []bool{true, false} {
+		p := &tableParts{table: &Table{Schema: "s", Name: "t", Kind: RelationTable, IsPartition: true, Parents: []ObjectName{{"s", "p"}},
+			PartitionBound: "DEFAULT", PrivilegesDefault: true},
+			columns:     []*Column{{Name: "a", Type: "integer", StatisticsTarget: -1, Inherited: &InheritedColumn{Number: 1}}},
+			constraints: []*Constraint{{Name: "t_u", Kind: ConstraintUnique, Definition: "UNIQUE (a)", Columns: []string{"a"}, IsLocal: local, Validated: true}},
+			indexes:     []*Index{{Name: "t_u", Constraint: "t_u", Unique: true, Parent: ObjectName{"s", "p_a"}, Root: ObjectName{"s", "p_a"}}}}
+		got, err := sc.tableScript(p)
+		attached := strings.Contains(got, "CONSTRAINT t_u UNIQUE (a)\n);\n\nALTER TABLE s.p ATTACH PARTITION s.t DEFAULT;\n")
+		made := strings.HasPrefix(got, "CREATE TABLE s.t PARTITION OF s.p\nDEFAULT;\n")
+		if err != nil || attached != local || made == local {
+			t.Errorf("key its own %t: %v\n%s", local, err, got)
+		}
+	}
+}
