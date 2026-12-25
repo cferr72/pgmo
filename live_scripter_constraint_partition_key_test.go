@@ -19,6 +19,8 @@ func TestLiveScriptConstraintPartitionKeys(t *testing.T) {
 		`CREATE SCHEMA "A a"`,
 		`CREATE TABLE public.p (a integer NOT NULL, b integer, CONSTRAINT k UNIQUE (a) WITH (fillfactor = 80)) PARTITION BY LIST (a)`,
 		`COMMENT ON CONSTRAINT k ON public.p IS 'top'`,
+		`COMMENT ON INDEX public.k IS 'its index'`,
+		`ALTER TABLE public.p REPLICA IDENTITY USING INDEX k`,
 		`CREATE TABLE public.p1 PARTITION OF public.p FOR VALUES IN (1)`,
 		`ALTER TABLE public.p1 ADD CONSTRAINT mine UNIQUE (a)`,
 		`COMMENT ON CONSTRAINT mine ON public.p1 IS 'own'`,

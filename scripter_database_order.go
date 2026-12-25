@@ -344,6 +344,25 @@ func (g *orderGraph) add(from, to int, part *orderPart) {
 	}
 }
 
+// reaches reports that from needs to, however indirectly, or is it.
+func (g *orderGraph) reaches(from, to int) bool {
+	seen := map[int]bool{from: true}
+	for stack := []int{from}; len(stack) > 0; {
+		i := stack[len(stack)-1]
+		stack = stack[:len(stack)-1]
+		if i == to {
+			return true
+		}
+		for j := range g.needs[i] {
+			if !seen[j] {
+				seen[j] = true
+				stack = append(stack, j)
+			}
+		}
+	}
+	return false
+}
+
 // itemHeap orders ready items by rank, schema, name, then key.
 type itemHeap struct {
 	g   *orderGraph

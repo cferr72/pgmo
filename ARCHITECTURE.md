@@ -2537,7 +2537,7 @@ operator's operand types, a table's part by table and name.
 | `ScriptTable` | `CREATE TABLE` (columns through `ColumnSpec.definition`, validated non-FK constraints inline, a key's index parameters and tablespace added (`withIndexParameters`), `INHERITS` / `PARTITION OF … FOR VALUES`, `PARTITION BY`, `WITH`, `TABLESPACE`); then FKs and `NOT VALID` constraints as `ALTER TABLE [ONLY] … ADD CONSTRAINT`, `SET STATISTICS`, indexes, `CLUSTER ON`, statistics objects, RLS and policies, triggers and their state, rules and their state, column ACLs; under DROP and CREATE, `ALTER PUBLICATION … ADD TABLE ONLY` for each publication naming the table |
 | `ScriptView`, `ScriptMaterializedView`, `ScriptForeignTable` | `CREATE [OR REPLACE] VIEW … AS` `pg_get_viewdef`; column defaults; a view's triggers and rules, `OR REPLACE` too under `ScriptAlter`; `WITH [NO] DATA` by `Populated`, a materialized view's indexes and statistics objects; FDW `OPTIONS` per column and table |
 | `ScriptViewDefinition`, `ScriptMaterializedViewDefinition` | the `CREATE` statement of `ScriptView`/`ScriptMaterializedView` alone (then owner, comment, privileges as the options ask), without the parts that follow it — a view's definition to read, as `pg_get_functiondef` is a routine's (pgMS's Object Explorer Details) |
-| `ScriptIndex`, `ScriptConstraint`, `ScriptTrigger`, `ScriptPolicy`, `ScriptRule` | one part of a table (`ErrInvalidRequest` for a constraint's or an attached index, an inherited constraint, a partition's copy of a trigger); a CHECK, NOT NULL or foreign key with the comments its copies on partitions and inheritance children have (`Table.constraintCopyComments`), and under DROP and CREATE a partitioned table's foreign key with the partitions' own like it made unlike meanwhile (`Table.partitionForeignKeys`), and its primary key, unique or exclusion constraint, where a partition has a key of its own on the same columns, added to each table alone and attached (`addKeyApart`); a partitioned table's trigger with the states and comments its partitions' copies have of their own (`Trigger.copyStates`), a parent's before its partitions'; a rule on a table or view (`scripter_rule.go`): `pg_get_ruledef` without its `;`, `OR REPLACE` under `ScriptAlter`, `ENABLE`/`DISABLE RULE` |
+| `ScriptIndex`, `ScriptConstraint`, `ScriptTrigger`, `ScriptPolicy`, `ScriptRule` | one part of a table (`ErrInvalidRequest` for a constraint's or an attached index, an inherited constraint, a partition's copy of a trigger); a primary key, unique or exclusion constraint with what its definition does not say of its index (`indexMarks`, `indexStatistics`, the comment); a CHECK, NOT NULL or foreign key with the comments its copies on partitions and inheritance children have (`Table.constraintCopyComments`), and under DROP and CREATE a partitioned table's foreign key with the partitions' own like it made unlike meanwhile (`Table.partitionForeignKeys`), and its primary key, unique or exclusion constraint, where a partition has a key of its own on the same columns, added to each table alone and attached (`addKeyApart`); a partitioned table's trigger with the states and comments its partitions' copies have of their own (`Trigger.copyStates`), a parent's before its partitions'; a rule on a table or view (`scripter_rule.go`): `pg_get_ruledef` without its `;`, `OR REPLACE` under `ScriptAlter`, `ENABLE`/`DISABLE RULE` |
 | `ScriptStatisticsObject` | `pg_get_statisticsobjdef`, its name rewritten as the options write it (`IF NOT EXISTS` spliced after the keyword), `ALTER STATISTICS … SET STATISTICS` for a target ≥ 0, owner, comment; an extension's member left out of its table's script |
 | `ScriptFunction`, `ScriptProcedure`, `ScriptAggregate` | `pg_get_functiondef` (its `OR REPLACE` kept only under `ScriptAlter`); `CREATE AGGREGATE` from `pg_aggregate`, each option only when not the default; a range or multirange type's constructor is a note |
 | `ScriptSequence`, `ScriptType`, `ScriptDomain` | every option stated; `OWNED BY` as `ALTER SEQUENCE`; enum, composite, range, base and shell types; domain constraints `pg_get_constraintdef`, `NOT VALID` ones after |
@@ -2690,11 +2690,21 @@ only (`ErrInvalidRequest` for another verb, nothing sent).
   opens with a DO block (`renameAttached`) that finds the index by the topmost
   one's name (`Index.Root`) and gives it its own, swapping with an index the
   server gave that name; plain statements follow. `ScriptTable` writes the same.
+  A partition's own key with a name the server may give such an index, which
+  PARTITION OF makes first, is added after the CREATE (`tableParts.late`), in the
+  table's item, once a DO block has freed its name (`freeKeyName`).
   `attachedChanges` reads the settings of the indexes above, to write only what
   differs. The server refuses storage parameters on a partitioned index once
   made, so a partitioned partition with its own gets a DO block first
   (`remakeAttached`, `dbScript.remakes`): DETACH, its indexes made anew, ATTACH,
   before the items of the partitions below (`linkAttached`).
+- **A partition's own index like its copy of one above**
+  (`scripter_partition_index.go`, `linkPartitionIndexes`) follows what makes the
+  copy and gives it its name: CREATE INDEX on the partitioned table would take
+  it for the copy. A key's is in CREATE TABLE, so the whole partition follows
+  the index above; not where a partition below has a key attached to that index,
+  which has to come first, nor before an index whose copy has the default name
+  one of the partition's keys has (`earlyTables`).
 - **The comment of a constraint taken from a parent**
   (`scripter_inherited_constraint.go`), a CHECK, a NOT NULL (18) or a
   partition's copy of a foreign key, is an item after every table above and the

@@ -127,3 +127,50 @@ func TestRemakeAttached(t *testing.T) {
 		}
 	}
 }
+
+// A partition's own key is late where the server may give its name to an index
+// made with the parent's, and only there.
+func TestLateKeys(t *testing.T) {
+	up := ObjectName{Schema: "s", Name: "up"}
+	copied := func(name, constraint, column string) *Index {
+		return &Index{Name: name, Constraint: constraint, KeyColumns: []string{column}, Parent: up}
+	}
+	one := []*Index{copied("x", "x", "a")}
+	two := append(one, copied("y", "y", "a"))
+	for _, tc := range []struct {
+		key     string
+		indexes []*Index
+		want    bool
+	}{
+		{"t_a_key", one, true},
+		{"t_a_key1", one, false},
+		{"t_a_key1", two, true},
+		{"t_b_key", two, false},
+		{"t_a_idx", one, false},
+		{"t_a_idx", []*Index{copied("x", "", "a")}, true},
+		{"t_pkey", []*Index{{Name: "x", Constraint: "x", Primary: true, KeyColumns: []string{"a"}, Parent: up}}, true},
+		{"t_A_key2", []*Index{copied("x", "x", `"A"`)}, true},
+		{"mine", []*Index{copied("x", "x", `"A"`)}, false},
+		{"t_a_key", []*Index{{Name: "x", Constraint: "x", KeyColumns: []string{"a"}}}, false}, // no copy
+	} {
+		p := &tableParts{table: &Table{Name: "t", IsPartition: true},
+			constraints: []*Constraint{{Name: tc.key, Kind: ConstraintUnique, IsLocal: true, Validated: true}},
+			indexes:     append([]*Index{{Name: tc.key, Constraint: tc.key, KeyColumns: []string{"a"}}}, tc.indexes...)}
+		if got := len(p.lateKeys()) == 1; got != tc.want {
+			t.Errorf("%s beside %+v: late %v, want %v", tc.key, *tc.indexes[0], got, tc.want)
+		}
+		p.late = p.lateKeys()
+		if alone := p.standalone(); alone.addedKey(alone.constraints[0]) {
+			t.Errorf("%s: late in a table to attach", tc.key)
+		}
+		p.table.IsPartition = false
+		if got := p.lateKeys(); got != nil {
+			t.Errorf("%s: late %q in a table that is no partition", tc.key, got)
+		}
+	}
+	// The copy itself, under the server's name, stays as it is made.
+	p := &tableParts{table: &Table{Name: "t", IsPartition: true}, indexes: []*Index{copied("t_a_key", "t_a_key", "a")}}
+	if got := p.lateKeys(); got != nil {
+		t.Errorf("a copy is late: %q", got)
+	}
+}

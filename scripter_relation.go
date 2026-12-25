@@ -30,6 +30,8 @@ type tableParts struct {
 	statistics  []*StatisticsObject
 	// attached is what differs in the indexes made with a parent's, by OID.
 	attached map[OID]attachedChange
+	// late are the names of the keys PARTITION OF cannot make (lateKeys).
+	late []string
 	// sequences are what its columns own (a serial's), which DROP TABLE drops
 	// and a default may call; partitions are every relation DROP TABLE of a
 	// partitioned one drops with it. ScriptTable reads both; a database script
@@ -61,6 +63,7 @@ func (sc *Scripter) readTable(ctx context.Context, schema, name string) (*tableP
 	if p.attached, err = t.attachedChanges(ctx, p.indexes); err != nil {
 		return nil, err
 	}
+	p.late = p.lateKeys()
 	if err := withIndexParameters(p.constraints, p.indexes); err != nil {
 		return nil, err
 	}
@@ -165,8 +168,11 @@ func (sc *Scripter) tableScript(p *tableParts) (string, error) {
 			s.add(sc.sequenceCreate(q, o.sequenceName(t.Schema, q)))
 		}
 		s.add(create)
-		for _, c := range p.constraints {
-			if p.repeatsKey(c) {
+		for _, k := range made.late {
+			s.add(freeKeyName(name, o.name(t.Schema, k)))
+		}
+		for _, c := range made.constraints {
+			if made.addedKey(c) {
 				s.add(addConstraint(t, name, c))
 			}
 		}
@@ -196,6 +202,11 @@ func (sc *Scripter) tableScript(p *tableParts) (string, error) {
 // operation.
 func wrapScript(op string, err error) error {
 	return fmt.Errorf("pgmo: %s: %w", op, err)
+}
+
+// addedKey reports a key of p's table that ALTER TABLE adds after the CREATE.
+func (p *tableParts) addedKey(c *Constraint) bool {
+	return p.repeatsKey(c) || inlineConstraint(c) && slices.Contains(p.late, c.Name)
 }
 
 // repeatsKey reports a key of p's table over the columns of another before it.
@@ -265,6 +276,7 @@ func (p *tableParts) made() (*tableParts, bool) {
 // identity, which is the parent's from 17 (and has no sequence here).
 func (p *tableParts) standalone() *tableParts {
 	alone := *p
+	alone.late = nil // ATTACH PARTITION makes the copies, after its keys
 	t := *p.table
 	t.IsPartition, t.Parents, t.PartitionBound, t.parentAccessMethod = false, nil, "", ""
 	alone.table = &t
@@ -305,7 +317,7 @@ func (sc *Scripter) createTable(p *tableParts, name string) (string, error) {
 		return "", err
 	}
 	for _, c := range p.constraints {
-		if inlineConstraint(c) && !p.repeatsKey(c) {
+		if inlineConstraint(c) && !p.addedKey(c) {
 			elems = append(elems, "CONSTRAINT "+pgsql.QuoteIdent(c.Name)+" "+c.Definition)
 		}
 	}
@@ -769,15 +781,17 @@ func (sc *Scripter) ScriptIndex(ctx context.Context, schema, table, name string)
 // ------------------------------------------------------------
 
 // ScriptConstraint scripts the constraint name of the table schema.table as
-// ALTER TABLE … ADD CONSTRAINT with the server's definition (an index it
-// creates comes with it), and its comment; DROP is ALTER TABLE … DROP
-// CONSTRAINT. Inheritance children take a CHECK or NOT NULL constraint with
-// the table, and lose it with it, as partitions do a foreign key: the comments
-// of their copies follow. So does what a partition's index for a primary key,
-// unique or exclusion constraint has of its own (copyIndexStatements). DROP and
-// CREATE of a partitioned table's foreign key leaves partitions the keys of
-// their own like it (keepPartitionKeys), and of its other keys those on the same
-// columns (addKeyApart). A constraint the table inherits is its parent's:
+// ALTER TABLE … ADD CONSTRAINT with the server's definition, and its comment;
+// DROP is ALTER TABLE … DROP CONSTRAINT. The index a primary key, unique or
+// exclusion constraint creates comes and goes with it: what the definition does
+// not say of the index follows, as in ScriptTable. Inheritance children take a
+// CHECK or NOT NULL constraint with the table, and lose it with it, as
+// partitions do a foreign key: the comments of their copies follow. So does
+// what a partition's index for a primary key, unique or exclusion constraint
+// has of its own (copyIndexStatements). DROP and CREATE of a partitioned
+// table's foreign key leaves partitions the keys of their own like it
+// (keepPartitionKeys), and of its other keys those on the same columns
+// (addKeyApart). A constraint the table inherits is its parent's:
 // ErrInvalidRequest.
 func (sc *Scripter) ScriptConstraint(ctx context.Context, schema, table, name string) (string, error) {
 	type found struct {
@@ -785,6 +799,7 @@ func (sc *Scripter) ScriptConstraint(ctx context.Context, schema, table, name st
 		constraint *Constraint
 		copies     []*Constraint
 		own        []*Constraint // partitions' foreign keys like it
+		index      *Index        // the one it creates, nil for none
 		indexes    []copyIndex
 		apart      bool // a partition has a key of its own on the same columns
 	}
@@ -808,6 +823,9 @@ func (sc *Scripter) ScriptConstraint(ctx context.Context, schema, table, name st
 		for _, c := range cs {
 			if c.Name == name {
 				f := found{table: t, constraint: c}
+				if k := slices.IndexFunc(indexes, func(i *Index) bool { return i.Constraint == name }); k >= 0 {
+					f.index = indexes[k]
+				}
 				if !c.IsLocal || sc.opts.Verb == ScriptDrop {
 					return f, nil
 				}
@@ -848,6 +866,12 @@ func (sc *Scripter) ScriptConstraint(ctx context.Context, schema, table, name st
 				s.add(addConstraint(f.table, tname, c))
 			}
 			s.add(after...)
+			if i := f.index; i != nil {
+				iname := o.name(schema, i.Name)
+				s.add(indexMarks(i, tname)...)
+				s.add(indexStatistics(i, iname)...)
+				s.add(o.comment("INDEX "+iname, i.Comment))
+			}
 			s.add(o.comment("CONSTRAINT "+pgsql.QuoteIdent(c.Name)+" ON "+tname, c.Comment))
 			for _, x := range f.copies {
 				s.add(o.comment("CONSTRAINT "+pgsql.QuoteIdent(x.Name)+" ON "+o.nameIn(schema, x.Table.Schema, x.Table.Name), x.Comment))
