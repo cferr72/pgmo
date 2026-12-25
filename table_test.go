@@ -584,3 +584,65 @@ func TestReferencingForeignKeys(t *testing.T) {
 		t.Errorf("no tables: %+v, %v, %d statements; want nothing sent", keys, err, len(other.Queries())-n)
 	}
 }
+
+// ScriptConstraint writes the comments the read gives of a constraint's copies
+// after its own, one in another schema qualified whatever SchemaQualify. The
+// read is keyed by the table, the kind and the name, and not sent for a DROP,
+// without IncludeComments, for a constraint no child takes and for a key, whose
+// copies have names of the server's choosing.
+func TestScriptConstraintCopyComments(t *testing.T) {
+	const copiesMatch = "WITH RECURSIVE up"
+	row := func(kind string, noInherit bool) []any {
+		return []any{uint32(40001), "C c", kind, "app", "kid", "DEF", []string{"id"},
+			false, false, true, true, true, int32(0), noInherit, "", "", "", []string{}, "", "", "", "own"}
+	}
+	const (
+		create = "ALTER TABLE kid ADD CONSTRAINT \"C c\" DEF;\n"
+		only   = "ALTER TABLE ONLY kid ADD CONSTRAINT \"C c\" DEF;\n"
+		own    = "\nCOMMENT ON CONSTRAINT \"C c\" ON kid IS 'own';\n"
+		copies = "\nCOMMENT ON CONSTRAINT \"C c\" ON \"O o\".a IS 'it''s';\n\nCOMMENT ON CONSTRAINT \"C c\" ON z IS 'z';\n"
+	)
+	comments := pgmo.ScriptOptions{IncludeComments: true}
+	for _, tc := range []struct {
+		name      string
+		kind      string
+		noInherit bool
+		o         pgmo.ScriptOptions
+		want      string
+		read      bool
+	}{
+		{"check", "c", false, comments, create + own + copies, true},
+		{"not null", "n", false, comments, create + own + copies, true},
+		{"foreign key", "f", false, comments, only + own + copies, true},
+		{"no inherit", "c", true, comments, create + own, false},
+		{"unique", "u", false, comments, only + own, false},
+		{"no comments", "c", false, pgmo.ScriptOptions{}, create, false},
+		{"drop", "c", false, pgmo.ScriptOptions{Verb: pgmo.ScriptDrop, IncludeComments: true}, "ALTER TABLE kid DROP CONSTRAINT \"C c\";\n", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := pgmotest.New(t)
+			other := f.Database("appdb")
+			other.On(copiesMatch, rowsOf([]uint32{pgtype.OIDOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID},
+				[]any{uint32(40002), "O o", "a", "it's"}, []any{uint32(40003), "app", "z", "z"}))
+			other.On("FROM pg_catalog.pg_class c\nJOIN", rowsOf(tableTypes, rowTable))
+			other.On("WHERE co.conrelid = $1", rowsOf(constraintTypes, row(tc.kind, tc.noInherit)))
+			other.On("FROM pg_catalog.pg_index i", rowsOf(indexTypes))
+			got, err := pgmo.NewScripter(f.Server().DatabaseRef("appdb"), tc.o).ScriptConstraint(t.Context(), "app", "kid", "C c")
+			if err != nil || got != tc.want {
+				t.Errorf("err %v, script\n%s\nwant\n%s", err, got, tc.want)
+			}
+			read := false
+			for _, q := range other.Queries() {
+				if strings.Contains(q.Text, copiesMatch) {
+					read = true
+					if len(q.Args) != 3 || q.Arg(0) != pgmo.OID(30001) && q.Arg(0) != uint32(30001) || q.Arg(1) != tc.kind || q.Arg(2) != "C c" {
+						t.Errorf("copies read with %v", q.Args)
+					}
+				}
+			}
+			if read != tc.read {
+				t.Errorf("copies read: %v, want %v", read, tc.read)
+			}
+		})
+	}
+}
