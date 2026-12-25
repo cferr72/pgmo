@@ -479,6 +479,7 @@ var sweepReaders = map[string]string{
 	"Table.attachedChanges":          "Scripter.ScriptTable",
 	"Table.dropRenamedKeyComments":   "Scripter.ScriptTable",
 	"Table.publications":             "Scripter.ScriptTable",
+	"Table.constraintCopyComments":   "Scripter.ScriptConstraint",
 	"Trigger.copyStates":             "Scripter.ScriptTrigger",
 	"Function.constructedType":       "Scripter.ScriptFunction",
 	"Database.unscriptedObjects":     "Scripter.ScriptDatabaseObjects",
@@ -819,6 +820,7 @@ var sweepMustCall = []string{
 	"Scripter.ScriptDatabaseObjects",
 	// A table with the sequences its columns own, by hand on the fixture.
 	"Scripter.ScriptTable",
+	"Scripter.ScriptConstraint",
 	"Scripter.ScriptTrigger",
 	"Scripter.ScriptFunction",
 	// The DML templates' relation read (P10.1), by hand on the fixture.

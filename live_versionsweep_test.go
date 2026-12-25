@@ -2464,6 +2464,13 @@ func sweepScripter(sw *sweep, db *Database) {
 		}
 		return err
 	})
+	sw.call("Scripter.ScriptConstraint(app.child)", func(ctx context.Context) error {
+		s, err := NewScripter(db, DefaultScriptOptions()).ScriptConstraint(ctx, "app", "child", "child_id_positive")
+		if err == nil && !strings.HasPrefix(s, "ALTER TABLE app.child ADD CONSTRAINT child_id_positive CHECK ((id > 0));\n") {
+			err = fmt.Errorf("script:\n%s", s)
+		}
+		return err
+	})
 	sw.call("Scripter.ScriptFunction(app.spans)", func(ctx context.Context) error {
 		s, err := NewScripter(db, DefaultScriptOptions()).ScriptFunction(ctx, "app", "spans", []OID{})
 		if err == nil && s != "-- function app.spans() is a constructor of type app.spans: created and dropped with it\n" {

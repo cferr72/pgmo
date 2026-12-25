@@ -763,12 +763,14 @@ func (sc *Scripter) ScriptIndex(ctx context.Context, schema, table, name string)
 // ALTER TABLE … ADD CONSTRAINT with the server's definition (an index it
 // creates comes with it), and its comment; DROP is ALTER TABLE … DROP
 // CONSTRAINT. Inheritance children take a CHECK or NOT NULL constraint with
-// the table, and lose it with it. A constraint the table inherits is its
-// parent's: ErrInvalidRequest.
+// the table, and lose it with it, as partitions do a foreign key: the comments
+// of their copies follow. A constraint the table inherits is its parent's:
+// ErrInvalidRequest.
 func (sc *Scripter) ScriptConstraint(ctx context.Context, schema, table, name string) (string, error) {
 	type found struct {
 		table      *Table
 		constraint *Constraint
+		copies     []*Constraint
 	}
 	op := "script constraint " + pgsql.QuoteIdent(name) + " on " + pgsql.QualifiedName(schema, table)
 	return scriptOf(ctx, sc.in(schema), func(ctx context.Context) (found, error) {
@@ -789,7 +791,11 @@ func (sc *Scripter) ScriptConstraint(ctx context.Context, schema, table, name st
 		}
 		for _, c := range cs {
 			if c.Name == name {
-				return found{t, c}, nil
+				f := found{table: t, constraint: c}
+				if c.IsLocal && sc.opts.Verb != ScriptDrop && sc.opts.IncludeComments {
+					f.copies, err = t.constraintCopyComments(ctx, c)
+				}
+				return f, err
 			}
 		}
 		return found{}, notFoundf("pgmo: %s: no such constraint", op)
@@ -802,6 +808,9 @@ func (sc *Scripter) ScriptConstraint(ctx context.Context, schema, table, name st
 		return o.script(op, o.dropConstraint(f.table, tname, c), func(s *scriptText) error {
 			s.add(addConstraint(f.table, tname, c))
 			s.add(o.comment("CONSTRAINT "+pgsql.QuoteIdent(c.Name)+" ON "+tname, c.Comment))
+			for _, x := range f.copies {
+				s.add(o.comment("CONSTRAINT "+pgsql.QuoteIdent(x.Name)+" ON "+o.nameIn(schema, x.Table.Schema, x.Table.Name), x.Comment))
+			}
 			return nil
 		})
 	})

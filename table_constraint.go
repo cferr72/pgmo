@@ -3,6 +3,8 @@ package pgmo
 import (
 	"context"
 	"fmt"
+
+	"github.com/radix29/pgmo/pgsql"
 )
 
 // ============================================================
@@ -304,4 +306,63 @@ func referencingForeignKeys(ctx context.Context, d *Database, tables []OID, what
 		arg[i] = uint32(o)
 	}
 	return scanRows(ctx, q, what, scanConstraint, referencingForeignKeysQuery(int(d.server.version)), arg)
+}
+
+// constraintCopyCommentsQuery reads the constraints with a comment that tables
+// below $1, at any depth, take from a parent, of the kind $2 and the name $3:
+// those a constraint of $1 leaves there when it is made again, under its name.
+// Not a foreign key with another like it on its table, which may be the
+// partition's own: the server takes that one for the copy, whatever its name,
+// and makes none. It goes from the commented constraints up, not down from $1,
+// which may have thousands of partitions.
+const constraintCopyCommentsQuery = `WITH RECURSIVE up(oid, parent) AS (
+	SELECT co.oid, i.inhparent
+	FROM pg_catalog.pg_constraint co
+	JOIN pg_catalog.pg_description ds ON ds.objoid = co.oid
+		AND ds.classoid = 'pg_catalog.pg_constraint'::pg_catalog.regclass AND ds.objsubid = 0
+	JOIN pg_catalog.pg_inherits i ON i.inhrelid = co.conrelid
+	WHERE co.contype::pg_catalog.text = $2 AND co.conname = $3::pg_catalog.text::pg_catalog.name AND NOT co.conislocal
+		AND NOT (co.contype = 'f' AND EXISTS (SELECT FROM pg_catalog.pg_constraint o
+			WHERE o.conrelid = co.conrelid AND o.oid <> co.oid AND o.contype = 'f'
+				AND o.confrelid = co.confrelid AND o.conkey = co.conkey AND o.confkey = co.confkey
+				AND o.confupdtype = co.confupdtype AND o.confdeltype = co.confdeltype AND o.confmatchtype = co.confmatchtype
+				AND o.condeferrable = co.condeferrable AND o.condeferred = co.condeferred))
+	UNION
+	SELECT up.oid, i.inhparent
+	FROM up JOIN pg_catalog.pg_inherits i ON i.inhrelid = up.parent
+	WHERE up.parent <> $1)
+SELECT co.oid, n.nspname::pg_catalog.text, c.relname::pg_catalog.text,
+	pg_catalog.obj_description(co.oid, 'pg_constraint')
+FROM up
+JOIN pg_catalog.pg_constraint co ON co.oid = up.oid
+JOIN pg_catalog.pg_class c ON c.oid = co.conrelid
+JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+WHERE up.parent = $1
+ORDER BY n.nspname, c.relname`
+
+// constraintCopyComments reads the copies of c, t's, that partitions and
+// inheritance children have with a comment of their own; of each, its OID,
+// Name, Kind, Table and Comment alone. nil for a primary key, unique or
+// exclusion constraint: the server names those copies, by its own rules.
+func (t *Table) constraintCopyComments(ctx context.Context, c *Constraint) ([]*Constraint, error) {
+	switch c.Kind {
+	case ConstraintCheck, ConstraintNotNull, ConstraintForeignKey:
+	default:
+		return nil, nil
+	}
+	if c.NoInherit { // an ordinary table's foreign key too
+		return nil, nil
+	}
+	q, err := t.on(ctx)
+	if err != nil {
+		return nil, err
+	}
+	what := "list the copies of constraint " + pgsql.QuoteIdent(c.Name) + " on " + t.QualifiedName()
+	return scanRows(ctx, q, what, func(scan func(...any) error) (*Constraint, error) {
+		x := &Constraint{Name: c.Name, Kind: c.Kind}
+		if err := scan(&x.OID, &x.Table.Schema, &x.Table.Name, &x.Comment); err != nil {
+			return nil, err
+		}
+		return x, nil
+	}, constraintCopyCommentsQuery, t.OID, string(c.Kind), c.Name)
 }
