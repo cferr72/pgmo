@@ -56,6 +56,9 @@ type routineParts struct {
 	privileges        []PrivilegeGrant
 	privilegesDefault bool
 	definition        string
+	// constructs is the range or multirange type whose CREATE TYPE made the
+	// function; zero for any other routine.
+	constructs ObjectName
 }
 
 // scriptRoutine scripts the function or procedure schema.name that read
@@ -71,6 +74,11 @@ func (sc *Scripter) scriptRoutine(ctx context.Context, kind SecurableKind, label
 		if s, ok := o.member(label+" "+sig, r.Origin); ok {
 			return s, nil
 		}
+		if r.constructs.Name != "" {
+			var s scriptText
+			s.notef("%s %s is a constructor of type %s: created and dropped with it", label, sig, r.constructs.QualifiedName())
+			return s.String(), nil
+		}
 		return o.script(op, o.drop(keyword, sig), func(s *scriptText) error {
 			s.add(o.routineCreate(r.definition, keyword, &r.RoutineIdentity))
 			s.add(o.owner(keyword, sig, r.owner))
@@ -84,7 +92,9 @@ func (sc *Scripter) scriptRoutine(ctx context.Context, kind SecurableKind, label
 // ScriptFunction scripts the function (or window function) schema.name
 // taking the input argument types args (nil when the name is not
 // overloaded): the server's CREATE FUNCTION (OR REPLACE under ScriptAlter),
-// owner, comment and privileges.
+// owner, comment and privileges. A constructor of a range or multirange type is
+// a note saying so: its type makes it, and replacing it would leave the type
+// that no longer drops it.
 func (sc *Scripter) ScriptFunction(ctx context.Context, schema, name string, args []OID) (string, error) {
 	return sc.scriptRoutine(ctx, SecurableFunction, "function", schema, name, func(ctx context.Context) (*routineParts, error) {
 		f, err := sc.db.FunctionByName(ctx, schema, name, args)
@@ -95,7 +105,11 @@ func (sc *Scripter) ScriptFunction(ctx context.Context, schema, name string, arg
 		if err != nil {
 			return nil, err
 		}
-		return &routineParts{f.Origin, f.RoutineIdentity, f.Owner, f.Comment, f.Privileges, f.PrivilegesDefault, body.Definition}, nil
+		constructs, err := f.constructedType(ctx)
+		if err != nil {
+			return nil, err
+		}
+		return &routineParts{f.Origin, f.RoutineIdentity, f.Owner, f.Comment, f.Privileges, f.PrivilegesDefault, body.Definition, constructs}, nil
 	})
 }
 
@@ -113,7 +127,7 @@ func (sc *Scripter) ScriptProcedure(ctx context.Context, schema, name string, ar
 		if err != nil {
 			return nil, err
 		}
-		return &routineParts{p.Origin, p.RoutineIdentity, p.Owner, p.Comment, p.Privileges, p.PrivilegesDefault, body.Definition}, nil
+		return &routineParts{p.Origin, p.RoutineIdentity, p.Owner, p.Comment, p.Privileges, p.PrivilegesDefault, body.Definition, ObjectName{}}, nil
 	})
 }
 

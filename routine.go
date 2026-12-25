@@ -1012,6 +1012,37 @@ func (f *Function) Body(ctx context.Context) (RoutineBody, error) {
 	return readBody(ctx, f.db, &f.RoutineIdentity, "function", []string{string(RoutineFunction), string(RoutineWindow)})
 }
 
+// constructedTypeQuery reads the type the function $1 is an internal part of: a
+// range's or multirange's constructor is its type's.
+const constructedTypeQuery = `SELECT n.nspname::pg_catalog.text, t.typname::pg_catalog.text
+	FROM pg_catalog.pg_depend d
+	JOIN pg_catalog.pg_type t ON t.oid = d.refobjid
+	JOIN pg_catalog.pg_namespace n ON n.oid = t.typnamespace
+	WHERE d.classid = 'pg_catalog.pg_proc'::pg_catalog.regclass AND d.objid = $1 AND d.deptype = 'i'
+		AND d.refclassid = 'pg_catalog.pg_type'::pg_catalog.regclass`
+
+// constructedType reads the range or multirange type whose CREATE TYPE made the
+// function; zero for none. Only an internal function is asked about, as every
+// constructor is one.
+func (f *Function) constructedType(ctx context.Context) (ObjectName, error) {
+	if f.Language != "internal" {
+		return ObjectName{}, nil
+	}
+	q, err := f.db.server.onDatabase(ctx, f.db.Name)
+	if err != nil {
+		return ObjectName{}, err
+	}
+	types, err := scanRows(ctx, q, "read the type function "+f.Signature()+" constructs", func(scan func(...any) error) (ObjectName, error) {
+		var n ObjectName
+		err := scan(&n.Schema, &n.Name)
+		return n, err
+	}, constructedTypeQuery, f.OID)
+	if err != nil || len(types) == 0 {
+		return ObjectName{}, err
+	}
+	return types[0], nil
+}
+
 // Body reads the procedure's body: its source and its CREATE OR REPLACE
 // PROCEDURE statement. A ProcedureRef is refused (ErrHandleNotLoaded); a
 // procedure dropped since it was read is ErrNotFound.
