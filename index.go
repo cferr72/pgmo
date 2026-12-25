@@ -105,8 +105,10 @@ func indexColumns(from, to string) string {
 		FROM pg_catalog.generate_series(` + from + `, ` + to + `) AS k(n) ORDER BY k.n)`
 }
 
-// indexesQuery reads the indexes of the table $1 by name.
-var indexesQuery = `SELECT i.indexrelid, ic.relname::pg_catalog.text, pg_catalog.pg_get_indexdef(i.indexrelid),
+// indexSelect reads the indexes i, and what extra adds after the columns
+// scanIndex takes.
+func indexSelect(extra string) string {
+	return `SELECT i.indexrelid, ic.relname::pg_catalog.text, pg_catalog.pg_get_indexdef(i.indexrelid),
 	am.amname::pg_catalog.text,
 	i.indisunique, i.indisprimary, i.indisexclusion, i.indnullsnotdistinct, i.indisclustered, i.indisvalid,
 	` + indexColumns("1", "i.indnkeyatts") + `,
@@ -118,7 +120,7 @@ var indexesQuery = `SELECT i.indexrelid, ic.relname::pg_catalog.text, pg_catalog
 	COALESCE(pg_catalog.obj_description(i.indexrelid, 'pg_class'), ''),
 	COALESCE(pn.nspname::pg_catalog.text, ''), COALESCE(pc.relname::pg_catalog.text, ''),
 	st.columns, st.targets, i.indisreplident,
-	COALESCE(rn.nspname::pg_catalog.text, ''), COALESCE(rc.relname::pg_catalog.text, '')
+	COALESCE(rn.nspname::pg_catalog.text, ''), COALESCE(rc.relname::pg_catalog.text, '')` + extra + `
 FROM pg_catalog.pg_index i
 JOIN pg_catalog.pg_class ic ON ic.oid = i.indexrelid
 JOIN pg_catalog.pg_am am ON am.oid = ic.relam
@@ -133,7 +135,11 @@ LEFT JOIN pg_catalog.pg_namespace rn ON rn.oid = rc.relnamespace
 LEFT JOIN LATERAL (SELECT pg_catalog.array_agg(ia.attnum::integer ORDER BY ia.attnum) AS columns,
 		pg_catalog.array_agg(ia.attstattarget::integer ORDER BY ia.attnum) AS targets
 	FROM pg_catalog.pg_attribute ia
-	WHERE ia.attrelid = i.indexrelid AND ia.attstattarget >= 0) AS st ON true
+	WHERE ia.attrelid = i.indexrelid AND ia.attstattarget >= 0) AS st ON true`
+}
+
+// indexesQuery reads the indexes of the table $1 by name.
+var indexesQuery = indexSelect("") + `
 WHERE i.indrelid = $1
 ORDER BY ic.relname`
 
