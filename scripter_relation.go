@@ -39,6 +39,8 @@ type tableParts struct {
 	// publications are the publications naming the table, which DROP TABLE takes
 	// it out of; ScriptTable reads them for DROP and CREATE alone.
 	publications []*PublicationTable
+	// subscriptions names those replicating into it, read likewise.
+	subscriptions []string
 }
 
 func (sc *Scripter) readTable(ctx context.Context, schema, name string) (*tableParts, error) {
@@ -94,7 +96,7 @@ func (sc *Scripter) readTable(ctx context.Context, schema, name string) (*tableP
 // table back in the publications that name it. A table an extension owns
 // is a note saying so.
 func (sc *Scripter) ScriptTable(ctx context.Context, schema, name string) (string, error) {
-	return scriptOf(ctx, sc.in(schema), func(ctx context.Context) (*tableParts, error) {
+	return scriptRestoring(ctx, sc, schema, false, func(ctx context.Context) (*tableParts, error) {
 		p, err := sc.readTable(ctx, schema, name)
 		if err != nil {
 			return nil, err
@@ -110,9 +112,14 @@ func (sc *Scripter) ScriptTable(ctx context.Context, schema, name string) (strin
 			}
 		}
 		if sc.opts.Verb == ScriptDropAndCreate {
-			p.publications, err = p.table.publications(ctx)
+			if p.publications, err = p.table.publications(ctx); err != nil {
+				return nil, err
+			}
+			p.subscriptions, err = p.table.subscriptions(ctx)
 		}
 		return p, err
+	}, func(p *tableParts) ObjectAddress {
+		return restoreAddress("pg_class", p.table.OID, p.table.Origin)
 	}, sc.tableScript)
 }
 
@@ -182,7 +189,7 @@ func (sc *Scripter) tableScript(p *tableParts) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	return withPartitionsNote(script, name, p.partitions, o.Verb), nil
+	return withPartitionsNote(withSubscriptionsNote(script, name, p.subscriptions), name, p.partitions, o.Verb), nil
 }
 
 // wrapScript prefixes a builder's refusal, which has none, with the
@@ -714,7 +721,7 @@ func (sc *Scripter) ScriptIndex(ctx context.Context, schema, table, name string)
 		partitioned bool
 	}
 	op := "script index " + pgsql.QualifiedName(schema, name) + " on " + pgsql.QualifiedName(schema, table)
-	return scriptOf(ctx, sc.in(schema), func(ctx context.Context) (found, error) {
+	return scriptRestoring(ctx, sc, schema, false, func(ctx context.Context) (found, error) {
 		var indexes []*Index
 		partitioned := false
 		t, err := sc.db.TableByName(ctx, schema, table)
@@ -737,6 +744,8 @@ func (sc *Scripter) ScriptIndex(ctx context.Context, schema, table, name string)
 			}
 		}
 		return found{}, notFoundf("pgmo: %s: no such index", op)
+	}, func(f found) ObjectAddress {
+		return ObjectAddress{Catalog: "pg_class", OID: f.index.OID}
 	}, func(f found) (string, error) {
 		o, i := sc.opts, f.index
 		switch {
@@ -898,7 +907,7 @@ func (sc *Scripter) ScriptTrigger(ctx context.Context, schema, table, name strin
 		trigger *Trigger
 		copies  []*Trigger
 	}
-	return scriptOf(ctx, sc.in(schema), func(ctx context.Context) (p parts, err error) {
+	return scriptRestoring(ctx, sc, schema, true, func(ctx context.Context) (p parts, err error) {
 		if p.trigger, err = sc.db.TriggerByName(ctx, schema, table, name); err != nil {
 			return p, err
 		}
@@ -906,6 +915,8 @@ func (sc *Scripter) ScriptTrigger(ctx context.Context, schema, table, name strin
 			p.copies, err = p.trigger.copyStates(ctx)
 		}
 		return p, err
+	}, func(p parts) ObjectAddress {
+		return restoreAddress("pg_trigger", p.trigger.OID, p.trigger.Origin)
 	}, func(p parts) (string, error) {
 		o, t := sc.opts, p.trigger
 		rel := o.name(t.Schema, t.Table)
@@ -1001,8 +1012,10 @@ type viewParts struct {
 // server's rendering of its query, column defaults, triggers, rules, owner,
 // comments and privileges.
 func (sc *Scripter) ScriptView(ctx context.Context, schema, name string) (string, error) {
-	return scriptOf(ctx, sc.in(schema), func(ctx context.Context) (*viewParts, error) {
+	return scriptRestoring(ctx, sc, schema, true, func(ctx context.Context) (*viewParts, error) {
 		return sc.readView(ctx, schema, name)
+	}, func(p *viewParts) ObjectAddress {
+		return restoreAddress("pg_class", p.view.OID, p.view.Origin)
 	}, sc.viewScript)
 }
 
@@ -1121,7 +1134,7 @@ type materializedViewParts struct {
 // statistics objects, owner, comments and privileges. ScriptAlter falls back to CREATE: PostgreSQL has no CREATE
 // OR REPLACE MATERIALIZED VIEW.
 func (sc *Scripter) ScriptMaterializedView(ctx context.Context, schema, name string) (string, error) {
-	return scriptOf(ctx, sc.in(schema), func(ctx context.Context) (*materializedViewParts, error) {
+	return scriptRestoring(ctx, sc, schema, false, func(ctx context.Context) (*materializedViewParts, error) {
 		m, err := sc.db.MaterializedViewByName(ctx, schema, name)
 		if err != nil {
 			return nil, err
@@ -1137,6 +1150,8 @@ func (sc *Scripter) ScriptMaterializedView(ctx context.Context, schema, name str
 			return nil, err
 		}
 		return p, nil
+	}, func(p *materializedViewParts) ObjectAddress {
+		return restoreAddress("pg_class", p.view.OID, p.view.Origin)
 	}, sc.materializedViewScript)
 }
 
@@ -1236,12 +1251,14 @@ type foreignTableParts struct {
 // triggers, owner, comments and privileges; and the sequences its columns own,
 // as ScriptTable.
 func (sc *Scripter) ScriptForeignTable(ctx context.Context, schema, name string) (string, error) {
-	return scriptOf(ctx, sc.in(schema), func(ctx context.Context) (*foreignTableParts, error) {
+	return scriptRestoring(ctx, sc, schema, false, func(ctx context.Context) (*foreignTableParts, error) {
 		p, err := sc.readForeignTable(ctx, schema, name)
 		if err == nil && sc.opts.Verb != ScriptDrop {
 			p.sequences, err = sc.db.ownedSequences(ctx, p.table.OID, p.table.QualifiedName())
 		}
 		return p, err
+	}, func(p *foreignTableParts) ObjectAddress {
+		return restoreAddress("pg_class", p.table.OID, p.table.Origin)
 	}, sc.foreignTableScript)
 }
 

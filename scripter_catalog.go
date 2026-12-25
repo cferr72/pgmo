@@ -412,8 +412,10 @@ func (o ScriptOptions) operatorName(schema, name string) string {
 // and comment.
 func (sc *Scripter) ScriptOperator(ctx context.Context, schema, name string, left, right OID) (string, error) {
 	op := "script operator " + pgsql.QuoteIdent(schema) + "." + name
-	return scriptOf(ctx, sc.in(schema), func(ctx context.Context) (*Operator, error) {
+	return scriptRestoring(ctx, sc, schema, false, func(ctx context.Context) (*Operator, error) {
 		return sc.db.OperatorByName(ctx, schema, name, left, right)
+	}, func(p *Operator) ObjectAddress {
+		return restoreAddress("pg_operator", p.OID, p.Origin)
 	}, func(p *Operator) (string, error) {
 		o := sc.opts
 		leftArg := p.Left
