@@ -926,7 +926,9 @@ func (b *dbScript) setIndexState(a ObjectAddress, i int) {
 
 // linkAttached orders the items over partitions' indexes: each after what makes
 // the topmost index, and after those making anew the indexes of its table and
-// of the tables above, which take the partitions' along.
+// of the tables above, which take the partitions' along. A partition's own
+// indexes follow those over its others: until they have run, one made with its
+// parent's may have the name of its own.
 func (b *dbScript) linkAttached() {
 	after := func(i int, table string) {
 		for ; table != ""; table = b.partitionOf[table] {
@@ -935,12 +937,24 @@ func (b *dbScript) linkAttached() {
 			}
 		}
 	}
+	states := map[string][]int{} // by the table's qualified name
 	for a, i := range b.indexStates {
 		if maker, _, ok := b.node(a); ok && maker != i {
 			b.g.add(i, maker, nil)
 		}
 		o := b.g.items[i].obj
-		after(i, pgsql.QualifiedName(o.Schema, o.Table))
+		table := pgsql.QualifiedName(o.Schema, o.Table)
+		after(i, table)
+		states[table] = append(states[table], i)
+	}
+	for a, i := range b.byAddr {
+		o := b.g.items[i].obj
+		if o.Kind != ScriptedIndex || b.root(a) != a { // a key's is made with the table
+			continue
+		}
+		for _, state := range states[pgsql.QualifiedName(o.Schema, o.Table)] {
+			b.g.add(i, state, nil)
+		}
 	}
 	for table, r := range b.remakes {
 		for _, a := range r.indexes {
