@@ -30,6 +30,8 @@ type tableParts struct {
 	statistics  []*StatisticsObject
 	// attached is what differs in the indexes made with a parent's, by OID.
 	attached map[OID]attachedChange
+	// late are the names of the keys PARTITION OF cannot make (lateKeys).
+	late []string
 	// sequences are what its columns own (a serial's), which DROP TABLE drops
 	// and a default may call; partitions are every relation DROP TABLE of a
 	// partitioned one drops with it. ScriptTable reads both; a database script
@@ -61,6 +63,7 @@ func (sc *Scripter) readTable(ctx context.Context, schema, name string) (*tableP
 	if p.attached, err = t.attachedChanges(ctx, p.indexes); err != nil {
 		return nil, err
 	}
+	p.late = p.lateKeys()
 	if err := withIndexParameters(p.constraints, p.indexes); err != nil {
 		return nil, err
 	}
@@ -165,8 +168,11 @@ func (sc *Scripter) tableScript(p *tableParts) (string, error) {
 			s.add(sc.sequenceCreate(q, o.sequenceName(t.Schema, q)))
 		}
 		s.add(create)
-		for _, c := range p.constraints {
-			if p.repeatsKey(c) {
+		for _, k := range made.late {
+			s.add(freeKeyName(name, o.name(t.Schema, k)))
+		}
+		for _, c := range made.constraints {
+			if made.addedKey(c) {
 				s.add(addConstraint(t, name, c))
 			}
 		}
@@ -196,6 +202,11 @@ func (sc *Scripter) tableScript(p *tableParts) (string, error) {
 // operation.
 func wrapScript(op string, err error) error {
 	return fmt.Errorf("pgmo: %s: %w", op, err)
+}
+
+// addedKey reports a key of p's table that ALTER TABLE adds after the CREATE.
+func (p *tableParts) addedKey(c *Constraint) bool {
+	return p.repeatsKey(c) || inlineConstraint(c) && slices.Contains(p.late, c.Name)
 }
 
 // repeatsKey reports a key of p's table over the columns of another before it.
@@ -265,6 +276,7 @@ func (p *tableParts) made() (*tableParts, bool) {
 // identity, which is the parent's from 17 (and has no sequence here).
 func (p *tableParts) standalone() *tableParts {
 	alone := *p
+	alone.late = nil // ATTACH PARTITION makes the copies, after its keys
 	t := *p.table
 	t.IsPartition, t.Parents, t.PartitionBound, t.parentAccessMethod = false, nil, "", ""
 	alone.table = &t
@@ -305,7 +317,7 @@ func (sc *Scripter) createTable(p *tableParts, name string) (string, error) {
 		return "", err
 	}
 	for _, c := range p.constraints {
-		if inlineConstraint(c) && !p.repeatsKey(c) {
+		if inlineConstraint(c) && !p.addedKey(c) {
 			elems = append(elems, "CONSTRAINT "+pgsql.QuoteIdent(c.Name)+" "+c.Definition)
 		}
 	}
