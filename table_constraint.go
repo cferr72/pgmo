@@ -3,6 +3,7 @@ package pgmo
 import (
 	"context"
 	"fmt"
+	"slices"
 
 	"github.com/radix29/pgmo/pgsql"
 )
@@ -312,9 +313,9 @@ func referencingForeignKeys(ctx context.Context, d *Database, tables []OID, what
 // below $1, at any depth, take from a parent, of the kind $2 and the name $3:
 // those a constraint of $1 leaves there when it is made again, under its name.
 // Not a foreign key with another like it on its table, which may be the
-// partition's own: the server takes that one for the copy, whatever its name,
-// and makes none. It goes from the commented constraints up, not down from $1,
-// which may have thousands of partitions.
+// partition's own: a CREATE alone finds that one, and the server takes it for
+// the copy, whatever its name, and makes none. It goes from the commented
+// constraints up, not down from $1, which may have thousands of partitions.
 const constraintCopyCommentsQuery = `WITH RECURSIVE up(oid, parent) AS (
 	SELECT co.oid, i.inhparent
 	FROM pg_catalog.pg_constraint co
@@ -365,4 +366,35 @@ func (t *Table) constraintCopyComments(ctx context.Context, c *Constraint) ([]*C
 		}
 		return x, nil
 	}, constraintCopyCommentsQuery, t.OID, string(c.Kind), c.Name)
+}
+
+// partitionForeignKeysQuery reads the foreign keys partitions of $1, at any
+// depth, have of their own to the table the key $2 references, for a server at
+// num.
+func partitionForeignKeysQuery(num int) string {
+	return constraintSelect(num) + `
+WHERE co.contype = 'f' AND co.conparentid = 0 AND co.conrelid <> $1
+	AND co.confrelid = (SELECT k.confrelid FROM pg_catalog.pg_constraint k WHERE k.oid = $2)
+	AND EXISTS (SELECT FROM pg_catalog.pg_partition_ancestors(co.conrelid) a WHERE a.relid = $1)
+ORDER BY tn.nspname, tc.relname, co.conname`
+}
+
+// partitionForeignKeys reads the foreign keys like c, t's, that t's partitions
+// have of their own beside their copies of it. nil unless c is a partitioned
+// table's foreign key. Not one that is enforced when c is not, or the reverse:
+// the server refuses c beside it, however deferrable.
+func (t *Table) partitionForeignKeys(ctx context.Context, c *Constraint) ([]*Constraint, error) {
+	if c.Kind != ConstraintForeignKey || t.Kind != RelationPartitionedTable {
+		return nil, nil
+	}
+	q, err := t.on(ctx)
+	if err != nil {
+		return nil, err
+	}
+	keys, err := scanRows(ctx, q, "list the foreign keys of partitions of "+t.QualifiedName(), scanConstraint,
+		partitionForeignKeysQuery(int(t.db.server.version)), t.OID, c.OID)
+	if err != nil {
+		return nil, err
+	}
+	return slices.DeleteFunc(keys, func(k *Constraint) bool { return !likeForeignKeys(k, c) || k.Enforced != c.Enforced }), nil
 }

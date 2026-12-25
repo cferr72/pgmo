@@ -95,8 +95,8 @@ func TestLiveScriptConstraintCopyComments(t *testing.T) {
 		`CREATE TABLE public.renamed PARTITION OF public.p FOR VALUES IN (3)`,
 		`ALTER TABLE public.renamed RENAME CONSTRAINT fk TO other`,
 		`COMMENT ON CONSTRAINT other ON public.renamed IS 'renamed'`,
-		// With a key of its own like fk, which becomes the copy of the new one:
-		// no fk is made here, nor below the partitioned one.
+		// With a key of its own like fk: the comments of the copies beside it, and
+		// below the partitioned one, are left out.
 		`CREATE TABLE public.own (k integer, CONSTRAINT "C c" CHECK (k > 0), CONSTRAINT mine FOREIGN KEY (k) REFERENCES public.r,
 			CONSTRAINT fk FOREIGN KEY (k) REFERENCES public.r)`,
 		`ALTER TABLE public.p ATTACH PARTITION public.own FOR VALUES IN (4)`,
