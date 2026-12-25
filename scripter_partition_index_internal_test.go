@@ -90,12 +90,14 @@ func TestPartitionIndexesOrder(t *testing.T) {
 	_, needs = build(false, index(30001, "own", "", "own", "a"))
 	check("the table of a key like the copy", needs(leaf), []string{"mid", "remake", "vi"})
 
-	// The server would give the copy, made first, the key's name.
+	// Named as the server names the copy, it still does: ALTER TABLE adds it
+	// (lateKeys). One unlike the copy orders nothing.
 	_, needs = build(false, index(30001, "leaf_a_idx", "", "leaf_a_idx", "a"))
-	check("the table of a key named as the copy", needs(leaf), []string{"mid"})
-	check("the index above a copy with a key's name", needs(vi), []string{"leaf", "v"})
+	check("the table of a key named as the copy", needs(leaf), []string{"mid", "remake", "vi"})
+	check("the index above a copy with a key's name", needs(vi), []string{"v"})
 	_, needs = build(false, index(30001, "leaf_a_idx", "", "leaf_a_idx", "b"))
-	check("the index above a copy with an unlike key's name", needs(vi), []string{"leaf", "v"})
+	check("the table of an unlike key named as the copy", needs(leaf), []string{"mid"})
+	check("the index above a copy with an unlike key's name", needs(vi), []string{"v"})
 
 	// A key attached to the index above is made before it; there is no copy.
 	_, needs = build(true, index(30001, "own", "", "own", "a"))

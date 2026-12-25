@@ -1,9 +1,6 @@
 package pgmo
 
-import (
-	"slices"
-	"strings"
-)
+import "slices"
 
 // ============================================================
 // A partition's own index beside its copy of one like it
@@ -27,8 +24,7 @@ type ownIndex struct {
 }
 
 // earlyTable is a partition that the index above index, one of its own, has to
-// follow: index is a key's of its own, made with the table and attached, or a
-// copy whose name such a key may take.
+// follow: index is a key's of its own, made with the table and attached.
 type earlyTable struct {
 	index ObjectAddress
 	table int // the item
@@ -44,7 +40,7 @@ func (b *dbScript) addPartitionIndexes(table int, p *tableParts, made, states ma
 	}
 	for _, x := range p.indexes {
 		if x.Parent.Name != "" {
-			if !p.madeWithParent(x) || p.keyTakesName(x) {
+			if !p.madeWithParent(x) {
 				b.earlyTables = append(b.earlyTables, earlyTable{x.Address(), table})
 			}
 			continue
@@ -68,15 +64,6 @@ func (b *dbScript) addPartitionIndexes(table int, p *tableParts, made, states ma
 			b.ownIndexes = append(b.ownIndexes, own)
 		}
 	}
-}
-
-// keyTakesName reports that a key of p's own has the name the server would give
-// c, or may: made with the table, c would take it first, and CREATE TABLE fail.
-func (p *tableParts) keyTakesName(c *Index) bool {
-	def := defaultIndexName(p.table.Name, c)
-	return slices.ContainsFunc(p.indexes, func(x *Index) bool {
-		return x.Constraint != "" && !p.madeWithParent(x) && (x.Name == def || def == "" && strings.HasSuffix(x.Name, "_idx"))
-	})
 }
 
 // likeIndexes reports indexes of one table that the server may take one for the
