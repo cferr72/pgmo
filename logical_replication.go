@@ -268,6 +268,33 @@ func (p *Publication) PublishedTables(ctx context.Context) ([]*PublicationTable,
 	return p.publicationTables(ctx, "list published tables", publishedTablesQuery)
 }
 
+// tablePublicationsQuery is Table.publications' read: publicationTablesQuery's
+// members, of one table.
+const tablePublicationsQuery = `SELECT p.pubname::pg_catalog.text,
+	pg_catalog.array_agg(a.attname::pg_catalog.text ORDER BY a.attnum) FILTER (WHERE a.attnum IS NOT NULL),
+	COALESCE(pg_catalog.pg_get_expr(pr.prqual, pr.prrelid), '')
+FROM pg_catalog.pg_publication_rel pr
+JOIN pg_catalog.pg_publication p ON p.oid = pr.prpubid
+LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid = pr.prrelid AND a.attnum = ANY (pr.prattrs)
+WHERE pr.prrelid = $1
+GROUP BY p.pubname, pr.prqual, pr.prrelid
+ORDER BY p.pubname`
+
+// publications lists the table as a member of each publication that names it
+// FOR TABLE, by the publication's name; not one publishing it as FOR ALL
+// TABLES or TABLES IN SCHEMA does.
+func (t *Table) publications(ctx context.Context) ([]*PublicationTable, error) {
+	q, err := t.on(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return scanRows(ctx, q, "list publications of table "+t.QualifiedName(), func(scan func(...any) error) (*PublicationTable, error) {
+		m := &PublicationTable{pub: &Publication{db: t.db}, RelationOID: t.OID, Schema: t.Schema, Name: t.Name}
+		err := scan(&m.pub.Name, &m.Columns, &m.RowFilter)
+		return m, err
+	}, tablePublicationsQuery, t.OID)
+}
+
 // Schemas lists the schemas the publication names FOR TABLES IN SCHEMA, by
 // name: every table in each, now and later, is published.
 func (p *Publication) Schemas(ctx context.Context) ([]string, error) {

@@ -400,3 +400,50 @@ func TestSubscriptionStats(t *testing.T) {
 		t.Errorf("17: read names a conflict counter: %s", sent)
 	}
 }
+
+// DROP and CREATE of a table ends by putting it back in the publications the
+// read gives, under the name the script writes; the other verbs do not read
+// them.
+func TestScriptTablePublications(t *testing.T) {
+	const match = "WHERE pr.prrelid = $1"
+	for _, tc := range []struct {
+		o    pgmo.ScriptOptions
+		want string
+	}{
+		{pgmo.ScriptOptions{Verb: pgmo.ScriptDropAndCreate, SchemaQualify: true}, "DROP TABLE app.kid;\n\nCREATE TABLE app.kid ();\n\n" +
+			"ALTER PUBLICATION \"My pub\" ADD TABLE ONLY app.kid (id, \"My col\") WHERE ((id > 0));\n\nALTER PUBLICATION p ADD TABLE ONLY app.kid;\n"},
+		{pgmo.ScriptOptions{Verb: pgmo.ScriptDropAndCreate}, "DROP TABLE kid;\n\nCREATE TABLE kid ();\n\n" +
+			"ALTER PUBLICATION \"My pub\" ADD TABLE ONLY kid (id, \"My col\") WHERE ((id > 0));\n\nALTER PUBLICATION p ADD TABLE ONLY kid;\n"},
+		{pgmo.ScriptOptions{Verb: pgmo.ScriptCreate}, "CREATE TABLE kid ();\n"},
+		{pgmo.ScriptOptions{Verb: pgmo.ScriptAlter}, "CREATE TABLE kid ();\n"},
+		{pgmo.ScriptOptions{Verb: pgmo.ScriptDrop}, "DROP TABLE kid;\n"},
+	} {
+		f := pgmotest.New(t)
+		app := f.Database("app")
+		app.On(sequenceMatch, rowsOf(sequenceTypes))
+		app.On("FROM pg_catalog.pg_class c\nJOIN", rowsOf(tableTypes, []any{uint32(30001), "app", "kid", "own", false, "",
+			"r", "p", false, "", "", nil, nil, "", nil, false, false, int64(0), true,
+			nil, nil, nil, nil, "", "d", "", "", "heap", ""}))
+		app.On(match, rowsOf(types(txt(1), one(pgtype.TextArrayOID), txt(1)),
+			[]any{"My pub", []string{"id", "My col"}, "(id > 0)"}, []any{"p", nil, ""}))
+		app.OnFunc(func(q pgmotest.Query) bool {
+			return strings.HasPrefix(q.Text, "SELECT") || strings.HasPrefix(q.Text, "WITH")
+		}, rowsOf(nil))
+		got, err := pgmo.NewScripter(f.Server().DatabaseRef("app"), tc.o).ScriptTable(t.Context(), "app", "kid")
+		if err != nil || got != tc.want {
+			t.Errorf("%s: err %v, script\n%s\nwant\n%s", tc.o.Verb, err, got, tc.want)
+		}
+		read := false
+		for _, q := range app.Queries() {
+			if strings.Contains(q.Text, match) {
+				read = true
+				if q.Arg(0) != pgmo.OID(30001) && q.Arg(0) != uint32(30001) {
+					t.Errorf("publications not keyed by the table's OID: %v", q.Args)
+				}
+			}
+		}
+		if read != (tc.o.Verb == pgmo.ScriptDropAndCreate) {
+			t.Errorf("%s: publications read: %v", tc.o.Verb, read)
+		}
+	}
+}

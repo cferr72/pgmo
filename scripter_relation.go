@@ -36,6 +36,9 @@ type tableParts struct {
 	// has the sequences as items of their own.
 	sequences  []*Sequence
 	partitions []ChildTable
+	// publications are the publications naming the table, which DROP TABLE takes
+	// it out of; ScriptTable reads them for DROP and CREATE alone.
+	publications []*PublicationTable
 }
 
 func (sc *Scripter) readTable(ctx context.Context, schema, name string) (*tableParts, error) {
@@ -82,7 +85,8 @@ func (sc *Scripter) readTable(ctx context.Context, schema, name string) (*tableP
 // triggers, rules, owner, comments and privileges. Its partitions and inheritance children are scripted on
 // their own: DROP TABLE of a partitioned table drops its partitions, which a
 // note names. The sequences its columns own (a serial's) are created before it
-// and attached after, as DROP TABLE drops them too. A table an extension owns
+// and attached after, as DROP TABLE drops them too. DROP and CREATE puts the
+// table back in the publications that name it. A table an extension owns
 // is a note saying so.
 func (sc *Scripter) ScriptTable(ctx context.Context, schema, name string) (string, error) {
 	return scriptOf(ctx, sc.in(schema), func(ctx context.Context) (*tableParts, error) {
@@ -96,7 +100,12 @@ func (sc *Scripter) ScriptTable(ctx context.Context, schema, name string) (strin
 			}
 		}
 		if sc.opts.Verb != ScriptCreate && p.table.Kind == RelationPartitionedTable {
-			p.partitions, err = p.table.Descendants(ctx)
+			if p.partitions, err = p.table.Descendants(ctx); err != nil {
+				return nil, err
+			}
+		}
+		if sc.opts.Verb == ScriptDropAndCreate {
+			p.publications, err = p.table.publications(ctx)
 		}
 		return p, err
 	}, sc.tableScript)
@@ -163,6 +172,9 @@ func (sc *Scripter) tableScript(p *tableParts) (string, error) {
 		s.add(sc.tableTail(&own, name)...)
 		for _, q := range p.sequences {
 			s.add(sc.sequenceTail(q, o.sequenceName(t.Schema, q), true)...)
+		}
+		for _, m := range p.publications {
+			s.add("ALTER PUBLICATION " + m.pub.QualifiedName() + " ADD " + m.member(name))
 		}
 		return nil
 	})
