@@ -2699,6 +2699,12 @@ only (`ErrInvalidRequest` for another verb, nothing sent).
   made, so a partitioned partition with its own gets a DO block first
   (`remakeAttached`, `dbScript.remakes`): DETACH, its indexes made anew, ATTACH,
   before the items of the partitions below (`linkAttached`).
+- **A relation named as the server names a partition's index**
+  (`scripter_copy_name.go`, `linkCopyNames`), another table's index or key, an
+  identity sequence, a table or a view, a materialized view's index with the
+  view, follows the items renaming that partition's indexes. Such an edge is of
+  the order alone (`orderGraph.follow`): the relation is scripted though the
+  partition is not.
 - **A partition's own index like its copy of one above**
   (`scripter_partition_index.go`, `linkPartitionIndexes`) follows what makes the
   copy and gives it its name: CREATE INDEX on the partitioned table would take

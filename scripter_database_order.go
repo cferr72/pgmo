@@ -78,6 +78,7 @@ ORDER BY 1, 2, 4, 5, 3`
 // with the object it belongs to. name and kind are what detaching it needs:
 // a default's column, and whether it is a generated column's expression
 // (kind "g"), which cannot be added later; a constraint's name and contype.
+// An index has its name (linkCopyNames).
 type orderPartRow struct {
 	part, owner ObjectAddress
 	name, kind  string
@@ -96,8 +97,10 @@ SELECT 'pg_constraint', c.oid, CASE WHEN c.conrelid <> 0 THEN 'pg_class' ELSE 'p
 FROM pg_catalog.pg_constraint c
 WHERE c.oid >= 16384 AND (c.conrelid <> 0 OR c.contypid <> 0)
 UNION ALL
-SELECT 'pg_class', i.indexrelid, 'pg_class', i.indrelid, '', ''
-FROM pg_catalog.pg_index i WHERE i.indexrelid >= 16384
+SELECT 'pg_class', i.indexrelid, 'pg_class', i.indrelid, c.relname::pg_catalog.text, ''
+FROM pg_catalog.pg_index i
+JOIN pg_catalog.pg_class c ON c.oid = i.indexrelid
+WHERE i.indexrelid >= 16384
 UNION ALL
 SELECT 'pg_trigger', t.oid, 'pg_class', t.tgrelid, '', '' FROM pg_catalog.pg_trigger t WHERE t.oid >= 16384
 UNION ALL
@@ -311,6 +314,8 @@ type orderGraph struct {
 	needs      []map[int]*orderWait
 	dependents [][]int
 	queued     []bool
+	// follows are the needs, from and to, that are of the order alone (follow).
+	follows map[[2]int]bool
 }
 
 // addItem appends it to the graph and returns its index.
@@ -342,6 +347,18 @@ func (g *orderGraph) add(from, to int, part *orderPart) {
 	} else if !slices.Contains(w.parts, *part) {
 		w.parts = append(w.parts, *part)
 	}
+}
+
+// follow makes from come after to, but not go unscripted with it.
+func (g *orderGraph) follow(from, to int) {
+	if from == to || g.needs[from][to] != nil {
+		return
+	}
+	g.add(from, to, nil)
+	if g.follows == nil {
+		g.follows = map[[2]int]bool{}
+	}
+	g.follows[[2]int{from, to}] = true
 }
 
 // reaches reports that from needs to, however indirectly, or is it.

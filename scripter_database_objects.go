@@ -382,6 +382,12 @@ type dbScript struct {
 	// and earlyTables the partitions an index above has to follow.
 	ownIndexes  []ownIndex
 	earlyTables []earlyTable
+	// copyNames are the partitions' indexes an item renames, renames those
+	// items by the partition's schema and name, and named the relations made
+	// as part of a table (linkCopyNames).
+	copyNames []copyName
+	renames   map[[2]string][]int
+	named     []namedRelation
 }
 
 func (b *dbScript) want(k ScriptedKind) bool {
@@ -894,6 +900,7 @@ func (b *dbScript) addTable(p *tableParts) {
 		makers[x.OID] = len(b.g.items) - 1
 	}
 	b.addPartitionIndexes(i, p, makers, states)
+	b.addNames(i, p, states)
 	b.addStatistics(i, t.Schema, t.Name, p.statistics)
 	for _, r := range p.rules {
 		rname := pgsql.QuoteIdent(r.Name)
@@ -1440,6 +1447,7 @@ func (b *dbScript) link(edges []orderEdgeRow) error {
 	}
 	b.linkPartitionKeys()
 	b.linkPartitionIndexes()
+	b.linkCopyNames()
 	return nil
 }
 
@@ -1457,6 +1465,9 @@ func (b *dbScript) script(order []int) ([]ScriptedObject, error) {
 	needs := make([][]int, len(g.items))
 	for i := range g.items {
 		for _, d := range g.dependents[i] {
+			if g.follows[[2]int{d, i}] {
+				continue
+			}
 			needs[d] = append(needs[d], i)
 		}
 	}
