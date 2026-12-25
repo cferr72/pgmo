@@ -48,6 +48,15 @@ func checkServerVersion(v ServerVersion) error {
 	return nil
 }
 
+// attachesExclusions reports whether a server compares the indexes of exclusion
+// constraints, as it does since 17.11 and 18.5. One before finds none alike: it
+// takes no key a partition has of its own for its copy of one, and refuses ALTER
+// INDEX … ATTACH PARTITION. It lives here as the one gate on minor releases,
+// which no named constant is for.
+func attachesExclusions(v ServerVersion) bool {
+	return atLeast(int(v), PostgreSQL18+5) || atLeast(int(v), PostgreSQL17+11) && before(int(v), PostgreSQL18)
+}
+
 // Major is the major release number: 17 for 170002.
 func (v ServerVersion) Major() int { return int(v) / 10000 }
 
