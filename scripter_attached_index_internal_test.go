@@ -128,6 +128,64 @@ func TestRemakeAttached(t *testing.T) {
 	}
 }
 
+// A partition's own keys like an index attached to one of its parent's come
+// last where that index, a copy or a key of its own, is not made before them.
+func TestLastKeys(t *testing.T) {
+	up := ObjectName{Schema: "s", Name: "up"}
+	parts := func(reordered, local bool) *tableParts {
+		key := func(name string, parent ObjectName, columns ...string) *Index {
+			return &Index{Name: name, Constraint: name, Unique: true, KeyColumns: columns, Parent: parent}
+		}
+		p := &tableParts{table: &Table{Name: "t", IsPartition: true, Parents: []ObjectName{up}, PartitionBound: "DEFAULT"},
+			columns: []*Column{{Name: "a", Type: "integer", Inherited: &InheritedColumn{Number: 1}}, {Name: "b", Type: "integer", Inherited: &InheritedColumn{Number: 2}}},
+			indexes: []*Index{key("a_own", ObjectName{}, "a"), key("attached", up, "a"), key("other", ObjectName{}, "b"), key("wide", ObjectName{}, "a", "b"),
+				{Name: "plain", Unique: true, KeyColumns: []string{"a"}, Definition: "CREATE UNIQUE INDEX plain ON t USING btree (a)"}}}
+		if reordered {
+			slices.Reverse(p.columns)
+		}
+		for _, i := range p.indexes[:4] {
+			p.constraints = append(p.constraints, &Constraint{Name: i.Name, Kind: ConstraintUnique, Columns: i.KeyColumns,
+				IsLocal: i.Name != "attached" || local, Validated: true, Definition: "UNIQUE (x)"})
+		}
+		return p
+	}
+	for _, tc := range []struct {
+		reordered, local bool
+		want             []string
+	}{{true, false, []string{"a_own"}}, {false, true, []string{"a_own"}}, {true, true, []string{"a_own"}}, {false, false, nil}} {
+		p := parts(tc.reordered, tc.local)
+		p.last = p.lastKeys()
+		if !slices.Equal(p.last, tc.want) {
+			t.Errorf("%+v: got %q", tc, p.last)
+		}
+		if !tc.local {
+			continue
+		}
+		sc := &Scripter{opts: DefaultScriptOptions(), db: &Database{server: &Server{}}}
+		order := []string{"CONSTRAINT attached", "ATTACH PARTITION", "'freed '", "ADD CONSTRAINT a_own"}
+		for range 2 {
+			script, err := sc.tableScript(p)
+			if err != nil {
+				t.Fatal(err)
+			}
+			last := -1
+			for _, w := range order {
+				at := strings.Index(script, w)
+				if at <= last || strings.Count(script, w) != 1 {
+					t.Errorf("%+v: %s: missing, repeated or out of order in\n%s", tc, w, script)
+				}
+				last = at
+			}
+			// A database's script has the indexes as items of their own, and
+			// only a partition in another order is attached there.
+			p.indexes = nil
+			if !tc.reordered {
+				order = []string{"PARTITION OF", "CONSTRAINT attached", "ADD CONSTRAINT a_own"}
+			}
+		}
+	}
+}
+
 // A partition's own key is late where the server may give its name to an index
 // made with the parent's, and only there.
 func TestLateKeys(t *testing.T) {

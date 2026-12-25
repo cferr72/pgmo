@@ -335,6 +335,26 @@ func (p *tableParts) lateKeys() []string {
 	return late
 }
 
+// lastKeys are the names of p's own keys like an index attached to one of its
+// parent's, where that index is not made before them: in a partition made apart,
+// and beside a key of its own attached to a plain index. ATTACH PARTITION, or
+// CREATE INDEX on the parent, takes the first index that fits, which has to be
+// that one. ALTER TABLE adds these keys after it and after ATTACH PARTITION,
+// which may give their names to the copies it makes (freeKeyName).
+func (p *tableParts) lastKeys() []string {
+	if !p.reordered() && !p.keyAttached() {
+		return nil
+	}
+	var last []string
+	for _, x := range p.indexes {
+		if x.Constraint != "" && x.Parent.Name == "" &&
+			slices.ContainsFunc(p.indexes, func(i *Index) bool { return i.Parent.Name != "" && likeIndexes(x, i) }) {
+			last = append(last, x.Constraint)
+		}
+	}
+	return last
+}
+
 // givesName reports that the server may give name to an index made with p's
 // parent's: the default one of an index, a number after it where several have
 // the same, or, where that is not certain, any that ends as it does.

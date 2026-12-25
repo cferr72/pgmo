@@ -32,6 +32,9 @@ type tableParts struct {
 	attached map[OID]attachedChange
 	// late are the names of the keys PARTITION OF cannot make (lateKeys).
 	late []string
+	// last are the names of the keys to add after all else that makes an index
+	// (lastKeys).
+	last []string
 	// sequences are what its columns own (a serial's), which DROP TABLE drops
 	// and a default may call; partitions are every relation DROP TABLE of a
 	// partitioned one drops with it. ScriptTable reads both; a database script
@@ -63,7 +66,7 @@ func (sc *Scripter) readTable(ctx context.Context, schema, name string) (*tableP
 	if p.attached, err = t.attachedChanges(ctx, p.indexes); err != nil {
 		return nil, err
 	}
-	p.late = p.lateKeys()
+	p.late, p.last = p.lateKeys(), p.lastKeys()
 	if err := withIndexParameters(p.constraints, p.indexes); err != nil {
 		return nil, err
 	}
@@ -172,12 +175,20 @@ func (sc *Scripter) tableScript(p *tableParts) (string, error) {
 			s.add(freeKeyName(name, o.name(t.Schema, k)))
 		}
 		for _, c := range made.constraints {
-			if made.addedKey(c) {
+			if made.addedKey(c) && !slices.Contains(made.last, c.Name) {
 				s.add(addConstraint(t, name, c))
 			}
 		}
 		if attach {
 			s.add("ALTER TABLE " + t.Parents[0].QualifiedName() + " ATTACH PARTITION " + name + " " + t.PartitionBound)
+			for _, k := range made.last {
+				s.add(freeKeyName(name, o.name(t.Schema, k)))
+			}
+		}
+		for _, c := range made.constraints {
+			if made.addedKey(c) && slices.Contains(made.last, c.Name) {
+				s.add(addConstraint(t, name, c))
+			}
 		}
 		own := *made
 		own.table = t
@@ -206,7 +217,7 @@ func wrapScript(op string, err error) error {
 
 // addedKey reports a key of p's table that ALTER TABLE adds after the CREATE.
 func (p *tableParts) addedKey(c *Constraint) bool {
-	return p.repeatsKey(c) || inlineConstraint(c) && slices.Contains(p.late, c.Name)
+	return p.repeatsKey(c) || inlineConstraint(c) && (slices.Contains(p.late, c.Name) || slices.Contains(p.last, c.Name))
 }
 
 // repeatsKey reports a key of p's table over the columns of another before it.
@@ -276,7 +287,7 @@ func (p *tableParts) made() (*tableParts, bool) {
 // identity, which is the parent's from 17 (and has no sequence here).
 func (p *tableParts) standalone() *tableParts {
 	alone := *p
-	alone.late = nil // ATTACH PARTITION makes the copies, after its keys
+	alone.late = nil // ATTACH PARTITION makes the copies, after all but the last keys
 	t := *p.table
 	t.IsPartition, t.Parents, t.PartitionBound, t.parentAccessMethod = false, nil, "", ""
 	alone.table = &t

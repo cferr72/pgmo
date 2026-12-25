@@ -2693,7 +2693,10 @@ only (`ErrInvalidRequest` for another verb, nothing sent).
   server gave that name; plain statements follow. `ScriptTable` writes the same.
   A partition's own key with a name the server may give such an index, which
   PARTITION OF makes first, is added after the CREATE (`tableParts.late`), in the
-  table's item, once a DO block has freed its name (`freeKeyName`).
+  table's item, once a DO block has freed its name (`freeKeyName`). One like
+  an attached index comes last (`tableParts.last`) where nothing makes that
+  index before it: ATTACH PARTITION of a partition made apart (`standalone`), or
+  CREATE INDEX on the parent, takes the first key that fits for its own.
   `attachedChanges` reads the settings of the indexes above, to write only what
   differs. The server refuses storage parameters on a partitioned index once
   made, so a partitioned partition with its own gets a DO block first
