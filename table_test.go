@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"strings"
 	"testing"
 
@@ -642,6 +643,66 @@ func TestScriptConstraintCopyComments(t *testing.T) {
 			}
 			if read != tc.read {
 				t.Errorf("copies read: %v, want %v", read, tc.read)
+			}
+		})
+	}
+}
+
+// Under DROP and CREATE, ScriptConstraint gives the keys partitions have of
+// their own like a partitioned table's foreign key another deferrability before
+// the DROP and theirs again after the ADD, and leaves out those not like it.
+// The read is not sent for another verb, table or kind of constraint.
+func TestScriptConstraintPartitionForeignKeys(t *testing.T) {
+	const ownMatch = "pg_partition_ancestors"
+	row := func(oid int, schema, table, name, kind, onDelete string, deferrable, deferred, enforced bool) []any {
+		return []any{uint32(oid), name, kind, schema, table, "DEF", []string{"id"},
+			deferrable, deferred, true, enforced, true, int32(0), true, "", "app", "r", []string{"id"}, "a", onDelete, "s", ""}
+	}
+	const drop, add = "ALTER TABLE kid DROP CONSTRAINT fk;\n", "\nALTER TABLE kid ADD CONSTRAINT fk DEF;\n"
+	alter := func(what string) string {
+		return "ALTER TABLE \"O o\".a ALTER CONSTRAINT \"Z z\" " + what + ";\n\nALTER TABLE z ALTER CONSTRAINT own " + what + ";\n"
+	}
+	for _, tc := range []struct {
+		name                 string
+		table, kind          string
+		verb                 pgmo.ScriptVerb
+		deferrable, deferred bool
+		want                 string
+		read                 bool
+	}{
+		{"not deferrable", "p", "f", pgmo.ScriptDropAndCreate, false, false,
+			alter("DEFERRABLE") + "\n" + drop + add + "\n" + alter("NOT DEFERRABLE"), true},
+		{"deferrable", "p", "f", pgmo.ScriptDropAndCreate, true, false,
+			alter("NOT DEFERRABLE") + "\n" + drop + add + "\n" + alter("DEFERRABLE"), true},
+		{"deferred", "p", "f", pgmo.ScriptDropAndCreate, true, true,
+			alter("NOT DEFERRABLE") + "\n" + drop + add + "\n" + alter("DEFERRABLE INITIALLY DEFERRED"), true},
+		{"create", "p", "f", pgmo.ScriptCreate, false, false, add[1:], false},
+		{"drop", "p", "f", pgmo.ScriptDrop, false, false, drop, false},
+		{"check", "p", "c", pgmo.ScriptDropAndCreate, false, false, drop + add, false},
+		{"ordinary table", "r", "f", pgmo.ScriptDropAndCreate, false, false,
+			strings.ReplaceAll(drop+add, "TABLE kid", "TABLE ONLY kid"), false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := pgmotest.New(t)
+			other := f.Database("appdb")
+			table := slices.Clone(rowTable)
+			table[6] = tc.table
+			other.On("FROM pg_catalog.pg_class c\nJOIN", rowsOf(tableTypes, table))
+			other.On("WHERE co.conrelid = $1", rowsOf(constraintTypes, row(40001, "app", "kid", "fk", tc.kind, "a", tc.deferrable, tc.deferred, true)))
+			other.On(ownMatch, rowsOf(constraintTypes,
+				row(40002, "O o", "a", "Z z", "f", "a", tc.deferrable, tc.deferred, true),
+				row(40003, "app", "b", "cascade", "f", "c", tc.deferrable, tc.deferred, true),
+				row(40004, "app", "c", "deferrable", "f", "a", !tc.deferrable, false, true),
+				row(40005, "app", "d", "unenforced", "f", "a", tc.deferrable, tc.deferred, false),
+				row(40006, "app", "z", "own", "f", "a", tc.deferrable, tc.deferred, true)))
+			other.On("FROM pg_catalog.pg_index i", rowsOf(indexTypes))
+			got, err := pgmo.NewScripter(f.Server().DatabaseRef("appdb"), pgmo.ScriptOptions{Verb: tc.verb}).ScriptConstraint(t.Context(), "app", "kid", "fk")
+			if err != nil || got != tc.want {
+				t.Errorf("err %v, script\n%s\nwant\n%s", err, got, tc.want)
+			}
+			read := slices.ContainsFunc(other.Queries(), func(q pgmotest.Query) bool { return strings.Contains(q.Text, ownMatch) })
+			if read != tc.read {
+				t.Errorf("partitions' keys read: %v, want %v", read, tc.read)
 			}
 		})
 	}

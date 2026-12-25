@@ -1,6 +1,10 @@
 package pgmo
 
-import "slices"
+import (
+	"slices"
+
+	"github.com/radix29/pgmo/pgsql"
+)
 
 // foreignKeyItem is an item adding a table's own foreign key.
 type foreignKeyItem struct {
@@ -43,4 +47,26 @@ func likeForeignKeys(a, b *Constraint) bool {
 		slices.Equal(a.Columns, b.Columns) && slices.Equal(a.ReferencedColumns, b.ReferencedColumns) &&
 		a.OnUpdate == b.OnUpdate && a.OnDelete == b.OnDelete && a.Match == b.Match &&
 		a.Deferrable == b.Deferrable && a.InitiallyDeferred == b.InitiallyDeferred
+}
+
+// keepPartitionKeys is the statements to run before and after a partitioned
+// table's foreign key is dropped and added again, for its partitions to keep
+// own, their foreign keys like it: the server would take each for the copy of
+// the new one (linkPartitionKeys). They are given another deferrability
+// meanwhile, which makes them unlike it and, unlike dropping them too, checks no
+// row again and keeps their comments. They come before the DROP, so that one
+// refused leaves the table its key. path is the script's schema.
+func (o ScriptOptions) keepPartitionKeys(path string, own []*Constraint) (before, after []string) {
+	for _, k := range own {
+		alter := "ALTER TABLE " + o.nameIn(path, k.Table.Schema, k.Table.Name) + " ALTER CONSTRAINT " + pgsql.QuoteIdent(k.Name)
+		other, back := " DEFERRABLE", " NOT DEFERRABLE"
+		if k.Deferrable {
+			other, back = back, other
+			if k.InitiallyDeferred {
+				back += " INITIALLY DEFERRED"
+			}
+		}
+		before, after = append(before, alter+other), append(after, alter+back)
+	}
+	return before, after
 }
