@@ -764,15 +764,18 @@ func (sc *Scripter) ScriptIndex(ctx context.Context, schema, table, name string)
 // creates comes with it), and its comment; DROP is ALTER TABLE … DROP
 // CONSTRAINT. Inheritance children take a CHECK or NOT NULL constraint with
 // the table, and lose it with it, as partitions do a foreign key: the comments
-// of their copies follow. DROP and CREATE of a partitioned table's foreign key
-// leaves partitions the keys of their own like it (keepPartitionKeys). A
-// constraint the table inherits is its parent's: ErrInvalidRequest.
+// of their copies follow. So does what a partition's index for a primary key,
+// unique or exclusion constraint has of its own (copyIndexStatements). DROP and
+// CREATE of a partitioned table's foreign key leaves partitions the keys of
+// their own like it (keepPartitionKeys). A constraint the table inherits is its
+// parent's: ErrInvalidRequest.
 func (sc *Scripter) ScriptConstraint(ctx context.Context, schema, table, name string) (string, error) {
 	type found struct {
 		table      *Table
 		constraint *Constraint
 		copies     []*Constraint
 		own        []*Constraint // partitions' foreign keys like it
+		indexes    []copyIndex
 	}
 	op := "script constraint " + pgsql.QuoteIdent(name) + " on " + pgsql.QualifiedName(schema, table)
 	return scriptOf(ctx, sc.in(schema), func(ctx context.Context) (found, error) {
@@ -794,14 +797,20 @@ func (sc *Scripter) ScriptConstraint(ctx context.Context, schema, table, name st
 		for _, c := range cs {
 			if c.Name == name {
 				f := found{table: t, constraint: c}
-				if c.IsLocal && sc.opts.Verb != ScriptDrop && sc.opts.IncludeComments {
+				if !c.IsLocal || sc.opts.Verb == ScriptDrop {
+					return f, nil
+				}
+				if sc.opts.Verb == ScriptDropAndCreate {
+					if f.own, err = t.partitionForeignKeys(ctx, c); err != nil {
+						return found{}, err
+					}
+				}
+				if sc.opts.IncludeComments {
 					if f.copies, err = t.constraintCopyComments(ctx, c); err != nil {
 						return found{}, err
 					}
 				}
-				if c.IsLocal && sc.opts.Verb == ScriptDropAndCreate {
-					f.own, err = t.partitionForeignKeys(ctx, c)
-				}
+				f.indexes, err = t.constraintCopyIndexes(ctx, c, indexes)
 				return f, err
 			}
 		}
@@ -820,6 +829,7 @@ func (sc *Scripter) ScriptConstraint(ctx context.Context, schema, table, name st
 			for _, x := range f.copies {
 				s.add(o.comment("CONSTRAINT "+pgsql.QuoteIdent(x.Name)+" ON "+o.nameIn(schema, x.Table.Schema, x.Table.Name), x.Comment))
 			}
+			s.add(sc.copyIndexStatements(schema, f.indexes)...)
 			return nil
 		})
 	})
