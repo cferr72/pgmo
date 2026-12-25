@@ -56,6 +56,7 @@ type routineParts struct {
 	privileges        []PrivilegeGrant
 	privilegesDefault bool
 	definition        string
+	oid               OID
 	// constructs is the range or multirange type whose CREATE TYPE made the
 	// function; zero for any other routine.
 	constructs ObjectName
@@ -68,7 +69,13 @@ func (sc *Scripter) scriptRoutine(ctx context.Context, kind SecurableKind, label
 	read func(context.Context) (*routineParts, error)) (string, error) {
 	keyword := string(kind)
 	op := "script " + label + " " + pgsql.QualifiedName(schema, name)
-	return scriptOf(ctx, sc.in(schema), read, func(r *routineParts) (string, error) {
+	addr := func(r *routineParts) ObjectAddress {
+		if r.constructs.Name != "" {
+			return ObjectAddress{}
+		}
+		return restoreAddress("pg_proc", r.oid, r.Origin)
+	}
+	return scriptRestoring(ctx, sc, schema, true, read, addr, func(r *routineParts) (string, error) {
 		o := sc.opts
 		sig := o.signature(&r.RoutineIdentity)
 		if s, ok := o.member(label+" "+sig, r.Origin); ok {
@@ -109,7 +116,7 @@ func (sc *Scripter) ScriptFunction(ctx context.Context, schema, name string, arg
 		if err != nil {
 			return nil, err
 		}
-		return &routineParts{f.Origin, f.RoutineIdentity, f.Owner, f.Comment, f.Privileges, f.PrivilegesDefault, body.Definition, constructs}, nil
+		return &routineParts{f.Origin, f.RoutineIdentity, f.Owner, f.Comment, f.Privileges, f.PrivilegesDefault, body.Definition, f.OID, constructs}, nil
 	})
 }
 
@@ -127,7 +134,7 @@ func (sc *Scripter) ScriptProcedure(ctx context.Context, schema, name string, ar
 		if err != nil {
 			return nil, err
 		}
-		return &routineParts{p.Origin, p.RoutineIdentity, p.Owner, p.Comment, p.Privileges, p.PrivilegesDefault, body.Definition, ObjectName{}}, nil
+		return &routineParts{p.Origin, p.RoutineIdentity, p.Owner, p.Comment, p.Privileges, p.PrivilegesDefault, body.Definition, p.OID, ObjectName{}}, nil
 	})
 }
 

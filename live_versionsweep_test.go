@@ -2461,6 +2461,15 @@ func sweepScripter(sw *sweep, db *Database) {
 		}
 		return err
 	})
+	sw.call("Scripter.ScriptFunction(app.touch)", func(ctx context.Context) error {
+		o := DefaultScriptOptions()
+		o.Verb = ScriptDropAndCreate
+		s, err := NewScripter(db, o).ScriptFunction(ctx, "app", "touch", nil)
+		if err == nil && (!strings.HasPrefix(s, "DROP FUNCTION app.touch();\n") || strings.Contains(s, "FAMILY") || strings.Contains(s, "EXTENSION")) {
+			err = fmt.Errorf("script:\n%s", s)
+		}
+		return err
+	})
 	sw.call("Scripter.ScriptDatabaseObjects(describe)", func(ctx context.Context) error {
 		s, err := db.SchemaByName(ctx, "app")
 		if err != nil {

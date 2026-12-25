@@ -83,8 +83,13 @@ writes only with options or providers the lab lacks (security labels). Known gap
   SESSION AUTHORIZATION); nor is a membership's `GRANTED BY`: several
   grantors' grants of one role to one member are written as one, with the
   union of their options.
-- **`DEPENDS ON EXTENSION`** and what was granted or revoked on initdb's
-  objects are in the whole-database script alone, not in an object's own.
+- **What was granted or revoked on initdb's objects** is in the whole-database
+  script alone, not in an object's own. So is **`DEPENDS ON EXTENSION`** on an
+  object's CREATE: its DROP and CREATE, and its ALTER where that replaces it,
+  restate it (`scripter_restore.go`), but not on a constraint's index in the
+  constraint's script, nor on an index attached to a parent's.
+- **A table's subscriptions**: DROP and CREATE ends its replication, which a
+  note names with the `REFRESH PUBLICATION` that starts it again.
 - **An inheritance child attached later (`ALTER TABLE … INHERIT`) with its
   columns in another order** than its parent's comes back in the parent's, as
   from pg_dump. A partition's order is kept.

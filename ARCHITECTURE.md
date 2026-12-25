@@ -2667,6 +2667,11 @@ only (`ErrInvalidRequest` for another verb, nothing sent).
   `information_schema` is left out: initdb records no starting ACL of it.
   `public` starts with USAGE for PUBLIC, so `scriptSchema` revokes it where
   PUBLIC does not hold it.
+- **What DROP takes along without refusing** (`scripter_restore.go`,
+  `scriptRestoring`) ends a DROP and CREATE script: the loose places of a
+  function or operator in operator families, and `DEPENDS ON EXTENSION` on the
+  object, its indexes and its triggers. `CREATE OR REPLACE` of a function,
+  procedure or trigger loses the latter too, so their ALTER restates it.
 - **DEPENDS ON EXTENSION** (`extensionDependencies`, deptype `x`) follows the
   item creating its object (`dbItem.after`); a constraint's index and a
   partition's copy of a trigger get an item (`dependOnExtensions`).

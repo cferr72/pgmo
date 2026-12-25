@@ -151,15 +151,28 @@ type extensionDependency struct {
 // extensionDependenciesQuery reads the 'x' edges of pg_depend, each with the
 // type and identity pg_identify_object gives its object: the latter names a
 // function, a materialized view, an index and a trigger ("t on s.r") as ALTER
-// does.
+// does. It ends in its WHERE, without the ORDER BY.
 const extensionDependenciesQuery = `SELECT oc.relname::pg_catalog.text, d.objid, d.refobjid, COALESCE(i.name, ''),
 	i.type, i.identity, e.extname::pg_catalog.text
 FROM pg_catalog.pg_depend d
 JOIN pg_catalog.pg_class oc ON oc.oid = d.classid
 JOIN pg_catalog.pg_extension e ON e.oid = d.refobjid
 CROSS JOIN LATERAL pg_catalog.pg_identify_object(d.classid, d.objid, 0) AS i
-WHERE d.deptype = 'x' AND d.refclassid = 'pg_catalog.pg_extension'::pg_catalog.regclass AND d.objid >= 16384
+WHERE d.deptype = 'x' AND d.refclassid = 'pg_catalog.pg_extension'::pg_catalog.regclass AND d.objid >= 16384`
+
+const extensionDependenciesOrder = `
 ORDER BY 1, i.identity COLLATE pg_catalog."C"`
+
+// extensionDependenciesOfObject narrows extensionDependenciesQuery to the object $2 of
+// the catalog $1 and, of a relation, its indexes and triggers. Not an index
+// attached to a parent's: the name it is made again under is the server's.
+const extensionDependenciesOfObject = `
+	AND (oc.relname = $1::pg_catalog.text AND d.objid = $2::pg_catalog.oid
+		OR $1::pg_catalog.text = 'pg_class' AND (
+			oc.relname = 'pg_class' AND d.objid IN (SELECT x.indexrelid FROM pg_catalog.pg_index x
+				JOIN pg_catalog.pg_class xc ON xc.oid = x.indexrelid
+				WHERE x.indrelid = $2::pg_catalog.oid AND NOT xc.relispartition)
+			OR oc.relname = 'pg_trigger' AND d.objid IN (SELECT t.oid FROM pg_catalog.pg_trigger t WHERE t.tgrelid = $2::pg_catalog.oid)))`
 
 // extensionDependents are the keywords ALTER takes for the types of object
 // that may depend on an extension, by pg_identify_object's name.
@@ -174,6 +187,16 @@ var extensionDependents = map[string]string{
 // extensionDependencies reads extensionDependenciesQuery, on the render
 // transaction ctx carries.
 func (d *Database) extensionDependencies(ctx context.Context) ([]extensionDependency, error) {
+	return d.readExtensionDependencies(ctx, "")
+}
+
+// extensionDependenciesOf is extensionDependencies of the object at addr and,
+// of a relation, its indexes and triggers.
+func (d *Database) extensionDependenciesOf(ctx context.Context, addr ObjectAddress) ([]extensionDependency, error) {
+	return d.readExtensionDependencies(ctx, extensionDependenciesOfObject, addr.Catalog, addr.OID)
+}
+
+func (d *Database) readExtensionDependencies(ctx context.Context, where string, args ...any) ([]extensionDependency, error) {
 	q, err := d.server.onDatabase(ctx, d.Name)
 	if err != nil {
 		return nil, err
@@ -191,7 +214,7 @@ func (d *Database) extensionDependencies(ctx context.Context) ([]extensionDepend
 			}
 			x.statement = "ALTER " + keyword + " " + identity + " DEPENDS ON EXTENSION " + pgsql.QuoteIdent(extension)
 			return x, nil
-		}, extensionDependenciesQuery)
+		}, extensionDependenciesQuery+where+extensionDependenciesOrder, args...)
 }
 
 // unscriptedObjectsQuery describes the user objects of the kinds pgmo reads
