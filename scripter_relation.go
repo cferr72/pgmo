@@ -62,6 +62,11 @@ func (sc *Scripter) readTable(ctx context.Context, schema, name string) (*tableP
 	if err := withIndexParameters(p.constraints, p.indexes); err != nil {
 		return nil, err
 	}
+	if sc.opts.IncludeComments {
+		if err := t.dropRenamedKeyComments(ctx, p.constraints); err != nil {
+			return nil, err
+		}
+	}
 	if p.triggers, err = t.Triggers(ctx); err != nil {
 		return nil, err
 	}
@@ -144,11 +149,7 @@ func (sc *Scripter) tableScript(p *tableParts) (string, error) {
 	}
 	op := "script table " + pgsql.QualifiedName(t.Schema, t.Name)
 	script, err := o.script(op, o.drop("TABLE", name), func(s *scriptText) error {
-		made := p
-		attach := p.reordered() || p.keyAttached()
-		if attach {
-			made = p.standalone()
-		}
+		made, attach := p.made()
 		create, err := sc.createTable(made, name)
 		if err != nil {
 			return wrapScript(op, err)
@@ -211,14 +212,6 @@ func (p *tableParts) repeatsKey(c *Constraint) bool {
 	return false
 }
 
-// writtenNotNull reports c a NOT NULL constraint that p's CREATE writes though
-// the column inherits it (columnNotNull).
-func (p *tableParts) writtenNotNull(c *Constraint) bool {
-	return c.Kind == ConstraintNotNull && c.Validated && slices.ContainsFunc(p.columns, func(x *Column) bool {
-		return len(c.Columns) == 1 && x.Name == c.Columns[0] && differsFromInherited(x, c)
-	})
-}
-
 // reordered reports a partition whose columns are in another order than its
 // parent's. PARTITION OF gives it the parent's, which would change what an
 // INSERT without a column list and SELECT * mean, so it is made as a table of
@@ -249,6 +242,14 @@ func reorderedColumns(columns []*Column) bool {
 		last = c.Inherited.Number
 	}
 	return false
+}
+
+// made is p as its CREATE TABLE writes it, and whether ATTACH PARTITION follows.
+func (p *tableParts) made() (*tableParts, bool) {
+	if p.reordered() || p.keyAttached() {
+		return p.standalone(), true
+	}
+	return p, false
 }
 
 // standalone is p as the table to attach: no parent, and every column and CHECK
@@ -534,7 +535,7 @@ func (sc *Scripter) tableTail(p *tableParts, name string) []string {
 	seqComments, seqPrivileges := sc.identityStatements(p.columns, t.Persistence, t.Owner, seqName)
 	stmts = append(stmts, seqComments...)
 	for _, c := range p.constraints {
-		if c.IsLocal || p.writtenNotNull(c) {
+		if c.IsLocal || writtenNotNull(p.columns, c) || inheritedComment(p.columns, c) {
 			stmts = append(stmts, o.comment("CONSTRAINT "+pgsql.QuoteIdent(c.Name)+" ON "+name, c.Comment))
 		}
 	}
@@ -1322,7 +1323,7 @@ func (sc *Scripter) foreignTableScript(p *foreignTableParts) (string, error) {
 		seqComments, seqPrivileges := sc.identityStatements(columns, PersistencePermanent, f.Owner, seqName)
 		s.add(seqComments...)
 		for _, c := range constraints {
-			if c.IsLocal {
+			if c.IsLocal || writtenNotNull(columns, c) || inheritedComment(columns, c) {
 				s.add(o.comment("CONSTRAINT "+pgsql.QuoteIdent(c.Name)+" ON "+fname, c.Comment))
 			}
 		}

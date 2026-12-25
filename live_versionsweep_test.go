@@ -119,6 +119,9 @@ var sweepSchema = []string{
 	// A partitioned table's, with a partition's copy in a state of its own.
 	`CREATE TRIGGER part_touch BEFORE INSERT ON app.part FOR EACH ROW EXECUTE FUNCTION app.touch()`,
 	`ALTER TABLE app.part_2026 DISABLE TRIGGER part_touch`,
+	// A commented partition's copy of a key.
+	`ALTER TABLE app.part ADD CONSTRAINT part_child FOREIGN KEY (id) REFERENCES app.child`,
+	`COMMENT ON CONSTRAINT part_child ON app.part_2026 IS 'sweep'`,
 	// A view's INSTEAD OF trigger with arguments, and a commented event
 	// trigger narrowed to one command tag.
 	`CREATE TRIGGER names_update INSTEAD OF UPDATE ON app.parent_names FOR EACH ROW EXECUTE FUNCTION app.touch('a', '')`,
@@ -2443,6 +2446,13 @@ func sweepScripter(sw *sweep, db *Database) {
 		if err == nil && (!strings.HasPrefix(s, "DROP TABLE app.parent;\n") ||
 			!strings.HasSuffix(s, "\nALTER PUBLICATION sweep_pub ADD TABLE ONLY app.parent;\n\n"+
 				"ALTER PUBLICATION sweep_repl_pub ADD TABLE ONLY app.parent (id, name) WHERE ((id > 0));\n")) {
+			err = fmt.Errorf("script:\n%s", s)
+		}
+		return err
+	})
+	sw.call("Scripter.ScriptTable(app.part_2026)", func(ctx context.Context) error {
+		s, err := NewScripter(db, DefaultScriptOptions()).ScriptTable(ctx, "app", "part_2026")
+		if err == nil && !strings.Contains(s, "\nCOMMENT ON CONSTRAINT part_child ON app.part_2026 IS 'sweep';\n") {
 			err = fmt.Errorf("script:\n%s", s)
 		}
 		return err
