@@ -112,8 +112,10 @@ section overrides them. In short:
   whose row the family's `scanX(owner, scan)` builds is `readByName`; another
   single-row read where no row means absent ends in `foundRow`/`rowErr`
   (`pgx.ErrNoRows` → `notFoundf`). The query's, a scan's and `rows.Err`'s
-  failures share one wrap there. No `Query`/`QueryRow`/`Next()` loop/direct
-  `query` outside `statement.go`/`rows.go` (`rows_test.go` enforces it).
+  failures share one wrap there. A scan runs before the `return`, never in
+  it: `return v, scan(&v)` may read `v` first. No `Query`/`QueryRow`/`Next()`
+  loop/direct `query` outside `statement.go`/`rows.go` (`rows_test.go`
+  enforces it).
 - **Every read is in the version sweep** (`ARCHITECTURE.md` § Version
   sweep): a function sending a read gets a `sweepReaders` entry and a
   `sweepMustCall` label the live sweep calls (`TestSweepCoversEveryRead`); a

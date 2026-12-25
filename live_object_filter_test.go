@@ -48,7 +48,8 @@ func TestLiveObjectFilter(t *testing.T) {
 		}
 		rows, err := scanRows(ctx, admin, "list relations", func(scan func(...any) error) ([2]string, error) {
 			var r [2]string
-			return r, scan(&r[0], &r[1])
+			err := scan(&r[0], &r[1])
+			return r, err
 		}, `SELECT n.nspname, c.relname FROM pg_catalog.pg_class c
 			JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
 			WHERE c.relkind = $1`+where+` ORDER BY n.nspname, c.relname`, args...)

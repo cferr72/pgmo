@@ -1280,7 +1280,8 @@ func (w sweepWriter) Checkpoint(ctx context.Context) error {
 
 func (w sweepWriter) Answer(ctx context.Context) (int, error) {
 	var n int
-	return n, queryRowScan(ctx, w.s.on(ctx), "SELECT 42", nil, &n, new(string))
+	err := queryRowScan(ctx, w.s.on(ctx), "SELECT 42", nil, &n, new(string))
+	return n, err
 }
 
 func (w sweepWriter) Listing(ctx context.Context, f ObjectFilter) ([]string, error) {

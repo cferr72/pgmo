@@ -239,7 +239,8 @@ func TestLiveSequences(t *testing.T) {
 	}
 	view, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (viewRow, error) {
 		var v viewRow
-		return v, r.Scan(&v.schema, &v.name, &v.owner, &v.typ, &v.start, &v.min, &v.max, &v.inc, &v.csz, &v.cycle)
+		err := r.Scan(&v.schema, &v.name, &v.owner, &v.typ, &v.start, &v.min, &v.max, &v.inc, &v.csz, &v.cycle)
+		return v, err
 	})
 	if err != nil {
 		t.Fatal(err)

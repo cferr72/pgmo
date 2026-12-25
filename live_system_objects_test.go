@@ -71,7 +71,8 @@ func TestLiveSystemObjects(t *testing.T) {
 		t.Helper()
 		rows, err := scanRows(ctx, conn, "read origins", func(scan func(...any) error) (named, error) {
 			var r named
-			return r, scan(append([]any{&r.schema, &r.name}, scanOrigin(&r.Origin)...)...)
+			err := scan(append([]any{&r.schema, &r.name}, scanOrigin(&r.Origin)...)...)
+			return r, err
 		}, sql)
 		if err != nil {
 			t.Fatal(err)
@@ -153,7 +154,8 @@ func TestLiveSystemObjects(t *testing.T) {
 				}
 				rows, err := scanRows(ctx, conn, "filter relations", func(scan func(...any) error) ([2]string, error) {
 					var r [2]string
-					return r, scan(&r[0], &r[1])
+					err := scan(&r[0], &r[1])
+					return r, err
 				}, `SELECT n.nspname, c.relname FROM pg_catalog.pg_class c
 					JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace WHERE true`+where, args...)
 				if err != nil {
