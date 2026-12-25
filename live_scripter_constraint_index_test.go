@@ -80,10 +80,10 @@ func TestLiveScriptConstraintCopyIndexes(t *testing.T) {
 		}
 		return got
 	}
-	script := func(o ScriptOptions, verb ScriptVerb, name string) string {
+	script := func(o ScriptOptions, verb ScriptVerb, table, name string) string {
 		t.Helper()
 		o.Verb = verb
-		s, err := NewScripter(l.s.DatabaseRef(l.db), o).ScriptConstraint(l.ctx, "public", "p", name)
+		s, err := NewScripter(l.s.DatabaseRef(l.db), o).ScriptConstraint(l.ctx, "public", table, name)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -94,7 +94,7 @@ func TestLiveScriptConstraintCopyIndexes(t *testing.T) {
 	want := state()
 	for _, name := range names {
 		for _, o := range []ScriptOptions{DefaultScriptOptions(), bare} {
-			remake, drop, create := script(o, ScriptDropAndCreate, name), script(o, ScriptDrop, name), script(o, ScriptCreate, name)
+			remake, drop, create := script(o, ScriptDropAndCreate, "p", name), script(o, ScriptDrop, "p", name), script(o, ScriptCreate, "p", name)
 			if strings.Count(drop, ";\n") != 1 {
 				t.Errorf("%s: DROP is\n%s", name, drop)
 			}
@@ -114,12 +114,12 @@ func TestLiveScriptConstraintCopyIndexes(t *testing.T) {
 	}
 	o := DefaultScriptOptions()
 	o.IncludeComments = false
-	if s := script(o, ScriptDropAndCreate, "k"); strings.Contains(s, "COMMENT") || !strings.Contains(s, "REPLICA IDENTITY USING INDEX p1_a_key") {
+	if s := script(o, ScriptDropAndCreate, "p", "k"); strings.Contains(s, "COMMENT") || !strings.Contains(s, "REPLICA IDENTITY USING INDEX p1_a_key") {
 		t.Errorf("without comments:\n%s", s)
 	}
 
-	// A partition with a key of its own like it: the server takes that one for
-	// the copy, so nothing is said of the copy's index.
+	// A CREATE alone, which may run without a partition's own key like it, says
+	// nothing of the copy: beside that key the server takes it for the copy.
 	l.exec(l.conn,
 		`CREATE TABLE public.q (a integer, CONSTRAINT k2 UNIQUE (a)) PARTITION BY LIST (a)`,
 		`CREATE TABLE public.q1 PARTITION OF public.q FOR VALUES IN (1)`,
@@ -127,11 +127,8 @@ func TestLiveScriptConstraintCopyIndexes(t *testing.T) {
 		`COMMENT ON CONSTRAINT q1_a_key ON public.q1 IS 'copy'`,
 		`COMMENT ON CONSTRAINT own ON public.q1 IS 'own'`)
 	o = DefaultScriptOptions()
-	o.Verb = ScriptDropAndCreate
-	s, err := NewScripter(l.s.DatabaseRef(l.db), o).ScriptConstraint(l.ctx, "public", "q", "k2")
-	if err != nil {
-		t.Fatal(err)
-	}
+	s := script(o, ScriptCreate, "q", "k2")
+	l.exec(l.conn, `ALTER TABLE public.q DROP CONSTRAINT k2`)
 	if _, err := l.conn.Exec(l.ctx, s); err != nil {
 		t.Fatalf("%v\n%s", err, s)
 	}
@@ -152,7 +149,9 @@ func TestLiveScriptConstraintCopyIndexes(t *testing.T) {
 	l.exec(l.conn,
 		`CREATE TABLE public.e (a integer, CONSTRAINT ex EXCLUDE USING btree (a WITH =) USING INDEX TABLESPACE `+tbsp+`) PARTITION BY LIST (a)`,
 		`CREATE TABLE public.e1 PARTITION OF public.e FOR VALUES IN (1)`)
-	if s, err = NewScripter(l.s.DatabaseRef(l.db), o).ScriptConstraint(l.ctx, "public", "e", "ex"); err != nil {
+	o.Verb = ScriptDropAndCreate
+	s, err := NewScripter(l.s.DatabaseRef(l.db), o).ScriptConstraint(l.ctx, "public", "e", "ex")
+	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err := l.conn.Exec(l.ctx, s); err != nil {

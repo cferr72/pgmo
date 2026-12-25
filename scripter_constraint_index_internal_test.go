@@ -16,13 +16,13 @@ func TestCopyIndexStatements(t *testing.T) {
 		return copyIndex{table: &Table{Schema: schema, Name: table},
 			index: &Index{Name: name, Constraint: name, KeyColumns: []string{"a"}, Parent: root, Root: root}}
 	}
-	if got := sc.copyIndexStatements("s", []copyIndex{index("s", "t", "t_a_key"), index("o", "t", "t_a_key")}); got != nil {
+	if got := sc.copyIndexStatements("s", []copyIndex{index("s", "t", "t_a_key"), index("o", "t", "t_a_key")}, false); got != nil {
 		t.Errorf("indexes as made: %q", got)
 	}
 	here, there := index("s", "t", "mine"), index("O o", "t", "mine")
 	here.comment, there.comment = "here", "there"
 	there.index.ReplicaIdentity = true
-	got := slices.DeleteFunc(sc.copyIndexStatements("s", []copyIndex{here, there}), func(s string) bool { return strings.HasPrefix(s, "DO ") })
+	got := slices.DeleteFunc(sc.copyIndexStatements("s", []copyIndex{here, there}, false), func(s string) bool { return strings.HasPrefix(s, "DO ") })
 	want := []string{`COMMENT ON CONSTRAINT mine ON t IS 'here'`,
 		`ALTER TABLE ONLY "O o".t REPLICA IDENTITY USING INDEX mine`, `COMMENT ON CONSTRAINT mine ON "O o".t IS 'there'`}
 	if !slices.Equal(got, want) {
@@ -30,8 +30,44 @@ func TestCopyIndexStatements(t *testing.T) {
 	}
 	long := strings.Repeat("t", 60)
 	name := defaultIndexName(long+"1", here.index)
-	got = sc.copyIndexStatements("s", []copyIndex{index("s", long+"1", name), index("s", long+"2", name+"1")})
+	got = sc.copyIndexStatements("s", []copyIndex{index("s", long+"1", name), index("s", long+"2", name+"1")}, false)
 	if len(got) != 2 || !strings.Contains(got[0], "to_regclass('"+name+"')") || !strings.Contains(got[1], "to_regclass('"+name+"1')") {
 		t.Errorf("names given twice: %q", got)
+	}
+}
+
+// The key is added to each table alone, under the copies' names and with its
+// own definition, and each index attached to the one right above it; what the
+// copies have of their own follows without a rename.
+func TestAddKeyApart(t *testing.T) {
+	sc := &Scripter{opts: ScriptOptions{IncludeComments: true}}
+	index := func(schema, table, name string, parent ObjectName) copyIndex {
+		return copyIndex{table: &Table{Schema: schema, Name: table},
+			index: &Index{Name: name, Constraint: name, KeyColumns: []string{"a"}, Parent: parent, Root: ObjectName{"s", "k"}}}
+	}
+	copies := []copyIndex{index("s", "mid", "M m", ObjectName{"s", "k"}), index("O o", "t", "t_a_key", ObjectName{"s", "M m"}),
+		index("s", "deep", "d", ObjectName{"O o", "t_a_key"})}
+	copies[1].comment = "there"
+	got := append(sc.opts.addKeyApart("s", "p", &Constraint{Name: "k", Definition: "UNIQUE (a)"}, copies), sc.copyIndexStatements("s", copies, true)...)
+	want := []string{
+		`ALTER TABLE ONLY p ADD CONSTRAINT k UNIQUE (a)`,
+		`ALTER TABLE ONLY mid ADD CONSTRAINT "M m" UNIQUE (a)`,
+		`ALTER INDEX k ATTACH PARTITION "M m"`,
+		`ALTER TABLE ONLY "O o".t ADD CONSTRAINT t_a_key UNIQUE (a)`,
+		`ALTER INDEX "M m" ATTACH PARTITION "O o".t_a_key`,
+		`ALTER TABLE ONLY deep ADD CONSTRAINT d UNIQUE (a)`,
+		`ALTER INDEX "O o".t_a_key ATTACH PARTITION d`,
+		`COMMENT ON CONSTRAINT t_a_key ON "O o".t IS 'there'`,
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
+func TestAttachesExclusions(t *testing.T) {
+	for num, want := range map[ServerVersion]bool{170010: false, 170011: true, 180000: false, 180004: false, 180005: true, 190000: true} {
+		if got := attachesExclusions(num); got != want {
+			t.Errorf("%s: %v, want %v", num, got, want)
+		}
 	}
 }

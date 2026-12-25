@@ -776,8 +776,9 @@ func (sc *Scripter) ScriptIndex(ctx context.Context, schema, table, name string)
 // of their copies follow. So does what a partition's index for a primary key,
 // unique or exclusion constraint has of its own (copyIndexStatements). DROP and
 // CREATE of a partitioned table's foreign key leaves partitions the keys of
-// their own like it (keepPartitionKeys). A constraint the table inherits is its
-// parent's: ErrInvalidRequest.
+// their own like it (keepPartitionKeys), and of its other keys those on the same
+// columns (addKeyApart). A constraint the table inherits is its parent's:
+// ErrInvalidRequest.
 func (sc *Scripter) ScriptConstraint(ctx context.Context, schema, table, name string) (string, error) {
 	type found struct {
 		table      *Table
@@ -785,6 +786,7 @@ func (sc *Scripter) ScriptConstraint(ctx context.Context, schema, table, name st
 		copies     []*Constraint
 		own        []*Constraint // partitions' foreign keys like it
 		indexes    []copyIndex
+		apart      bool // a partition has a key of its own on the same columns
 	}
 	op := "script constraint " + pgsql.QuoteIdent(name) + " on " + pgsql.QualifiedName(schema, table)
 	return scriptOf(ctx, sc.in(schema), func(ctx context.Context) (found, error) {
@@ -819,8 +821,16 @@ func (sc *Scripter) ScriptConstraint(ctx context.Context, schema, table, name st
 						return found{}, err
 					}
 				}
-				f.indexes, err = t.constraintCopyIndexes(ctx, c, indexes)
-				return f, err
+				if f.indexes, err = t.constraintCopyIndexes(ctx, c, indexes); err != nil {
+					return found{}, err
+				}
+				taken := func(x copyIndex) bool { return x.taken }
+				if sc.opts.Verb == ScriptDropAndCreate {
+					f.apart = slices.ContainsFunc(f.indexes, taken)
+				} else {
+					f.indexes = slices.DeleteFunc(f.indexes, taken)
+				}
+				return f, nil
 			}
 		}
 		return found{}, notFoundf("pgmo: %s: no such constraint", op)
@@ -832,13 +842,17 @@ func (sc *Scripter) ScriptConstraint(ctx context.Context, schema, table, name st
 		tname := o.name(schema, table)
 		before, after := o.keepPartitionKeys(schema, f.own)
 		return o.scriptDrops(op, append(before, o.dropConstraint(f.table, tname, c)), func(s *scriptText) error {
-			s.add(addConstraint(f.table, tname, c))
+			if f.apart {
+				s.add(o.addKeyApart(schema, tname, c, f.indexes)...)
+			} else {
+				s.add(addConstraint(f.table, tname, c))
+			}
 			s.add(after...)
 			s.add(o.comment("CONSTRAINT "+pgsql.QuoteIdent(c.Name)+" ON "+tname, c.Comment))
 			for _, x := range f.copies {
 				s.add(o.comment("CONSTRAINT "+pgsql.QuoteIdent(x.Name)+" ON "+o.nameIn(schema, x.Table.Schema, x.Table.Name), x.Comment))
 			}
-			s.add(sc.copyIndexStatements(schema, f.indexes)...)
+			s.add(sc.copyIndexStatements(schema, f.indexes, f.apart)...)
 			return nil
 		})
 	})
