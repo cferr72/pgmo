@@ -354,8 +354,8 @@ type dbScript struct {
 	byAddr map[ObjectAddress]int
 	owner  map[ObjectAddress]ObjectAddress
 	parts  map[ObjectAddress]orderPartRow
-	// triggerStates are the items setting the state of a partition's copy of
-	// a trigger, by the copy.
+	// triggerStates are the items setting the state and the comment of a
+	// partition's copy of a trigger, by the copy.
 	triggerStates map[ObjectAddress]int
 	// indexStates are the items restating what a partition's index, made with
 	// its parent's, has of its own, by that index.
@@ -940,15 +940,17 @@ func (b *dbScript) addStatistics(rel int, schema, table string, stats []*Statist
 }
 
 // addTriggers adds an item for each trigger on the relation item rel; for a
-// partition's copy of its parent's, only one setting a state of its own.
+// partition's copy of its parent's, only one setting a state of its own or a
+// comment.
 func (b *dbScript) addTriggers(rel int, schema, table, relName string, triggers []*Trigger) {
 	o := b.sc.opts
 	for _, tr := range triggers {
 		tname := pgsql.QuoteIdent(tr.Name)
+		comment := o.comment("TRIGGER "+tname+" ON "+relName, tr.Comment)
 		if tr.Inherited {
-			if state := inheritedTriggerState(tr, relName); state != "" {
+			if state := inheritedTriggerState(tr, relName); state != "" || comment != "" {
 				b.part(rel, ObjectAddress{}, ScriptedTrigger, rankTrigger, schema, table, tr.Name,
-					"trigger "+tname+" on "+pgsql.QualifiedName(schema, table), statements(state))
+					"trigger "+tname+" on "+pgsql.QualifiedName(schema, table), statements(state, comment))
 				if b.triggerStates == nil {
 					b.triggerStates = map[ObjectAddress]int{}
 				}
@@ -958,7 +960,7 @@ func (b *dbScript) addTriggers(rel int, schema, table, relName string, triggers 
 		}
 		b.part(rel, tr.Address(), ScriptedTrigger, rankTrigger, schema, table, tr.Name,
 			"trigger "+tname+" on "+pgsql.QualifiedName(schema, table),
-			statements(append(b.sc.triggerStatements(tr, relName, false), o.comment("TRIGGER "+tname+" ON "+relName, tr.Comment))...))
+			statements(append(b.sc.triggerStatements(tr, relName, false), comment)...))
 	}
 }
 

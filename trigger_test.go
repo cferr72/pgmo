@@ -264,11 +264,11 @@ func TestTriggerRef(t *testing.T) {
 
 // A partitioned table's trigger: its script sets the partitions' copies the
 // read gives, in its order, after the trigger's own state and before its
-// comment; a copy in another schema is qualified whatever SchemaQualify. A
+// comment, which the copies' follow; a copy in another schema is qualified whatever SchemaQualify. A
 // DROP, and another table's trigger, do not read them.
 func TestScriptTriggerCopyStates(t *testing.T) {
 	const copiesMatch = "WITH RECURSIVE up"
-	copyTypes := []uint32{pgtype.OIDOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID}
+	copyTypes := []uint32{pgtype.OIDOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID}
 	row := func(kind string) []any {
 		return []any{uint32(60010), "app", "p", kind, false, "",
 			"tr", "CREATE TRIGGER tr AFTER INSERT ON app.p …", int32(5), nil, "app", "touch", nil,
@@ -284,7 +284,8 @@ func TestScriptTriggerCopyStates(t *testing.T) {
 	}{
 		{"create", "p", pgmo.ScriptOptions{SchemaQualify: true, IncludeComments: true}, create +
 			"ALTER TABLE app.p DISABLE TRIGGER tr;\n\nALTER TABLE app.z ENABLE TRIGGER tr;\n\n" +
-			"ALTER FOREIGN TABLE \"O o\".a ENABLE ALWAYS TRIGGER tr;\n\nCOMMENT ON TRIGGER tr ON app.p IS 'c';\n", true},
+			"ALTER FOREIGN TABLE \"O o\".a ENABLE ALWAYS TRIGGER tr;\n\nCOMMENT ON TRIGGER tr ON app.p IS 'c';\n\n" +
+			"COMMENT ON TRIGGER tr ON \"O o\".a IS 'it''s';\n\nCOMMENT ON TRIGGER tr ON app.q IS 'q';\n", true},
 		{"unqualified", "p", pgmo.ScriptOptions{}, create +
 			"ALTER TABLE p DISABLE TRIGGER tr;\n\nALTER TABLE z ENABLE TRIGGER tr;\n\n" +
 			"ALTER FOREIGN TABLE \"O o\".a ENABLE ALWAYS TRIGGER tr;\n", true},
@@ -295,8 +296,9 @@ func TestScriptTriggerCopyStates(t *testing.T) {
 			f := pgmotest.New(t)
 			other := f.Database("appdb")
 			other.On(copiesMatch, rowsOf(copyTypes,
-				[]any{uint32(60011), "app", "z", "p", "tr", "O", "D"},
-				[]any{uint32(60012), "O o", "a", "f", "tr", "A", "D"}))
+				[]any{uint32(60011), "app", "z", "p", "tr", "O", "D", ""},
+				[]any{uint32(60012), "O o", "a", "f", "tr", "A", "D", "it's"},
+				[]any{uint32(60013), "app", "q", "r", "tr", "D", "D", "q"}))
 			other.On(triggerMatch+"\nJOIN", rowsOf(triggerTypes, row(tc.kind)))
 			got, err := pgmo.NewScripter(f.Server().DatabaseRef("appdb"), tc.o).ScriptTrigger(t.Context(), "app", "p", "tr")
 			if err != nil || got != tc.want {

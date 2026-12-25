@@ -542,7 +542,7 @@ func TestOrderGraphDetachesOnlyTheLoopsParts(t *testing.T) {
 // addTable makes an item of every part written on its own — a foreign
 // key, a NOT VALID constraint, an index no constraint or parent's index
 // creates, a statistics object no extension owns, a rule, a trigger but a
-// partition's copy, a policy — each needing the table.
+// partition's copy without a comment, a policy — each needing the table.
 func TestAddTableParts(t *testing.T) {
 	b := fakeScript()
 	tbl := &Table{OID: 30000, Schema: "s", Name: "t", Kind: RelationTable}
@@ -564,8 +564,9 @@ func TestAddTableParts(t *testing.T) {
 		},
 		statistics: []*StatisticsObject{member, {OID: 30009, Schema: "s", Name: "st", Definition: "CREATE STATISTICS s.st ON a, b FROM s.t", StatisticsTarget: -1}},
 		rules:      []*Rule{{OID: 30010, Name: "r", Definition: "CREATE RULE r AS ON DELETE TO s.t DO INSTEAD NOTHING;"}},
-		triggers:   []*Trigger{{OID: 30011, Name: "tr", Definition: "CREATE TRIGGER tr …"}, {OID: 30012, Name: "copy", Inherited: true}},
-		policies:   []*Policy{{OID: 30013, Name: "pol", Permissive: true}},
+		triggers: []*Trigger{{OID: 30011, Name: "tr", Definition: "CREATE TRIGGER tr …"}, {OID: 30012, Name: "copy", Inherited: true},
+			{OID: 30016, Name: "commented", Inherited: true, Comment: "c"}},
+		policies: []*Policy{{OID: 30013, Name: "pol", Permissive: true}},
 	})
 	var got []string
 	for i, it := range b.g.items {
@@ -576,6 +577,7 @@ func TestAddTableParts(t *testing.T) {
 	}
 	want := []string{"table table s.t", "foreign key foreign key fk on s.t", "constraint constraint nv on s.t",
 		"index index s.own", "index index s.failed", "index index s.state", "statistics object statistics object s.st", "rule rule r on s.t", "trigger trigger tr on s.t",
+		"trigger trigger commented on s.t",
 		"policy policy pol on s.t"}
 	if !slices.Equal(got, want) {
 		t.Errorf("items\n%q\nwant\n%q", got, want)
