@@ -136,7 +136,7 @@ func (sc *Scripter) tableScript(p *tableParts) (string, error) {
 	op := "script table " + pgsql.QualifiedName(t.Schema, t.Name)
 	script, err := o.script(op, o.drop("TABLE", name), func(s *scriptText) error {
 		made := p
-		attach := p.reordered()
+		attach := p.reordered() || p.keyAttached()
 		if attach {
 			made = p.standalone()
 		}
@@ -213,6 +213,15 @@ func (p *tableParts) writtenNotNull(c *Constraint) bool {
 // its own (standalone) and attached.
 func (p *tableParts) reordered() bool {
 	return p.table.IsPartition && len(p.table.Parents) == 1 && reorderedColumns(p.columns)
+}
+
+// keyAttached reports a partition with a key of its own attached to a plain
+// index of its parent's. PARTITION OF makes that index a partition's of its own
+// before the key, which stays apart; ATTACH PARTITION takes the key's.
+func (p *tableParts) keyAttached() bool {
+	return p.table.IsPartition && len(p.table.Parents) == 1 && slices.ContainsFunc(p.indexes, func(i *Index) bool {
+		return i.Parent.Name != "" && !p.madeWithParent(i)
+	})
 }
 
 // reorderedColumns is reordered for a partition's columns, a foreign one's too.
