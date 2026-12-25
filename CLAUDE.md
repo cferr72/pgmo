@@ -19,17 +19,17 @@ Module `github.com/radix29/pgmo`, MIT.
 
 ## Upstream baseline
 
-pgmo is modelled on gosmo at **`836a0a1c44f451f10c43d486aee19ad4fb45a3af`**
-(2026-12-24 23:39:12 +01:00, `v0.6.2-63-g836a0a1`). Related baselines (the
+pgmo is modelled on gosmo at **`76f425cba04506b88115d1c268fae02fdebb5539`**
+(2026-12-25 11:13:30 +01:00, `v0.6.2-67-g76f425c`). Related baselines (the
 full table is `~/go/pgms/docs/upstream.md` § Upstream baseline): gossms
-`d02c31720209326df79c11485124636be098bf81` (2026-12-24), tuikit
-`357623df7ef7ca6bcbe46f04278d8c16838020e7` (2026-12-24).
+`baf22b337995eade3c28ee6c5c0452b78dc7fd8b` (2026-12-25), tuikit
+`15197203d3513ffabcadfb62c1ed8211dc3e3b7c` (2026-12-25).
 
 To find gosmo fixes or conventions worth porting:
 
 ```bash
 git -C ~/go/gosmo fetch -q
-git -C ~/go/gosmo log --oneline --no-merges 836a0a1c44f4..origin/main
+git -C ~/go/gosmo log --oneline --no-merges 76f425cba045..origin/main
 git -C ~/go/gosmo show --stat <sha>
 ```
 
