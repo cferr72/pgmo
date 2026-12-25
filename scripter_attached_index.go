@@ -290,7 +290,7 @@ func (p *tableParts) hasDefaultName(i *Index) bool {
 // cut that are not ASCII.
 func defaultIndexName(table string, i *Index) string {
 	if i.Primary {
-		return defaultObjectName(table, "", "pkey")
+		return defaultObjectName(table, "", indexLabel(i))
 	}
 	columns := slices.Concat(i.KeyColumns, i.IncludedColumns)
 	for _, c := range columns {
@@ -302,14 +302,78 @@ func defaultIndexName(table string, i *Index) string {
 	if len(joined) > 63 {
 		return ""
 	}
-	label := "idx"
+	return defaultObjectName(table, joined, indexLabel(i))
+}
+
+// indexLabel is what the server ends the name it gives i with, a number apart.
+func indexLabel(i *Index) string {
 	switch {
+	case i.Primary:
+		return "pkey"
 	case i.Exclusion:
-		label = "excl"
+		return "excl"
 	case i.Constraint != "":
-		label = "key"
+		return "key"
 	}
-	return defaultObjectName(table, joined, label)
+	return "idx"
+}
+
+// lateKeys are the names of p's own keys that the server may give an index made
+// with its parent's: CREATE TABLE … PARTITION OF makes that one first, and would
+// fail on the key. ALTER TABLE adds them after it, their names freed
+// (freeKeyName).
+func (p *tableParts) lateKeys() []string {
+	if !p.table.IsPartition {
+		return nil
+	}
+	var late []string
+	for _, x := range p.indexes {
+		if x.Constraint != "" && !p.madeWithParent(x) && p.givesName(x.Name) {
+			late = append(late, x.Constraint)
+		}
+	}
+	return late
+}
+
+// givesName reports that the server may give name to an index made with p's
+// parent's: the default one of an index, a number after it where several have
+// the same, or, where that is not certain, any that ends as it does.
+func (p *tableParts) givesName(name string) bool {
+	unnumbered := strings.TrimRight(name, "0123456789")
+	made := map[string]int{}
+	for _, i := range p.indexes {
+		if !p.madeWithParent(i) {
+			continue
+		}
+		def := defaultIndexName(p.table.Name, i)
+		if def == "" && strings.HasSuffix(unnumbered, "_"+indexLabel(i)) {
+			return true
+		}
+		made[def]++
+	}
+	return made[name] > 0 || made[unnumbered] > 1
+}
+
+// freeKeyName takes the name of a key to add to the partition rel from the index
+// made with its parent's that the server gave it to, if one was.
+// attachedIndexStatements gives that one its own, which is another; the name until
+// then is not one renameAttached uses.
+func freeKeyName(rel, name string) string {
+	lit := pgsql.QuoteLiteral
+	return "DO " + pgsql.QuoteDollar(`
+DECLARE
+    taken pg_catalog.regclass := (
+        SELECT i.indexrelid
+        FROM pg_catalog.pg_index i
+        JOIN pg_catalog.pg_class c ON c.oid = i.indexrelid AND c.relispartition
+        WHERE i.indrelid = `+lit(rel)+`::pg_catalog.regclass
+            AND i.indexrelid = pg_catalog.to_regclass(`+lit(name)+`));
+BEGIN
+    IF taken IS NOT NULL THEN
+        EXECUTE pg_catalog.format('ALTER INDEX %s RENAME TO %I', taken, 'freed ' || taken::pg_catalog.oid);
+    END IF;
+END
+`)
 }
 
 // renameAttached gives rel's index attached to i's root its name back. A DO

@@ -2690,6 +2690,9 @@ only (`ErrInvalidRequest` for another verb, nothing sent).
   opens with a DO block (`renameAttached`) that finds the index by the topmost
   one's name (`Index.Root`) and gives it its own, swapping with an index the
   server gave that name; plain statements follow. `ScriptTable` writes the same.
+  A partition's own key with a name the server may give such an index, which
+  PARTITION OF makes first, is added after the CREATE (`tableParts.late`), in the
+  table's item, once a DO block has freed its name (`freeKeyName`).
   `attachedChanges` reads the settings of the indexes above, to write only what
   differs. The server refuses storage parameters on a partitioned index once
   made, so a partitioned partition with its own gets a DO block first
