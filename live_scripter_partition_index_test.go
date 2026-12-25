@@ -61,7 +61,45 @@ func TestLiveScriptPartitionIndexes(t *testing.T) {
 		`ALTER TABLE public.e1 ADD CONSTRAINT e1ab UNIQUE (a, b)`,
 		`CREATE UNIQUE INDEX eab ON public.e (a, b)`, // sorts before the other
 		`CREATE UNIQUE INDEX ez ON public.e (a)`,
-		`ALTER TABLE public.e1 ADD CONSTRAINT e1a UNIQUE (a)`)
+		`ALTER TABLE public.e1 ADD CONSTRAINT e1a UNIQUE (a)`,
+		// Keys with the name the server would give a copy: like that one, like
+		// another, like none; in schemas before and after the parent's.
+		`CREATE TABLE "A a".t (a integer NOT NULL, b integer NOT NULL, "C" integer) PARTITION BY LIST (a)`,
+		`CREATE UNIQUE INDEX t_1 ON "A a".t (a, b)`,
+		`CREATE UNIQUE INDEX t_2 ON "A a".t (a)`,
+		`CREATE UNIQUE INDEX t_3 ON "A a".t (a, "C")`, // a name the script is not certain of
+		`CREATE TABLE "A a".t1 PARTITION OF "A a".t FOR VALUES IN (1)`,
+		`ALTER TABLE "A a".t1 ADD CONSTRAINT own UNIQUE (a)`,
+		`ALTER INDEX "A a".t1_a_b_idx RENAME TO copied`,
+		`ALTER TABLE "A a".t1 ADD CONSTRAINT t1_a_b_idx UNIQUE (a, b)`,
+		`CREATE TABLE public.t2 PARTITION OF "A a".t FOR VALUES IN (2)`,
+		`ALTER INDEX public.t2_a_idx RENAME TO copied`,
+		`ALTER INDEX public.t2_a_b_idx RENAME TO copied2`,
+		`ALTER TABLE public.t2 ADD CONSTRAINT t2_a_idx UNIQUE (a, b), ADD CONSTRAINT t2_a_b_idx UNIQUE (b)`,
+		`CREATE TABLE public.t3 PARTITION OF "A a".t FOR VALUES IN (3)`,
+		`ALTER INDEX public."t3_a_C_idx" RENAME TO copied3`,
+		`ALTER TABLE public.t3 ADD CONSTRAINT "t3_a_C_idx" UNIQUE (a, "C")`,
+		`CREATE TABLE public.t4 PARTITION OF "A a".t FOR VALUES IN (4, 5) PARTITION BY LIST (a)`,
+		`ALTER INDEX public.t4_a_idx RENAME TO copied4`,
+		`ALTER TABLE public.t4 ADD CONSTRAINT t4_a_idx UNIQUE (a)`,
+		`CREATE TABLE public.t5 PARTITION OF public.t4 FOR VALUES IN (4)`,
+		`CREATE TABLE public.u (a integer NOT NULL, b integer) PARTITION BY LIST (a)`,
+		`CREATE UNIQUE INDEX u_1 ON public.u (a)`,
+		`CREATE TABLE "A a".u1 PARTITION OF public.u FOR VALUES IN (1)`,
+		`ALTER INDEX "A a".u1_a_idx RENAME TO copied5`,
+		`ALTER TABLE "A a".u1 ADD CONSTRAINT u1_a_idx UNIQUE (b)`,
+		// Of two alike above, the second's copy; and beside an attached key.
+		`CREATE UNIQUE INDEX u_2 ON public.u (a)`,
+		`CREATE TABLE public.u2 PARTITION OF public.u FOR VALUES IN (2)`,
+		`ALTER INDEX public.u2_a_idx1 RENAME TO copied6`,
+		`ALTER TABLE public.u2 ADD CONSTRAINT u2_a_idx1 UNIQUE (a)`,
+		`CREATE TABLE public.x (a integer NOT NULL, b integer NOT NULL) PARTITION BY LIST (a)`,
+		`CREATE TABLE public.x1 PARTITION OF public.x FOR VALUES IN (1)`,
+		`ALTER TABLE public.x1 ADD CONSTRAINT x1ab UNIQUE (a, b)`,
+		`CREATE UNIQUE INDEX xab ON public.x (a, b)`,
+		`CREATE UNIQUE INDEX xa ON public.x (a)`,
+		`ALTER INDEX public.x1_a_idx RENAME TO copied7`,
+		`ALTER TABLE public.x1 ADD CONSTRAINT x1_a_idx UNIQUE (a)`)
 	indexes := func() []string {
 		t.Helper()
 		l.exec(l.conn, `SET search_path = pg_catalog`) // as the script leaves it
@@ -81,23 +119,12 @@ func TestLiveScriptPartitionIndexes(t *testing.T) {
 		return got
 	}
 	want := indexes()
-	// A key with the name the server would give its copy: one of the two is
-	// lost, and the script still runs.
-	l.exec(l.conn,
-		`CREATE TABLE "A a".t (a integer NOT NULL, b integer NOT NULL) PARTITION BY LIST (a)`,
-		`CREATE UNIQUE INDEX t_1 ON "A a".t (a, b)`,
-		`CREATE UNIQUE INDEX t_2 ON "A a".t (a)`,
-		`CREATE TABLE "A a".t1 PARTITION OF "A a".t FOR VALUES IN (1)`,
-		`ALTER TABLE "A a".t1 ADD CONSTRAINT own UNIQUE (a)`, // like the other index's copy
-		`ALTER INDEX "A a".t1_a_b_idx RENAME TO copied`,
-		`ALTER TABLE "A a".t1 ADD CONSTRAINT t1_a_b_idx UNIQUE (a, b)`)
 	r := l.scriptDatabase(DefaultScriptOptions(), ObjectScriptOptions{})
 	if len(r.Warnings) > 0 {
 		t.Errorf("warnings %q", r.Warnings)
 	}
 	l.recreate()
 	l.exec(l.conn, r.String())
-	l.exec(l.conn, `DROP TABLE "A a".t`)
 	if got := indexes(); !slices.Equal(got, want) {
 		t.Errorf("got  %q\nwant %q\n%s", got, want, r)
 	}

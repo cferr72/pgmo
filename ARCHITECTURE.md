@@ -2703,8 +2703,7 @@ only (`ErrInvalidRequest` for another verb, nothing sent).
   copy and gives it its name: CREATE INDEX on the partitioned table would take
   it for the copy. A key's is in CREATE TABLE, so the whole partition follows
   the index above; not where a partition below has a key attached to that index,
-  which has to come first, nor before an index whose copy has the default name
-  one of the partition's keys has (`earlyTables`).
+  which has to come first (`earlyTables`).
 - **The comment of a constraint taken from a parent**
   (`scripter_inherited_constraint.go`), a CHECK, a NOT NULL (18) or a
   partition's copy of a foreign key, is an item after every table above and the
