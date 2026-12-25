@@ -545,9 +545,7 @@ func (sc *Scripter) tableTail(p *tableParts, name string) []string {
 		stmts = append(stmts, o.comment("POLICY "+pgsql.QuoteIdent(pol.Name)+" ON "+name, pol.Comment))
 	}
 	for _, tr := range p.triggers {
-		if !tr.Inherited {
-			stmts = append(stmts, o.comment("TRIGGER "+pgsql.QuoteIdent(tr.Name)+" ON "+name, tr.Comment))
-		}
+		stmts = append(stmts, o.comment("TRIGGER "+pgsql.QuoteIdent(tr.Name)+" ON "+name, tr.Comment))
 	}
 	for _, r := range p.rules {
 		stmts = append(stmts, o.comment("RULE "+pgsql.QuoteIdent(r.Name)+" ON "+name, r.Comment))
@@ -862,8 +860,9 @@ func triggerState(t *Trigger, rel string) string {
 // ScriptTrigger scripts the trigger name on the table, view or foreign
 // table schema.table: the server's CREATE TRIGGER (OR REPLACE under
 // ScriptAlter, but for a constraint trigger), its enabled state, that of each
-// partition's copy of it whose state is not its parent's, and its comment. A
-// partition's copy of its parent's trigger is the parent's: ErrInvalidRequest.
+// partition's copy of it whose state is not its parent's, its comment and its
+// copies'. A partition's copy of its parent's trigger is the parent's:
+// ErrInvalidRequest.
 func (sc *Scripter) ScriptTrigger(ctx context.Context, schema, table, name string) (string, error) {
 	op := "script trigger " + pgsql.QuoteIdent(name) + " on " + pgsql.QualifiedName(schema, table)
 	type parts struct {
@@ -894,6 +893,9 @@ func (sc *Scripter) ScriptTrigger(ctx context.Context, schema, table, name strin
 				s.add(inheritedTriggerState(c, o.nameIn(t.Schema, c.Schema, c.Table)))
 			}
 			s.add(o.comment("TRIGGER "+pgsql.QuoteIdent(t.Name)+" ON "+rel, t.Comment))
+			for _, c := range p.copies {
+				s.add(o.comment("TRIGGER "+pgsql.QuoteIdent(c.Name)+" ON "+o.nameIn(t.Schema, c.Schema, c.Table), c.Comment))
+			}
 			return nil
 		})
 	})
@@ -1325,9 +1327,7 @@ func (sc *Scripter) foreignTableScript(p *foreignTableParts) (string, error) {
 			}
 		}
 		for _, t := range p.triggers {
-			if !t.Inherited {
-				s.add(o.comment("TRIGGER "+pgsql.QuoteIdent(t.Name)+" ON "+fname, t.Comment))
-			}
+			s.add(o.comment("TRIGGER "+pgsql.QuoteIdent(t.Name)+" ON "+fname, t.Comment))
 		}
 		s.add(o.relationStatisticsTail(p.statistics, f.Schema)...)
 		s.add(o.privileges("TABLE "+fname, SecurableTable, f.Owner, f.Privileges, f.PrivilegesDefault, sc.db.server.version)...)

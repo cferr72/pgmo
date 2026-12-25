@@ -320,32 +320,37 @@ func (v *View) Triggers(ctx context.Context) ([]*Trigger, error) {
 }
 
 // triggerCopyStatesQuery reads the copies partitions hold, at any depth, of
-// the trigger $1, but those in the state of the copy they were made from: a
-// parent's before its partitions', as setting its state sets theirs. It goes
-// from the copies up, not down from $1: tgparentid has no index, and the
-// planner prices a recursion down thousands of partitions past
+// the trigger $1, but those in the state of the copy they were made from and
+// without a comment: a parent's before its partitions', as setting its state
+// sets theirs. It goes from the copies up, not down from $1: tgparentid has no
+// index, and the planner prices a recursion down thousands of partitions past
 // jit_above_cost.
 const triggerCopyStatesQuery = `WITH RECURSIVE up(oid, parent, depth) AS (
 	SELECT tg.oid, tg.tgparentid, 1
 	FROM pg_catalog.pg_trigger tg JOIN pg_catalog.pg_trigger ptg ON ptg.oid = tg.tgparentid
-	WHERE tg.tgenabled <> ptg.tgenabled
+	LEFT JOIN pg_catalog.pg_description ds ON ds.objoid = tg.oid
+		AND ds.classoid = 'pg_catalog.pg_trigger'::pg_catalog.regclass AND ds.objsubid = 0
+	WHERE tg.tgenabled <> ptg.tgenabled OR ds.description IS NOT NULL
 	UNION ALL
 	SELECT up.oid, ptg.tgparentid, up.depth + 1
 	FROM up JOIN pg_catalog.pg_trigger ptg ON ptg.oid = up.parent
 	WHERE up.parent <> $1 AND ptg.tgparentid <> 0)
 SELECT tg.oid, n.nspname::pg_catalog.text, c.relname::pg_catalog.text, c.relkind::pg_catalog.text,
-	tg.tgname::pg_catalog.text, tg.tgenabled::pg_catalog.text, ptg.tgenabled::pg_catalog.text
+	tg.tgname::pg_catalog.text, tg.tgenabled::pg_catalog.text, ptg.tgenabled::pg_catalog.text,
+	COALESCE(ds.description, '')
 FROM up
 JOIN pg_catalog.pg_trigger tg ON tg.oid = up.oid
 JOIN pg_catalog.pg_trigger ptg ON ptg.oid = tg.tgparentid
 JOIN pg_catalog.pg_class c ON c.oid = tg.tgrelid
 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+LEFT JOIN pg_catalog.pg_description ds ON ds.objoid = tg.oid
+	AND ds.classoid = 'pg_catalog.pg_trigger'::pg_catalog.regclass AND ds.objsubid = 0
 WHERE up.parent = $1
 ORDER BY up.depth, n.nspname, c.relname`
 
-// copyStates reads the partitions' copies of the trigger whose state is not
-// their parent's, in the order to set them in; of each, its names, TableKind,
-// Enabled and ParentEnabled alone.
+// copyStates reads the partitions' copies of the trigger that have a comment
+// or a state not their parent's, in the order to set them in; of each, its
+// names, TableKind, Enabled, ParentEnabled and Comment alone.
 func (t *Trigger) copyStates(ctx context.Context) ([]*Trigger, error) {
 	q, err := t.db.server.onDatabase(ctx, t.db.Name)
 	if err != nil {
@@ -355,7 +360,7 @@ func (t *Trigger) copyStates(ctx context.Context) ([]*Trigger, error) {
 	return scanRows(ctx, q, what, func(scan func(...any) error) (*Trigger, error) {
 		c := &Trigger{db: t.db, Inherited: true}
 		var kind, enabled, parentEnabled string
-		if err := scan(&c.OID, &c.Schema, &c.Table, &kind, &c.Name, &enabled, &parentEnabled); err != nil {
+		if err := scan(&c.OID, &c.Schema, &c.Table, &kind, &c.Name, &enabled, &parentEnabled, &c.Comment); err != nil {
 			return nil, err
 		}
 		c.TableKind = RelationKind(kind)
