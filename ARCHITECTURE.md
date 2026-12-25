@@ -2683,6 +2683,14 @@ only (`ErrInvalidRequest` for another verb, nothing sent).
   made, so a partitioned partition with its own gets a DO block first
   (`remakeAttached`, `dbScript.remakes`): DETACH, its indexes made anew, ATTACH,
   before the items of the partitions below (`linkAttached`).
+- **The comment of a constraint taken from a parent**
+  (`scripter_inherited_constraint.go`), a CHECK, a NOT NULL (18) or a
+  partition's copy of a foreign key, is an item after every table above and the
+  item adding the constraint to one (`linkInheritedComments`); detached parts of
+  those tables too (`dbItem.awaits`). `ScriptTable` and `ScriptForeignTable`
+  write it with the other comments. A foreign key's copy under another name than
+  the keys' above it loses its comment, as it does its name
+  (`dropRenamedKeyComments`).
 - **Operator families and classes** (`collectOperatorClasses`): the family's
   item adds its loose members, the class's names the family, as pg_dump. The
   members are parts of either (`memberParts`); a family's are detachable
