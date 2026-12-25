@@ -90,6 +90,7 @@ func (o ConnectionOptions) poolConfig() (*pgxpool.Config, error) {
 		cfg.ConnConfig.Password = o.Password
 	}
 	UseCancelRequests(&cfg.ConnConfig.Config)
+	UseNoticeRouting(&cfg.ConnConfig.Config)
 	if cfg.ConnConfig.RuntimeParams["application_name"] == "" {
 		cfg.ConnConfig.RuntimeParams["application_name"] = defaultApplicationName
 	}

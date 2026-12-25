@@ -276,7 +276,7 @@ func (s *Server) execScanIn(ctx context.Context, name, stmt string, args []any, 
 func (s *Server) execOn(ctx context.Context, q Querier, stmt string, args []any) (pgconn.CommandTag, error) {
 	ctx, release := s.bound(ctx)
 	defer release()
-	tag, err := q.Exec(ctx, stmt, args...)
+	tag, err := execNoticed(ctx, q, stmt, args)
 	return tag, cancelCause(ctx, err)
 }
 

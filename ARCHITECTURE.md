@@ -838,6 +838,13 @@ tells a caller so. Reads are unaffected and go to the server.
   none. Never under `WithScript`; observers stack, the outer first. A COPY's
   data, and the Scripter's own `SET`s, are not reported. A pgMS dialog uses
   it to tell which pages reached the server before one failed.
+- **`WithNotices(ctx, fn)`** (`notices.go`) hands `fn` what the server raises
+  while `execOn` runs a write: a GRANT that granted nothing is a `WARNING` and
+  no error. pgx fixes a connection's notice hook at dial and hands it only the
+  `*PgConn`, so `UseNoticeRouting` (set by `Connect`; a caller's own pool sets
+  it itself, as `UseCancelRequests`) installs one that looks the running
+  write's handler up by connection, and `execNoticed` acquires the pool's
+  connection first to know it. Not through `execScanIn`, nor for reads.
 - `setIfApplied`/`setPtrIfApplied` (a write mirroring its change onto its
   receiver; `TestEverySetterMirrorsItsField` lists the setters that
   deliberately do not) and `createdObject` (a create returning its Ref under
