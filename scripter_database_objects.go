@@ -378,6 +378,10 @@ type dbScript struct {
 	// foreignKeys are the items adding each table's own foreign keys, by the
 	// table's qualified name.
 	foreignKeys map[string][]foreignKeyItem
+	// ownIndexes are partitions' own indexes like one made with their parent's,
+	// and earlyTables the partitions an index above has to follow.
+	ownIndexes  []ownIndex
+	earlyTables []earlyTable
 }
 
 func (b *dbScript) want(k ScriptedKind) bool {
@@ -859,12 +863,14 @@ func (b *dbScript) addTable(p *tableParts) {
 		}
 		b.remakes[qrel] = r
 	}
+	makers, states := map[OID]int{}, map[OID]int{}
 	for _, x := range p.indexes {
 		if p.madeWithParent(x) {
 			if stmts := sc.attachedIndexStatements(p, x, rel); len(stmts) > 0 {
 				b.part(i, ObjectAddress{}, ScriptedIndex, rankIndex, t.Schema, t.Name, x.Name,
 					"index "+pgsql.QualifiedName(t.Schema, x.Name), statements(stmts...))
-				b.setIndexState(x.Address(), len(b.g.items)-1)
+				states[x.OID] = len(b.g.items) - 1
+				b.setIndexState(x.Address(), states[x.OID])
 			}
 			continue
 		}
@@ -885,7 +891,9 @@ func (b *dbScript) addTable(p *tableParts) {
 		}
 		b.part(i, x.Address(), ScriptedIndex, rankIndex, t.Schema, t.Name, x.Name,
 			"index "+pgsql.QualifiedName(t.Schema, x.Name), statements(stmts...))
+		makers[x.OID] = len(b.g.items) - 1
 	}
+	b.addPartitionIndexes(i, p, makers, states)
 	b.addStatistics(i, t.Schema, t.Name, p.statistics)
 	for _, r := range p.rules {
 		rname := pgsql.QuoteIdent(r.Name)
@@ -1383,9 +1391,12 @@ func (b *dbScript) link(edges []orderEdgeRow) error {
 			}
 			continue
 		}
-		// A partition's copy of a key is made with the partition, so the
-		// partitioned table whose CREATE writes the key needs no partition.
-		if p, ok := b.parts[e.obj]; ok && b.g.items[from].table != nil {
+		// A partition's copy of a key or an index is made with the partition
+		// where that comes later, so neither the partitioned table whose CREATE
+		// writes the key nor the index needs a partition (but for those of
+		// linkPartitionIndexes).
+		if p, ok := b.parts[e.obj]; ok && (b.g.items[from].table != nil ||
+			b.g.items[from].obj.Kind == ScriptedIndex && b.root(e.obj) != e.obj) {
 			if own, ok := b.byAddr[p.owner]; ok && own == to {
 				continue
 			}
@@ -1414,6 +1425,7 @@ func (b *dbScript) link(edges []orderEdgeRow) error {
 		}
 	}
 	b.linkPartitionKeys()
+	b.linkPartitionIndexes()
 	return nil
 }
 

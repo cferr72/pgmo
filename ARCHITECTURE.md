@@ -2695,6 +2695,13 @@ only (`ErrInvalidRequest` for another verb, nothing sent).
   made, so a partitioned partition with its own gets a DO block first
   (`remakeAttached`, `dbScript.remakes`): DETACH, its indexes made anew, ATTACH,
   before the items of the partitions below (`linkAttached`).
+- **A partition's own index like its copy of one above**
+  (`scripter_partition_index.go`, `linkPartitionIndexes`) follows what makes the
+  copy and gives it its name: CREATE INDEX on the partitioned table would take
+  it for the copy. A key's is in CREATE TABLE, so the whole partition follows
+  the index above; not where a partition below has a key attached to that index,
+  which has to come first, nor before an index whose copy has the default name
+  one of the partition's keys has (`earlyTables`).
 - **The comment of a constraint taken from a parent**
   (`scripter_inherited_constraint.go`), a CHECK, a NOT NULL (18) or a
   partition's copy of a foreign key, is an item after every table above and the
