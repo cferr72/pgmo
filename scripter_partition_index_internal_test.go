@@ -84,7 +84,7 @@ func TestPartitionIndexesOrder(t *testing.T) {
 		x := index(30001, "own", "", "", "a")
 		change(x)
 		_, needs = build(false, x)
-		check("an index of other "+what, needs(own), []string{"leaf"})
+		check("an index of other "+what, needs(own), []string{"leaf", "renamed"})
 	}
 
 	_, needs = build(false, index(30001, "own", "", "own", "a"))

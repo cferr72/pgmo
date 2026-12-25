@@ -589,3 +589,30 @@ func TestAddTableParts(t *testing.T) {
 		t.Errorf("the attached index is item %d", i)
 	}
 }
+
+// linkAttached makes a partition's own index after every item over its others,
+// one of which may have its name until then; not the item of a key's index, made
+// with the table, nor another table's index.
+func TestLinkOwnIndexAfterStates(t *testing.T) {
+	b := fakeScript()
+	add := func(a ObjectAddress, table, name string) int {
+		it := item(ScriptedIndex, rankIndex, "s", name, table+"\x00"+name, "index s."+name, nil)
+		it.obj.Table = table
+		return b.put(a, it)
+	}
+	own := add(addr("pg_class", 20000), "p1", "a")
+	key := add(addr("pg_class", 20001), "p1", "k")
+	other := add(addr("pg_class", 20002), "p2", "b")
+	first, second := add(ObjectAddress{}, "p1", "y"), add(ObjectAddress{}, "p1", "z")
+	b.owner[addr("pg_class", 20001)] = addr("pg_constraint", 20003)
+	b.indexStates = map[ObjectAddress]int{addr("pg_class", 20004): first, addr("pg_class", 20005): second}
+	b.linkAttached()
+	for _, state := range []int{first, second} {
+		if _, ok := b.g.needs[own][state]; !ok {
+			t.Errorf("the own index does not follow item %d: %v", state, b.g.needs[own])
+		}
+	}
+	if len(b.g.needs[key]) > 0 || len(b.g.needs[other]) > 0 {
+		t.Errorf("the key's index needs %v, the other table's %v; want nothing", b.g.needs[key], b.g.needs[other])
+	}
+}
