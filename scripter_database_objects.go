@@ -368,6 +368,9 @@ type dbScript struct {
 	// ownedBy is a sequence's OWNED BY item, shells a base type's shell
 	// item, by item.
 	ownedBy, shells map[int]int
+	// foreignKeys are the items adding each table's own foreign keys, by the
+	// table's qualified name.
+	foreignKeys map[string][]foreignKeyItem
 }
 
 func (b *dbScript) want(k ScriptedKind) bool {
@@ -813,6 +816,10 @@ func (b *dbScript) addTable(p *tableParts) {
 		kind, rank := ScriptedConstraint, rankConstraint
 		if c.Kind == ConstraintForeignKey {
 			kind, rank = ScriptedForeignKey, rankForeignKey
+			if b.foreignKeys == nil {
+				b.foreignKeys = map[string][]foreignKeyItem{}
+			}
+			b.foreignKeys[qrel] = append(b.foreignKeys[qrel], foreignKeyItem{len(b.g.items), c}) // the part added next
 		}
 		cname := pgsql.QuoteIdent(c.Name)
 		b.part(i, c.Address(), kind, rank, t.Schema, t.Name, c.Name, string(kind)+" "+cname+" on "+qrel,
@@ -1382,6 +1389,7 @@ func (b *dbScript) link(edges []orderEdgeRow) error {
 			}
 		}
 	}
+	b.linkPartitionKeys()
 	return nil
 }
 
