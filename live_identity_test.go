@@ -91,7 +91,8 @@ func TestLiveRoutineIdentity(t *testing.T) {
 	}
 	want, err := pgx.CollectRows(rows, func(r pgx.CollectableRow) (wantRow, error) {
 		var w wantRow
-		return w, r.Scan(&w.oid, &w.name, &w.kind, &w.identArgs, &w.argTypes, &w.regprocedure)
+		err := r.Scan(&w.oid, &w.name, &w.kind, &w.identArgs, &w.argTypes, &w.regprocedure)
+		return w, err
 	})
 	if err != nil {
 		t.Fatal(err)

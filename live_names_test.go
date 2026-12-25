@@ -95,7 +95,8 @@ func TestLiveNamesDifferingByCase(t *testing.T) {
 	}
 	tables, err := scanRows(ctx, admin, "list tables", func(scan func(...any) error) (table, error) {
 		var tb table
-		return tb, scan(&tb.oid, &tb.name)
+		err := scan(&tb.oid, &tb.name)
+		return tb, err
 	}, `SELECT c.oid, c.relname FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
 		WHERE n.nspname = $1 ORDER BY c.oid`, schema)
 	if err != nil {

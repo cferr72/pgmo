@@ -631,6 +631,7 @@ func (s *Server) DependentDatabases(ctx context.Context, addr ObjectAddress) ([]
 	}
 	return scanRows(ctx, s.on(ctx), what, func(scan func(...any) error) (string, error) {
 		var name string
-		return name, scan(&name)
+		err := scan(&name)
+		return name, err
 	}, dependentDatabasesQuery, addr.Catalog, addr.OID)
 }

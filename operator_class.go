@@ -520,7 +520,8 @@ func scanOperatorClass(d *Database, scan func(...any) error) (operatorClassRow, 
 	dest = append(dest, scanOrigin(&c.Origin)...)
 	dest = append(dest, &r.family, &c.Family.Schema, &c.Family.Name, &c.InputType, &c.Input, &c.Default,
 		&c.StorageType, &c.Storage, &c.Comment)
-	return r, scan(dest...)
+	err := scan(dest...)
+	return r, err
 }
 
 // fillClasses reads the members the classes own.

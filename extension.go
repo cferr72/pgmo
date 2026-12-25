@@ -268,7 +268,8 @@ func (e *Extension) Members(ctx context.Context) ([]ExtensionMember, error) {
 	}
 	return scanRows(ctx, q, what, func(scan func(...any) error) (ExtensionMember, error) {
 		var m ExtensionMember
-		return m, scan(&m.Catalog, &m.OID, &m.Type, &m.Identity)
+		err := scan(&m.Catalog, &m.OID, &m.Type, &m.Identity)
+		return m, err
 	}, extensionMembersQuery, e.OID)
 }
 
@@ -300,7 +301,8 @@ func (e *Extension) UpdateTargets(ctx context.Context) ([]string, error) {
 	}
 	targets, err := scanRows(ctx, q, what, func(scan func(...any) error) (string, error) {
 		var v string
-		return v, scan(&v)
+		err := scan(&v)
+		return v, err
 	}, extensionUpdateTargetsQuery, e.Name, e.Version)
 	if err != nil || len(targets) == 0 {
 		return nil, err

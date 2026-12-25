@@ -138,7 +138,8 @@ ORDER BY o.type COLLATE pg_catalog."C", o.schema COLLATE pg_catalog."C", o.name 
 func scanSearchResult(scan func(...any) error) (SearchResult, error) {
 	var r SearchResult
 	dest := []any{&r.Catalog, &r.OID, &r.Type, &r.Schema, &r.Name, &r.Table, &r.Identity}
-	return r, scan(append(dest, scanOrigin(&r.Origin)...)...)
+	err := scan(append(dest, scanOrigin(&r.Origin)...)...)
+	return r, err
 }
 
 // Search finds the objects of the database whose name, and schema, f's

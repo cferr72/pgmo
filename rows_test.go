@@ -23,7 +23,8 @@ import (
 // scanInts is a scanRows scan of one int4 column.
 func scanInts(scan func(...any) error) (int32, error) {
 	var v int32
-	return v, scan(&v)
+	err := scan(&v)
+	return v, err
 }
 
 // A list read's three failures — the query's, a scan's, the rows' Err after

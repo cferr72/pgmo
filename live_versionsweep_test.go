@@ -2184,7 +2184,8 @@ func sweepFragments(sw *sweep) {
 		sw.call(fmt.Sprintf("originColumns(%s)", c.catalog), func(ctx context.Context) error {
 			rows, err := scanRows(ctx, sw.srv.on(ctx), "read origins", func(scan func(...any) error) (named, error) {
 				var r named
-				return r, scan(append([]any{&r.schema, &r.name}, scanOrigin(&r.Origin)...)...)
+				err := scan(append([]any{&r.schema, &r.name}, scanOrigin(&r.Origin)...)...)
+				return r, err
 			}, fmt.Sprintf(c.sql, originColumns("n.nspname", c.catalog, oid)))
 			if err != nil {
 				return err
@@ -2219,7 +2220,8 @@ func sweepFragments(sw *sweep) {
 		}
 		names, err := scanRows(ctx, sw.srv.on(ctx), "filtered relations", func(scan func(...any) error) (string, error) {
 			var s string
-			return s, scan(&s)
+			err := scan(&s)
+			return s, err
 		}, `SELECT c.relname FROM pg_catalog.pg_class c JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
 			WHERE c.relkind::pg_catalog.text = $1`+where+` ORDER BY 1`, args...)
 		if err == nil && !slices.Equal(names, []string{"parent"}) {
