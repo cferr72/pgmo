@@ -106,14 +106,7 @@ func publicationMembers(all bool, tables []*PublicationTable, schemas []string) 
 	}
 	var members []string
 	for _, t := range tables {
-		m := "TABLE ONLY " + pgsql.QualifiedName(t.Schema, t.Name)
-		if len(t.Columns) > 0 {
-			m += " (" + identList(t.Columns) + ")"
-		}
-		if t.RowFilter != "" {
-			m += " WHERE (" + t.RowFilter + ")"
-		}
-		members = append(members, m)
+		members = append(members, t.member(pgsql.QualifiedName(t.Schema, t.Name)))
 	}
 	for _, s := range schemas {
 		members = append(members, "TABLES IN SCHEMA "+pgsql.QuoteIdent(s))
@@ -122,6 +115,18 @@ func publicationMembers(all bool, tables []*PublicationTable, schemas []string) 
 		return ""
 	}
 	return "\n    FOR " + strings.Join(members, ",\n        ")
+}
+
+// member is the table, written name, as CREATE and ALTER PUBLICATION take it.
+func (t *PublicationTable) member(name string) string {
+	m := "TABLE ONLY " + name
+	if len(t.Columns) > 0 {
+		m += " (" + identList(t.Columns) + ")"
+	}
+	if t.RowFilter != "" {
+		m += " WHERE (" + t.RowFilter + ")"
+	}
+	return m
 }
 
 // publicationOptions is CREATE PUBLICATION's WITH clause: the options whose

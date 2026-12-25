@@ -2440,7 +2440,9 @@ func sweepScripter(sw *sweep, db *Database) {
 		o := DefaultScriptOptions()
 		o.Verb = ScriptDropAndCreate
 		s, err := NewScripter(db, o).ScriptTable(ctx, "app", "parent")
-		if err == nil && !strings.HasPrefix(s, "DROP TABLE app.parent;\n") {
+		if err == nil && (!strings.HasPrefix(s, "DROP TABLE app.parent;\n") ||
+			!strings.HasSuffix(s, "\nALTER PUBLICATION sweep_pub ADD TABLE ONLY app.parent;\n\n"+
+				"ALTER PUBLICATION sweep_repl_pub ADD TABLE ONLY app.parent (id, name) WHERE ((id > 0));\n")) {
 			err = fmt.Errorf("script:\n%s", s)
 		}
 		return err
