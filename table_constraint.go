@@ -344,7 +344,7 @@ ORDER BY n.nspname, c.relname`
 // constraintCopyComments reads the copies of c, t's, that partitions and
 // inheritance children have with a comment of their own; of each, its OID,
 // Name, Kind, Table and Comment alone. nil for a primary key, unique or
-// exclusion constraint: the server names those copies, by its own rules.
+// exclusion constraint, whose copies constraintCopyIndexes reads.
 func (t *Table) constraintCopyComments(ctx context.Context, c *Constraint) ([]*Constraint, error) {
 	switch c.Kind {
 	case ConstraintCheck, ConstraintNotNull, ConstraintForeignKey:
