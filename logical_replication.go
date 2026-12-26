@@ -680,15 +680,17 @@ func (s SubscriptionTableState) String() string {
 	return fmt.Sprintf("SubscriptionTableState(%q)", string(s))
 }
 
-// SubscriptionTable is one table a subscription replicates into, and how
-// far its initial synchronization is.
+// SubscriptionTable is one relation a subscription replicates into, and how
+// far its initial synchronization is: a table, or from PostgreSQL 19 a
+// sequence, which Kind tells apart.
 type SubscriptionTable struct {
 	sub *Subscription
 
-	// RelationOID, Schema and Name are the local table's.
+	// RelationOID, Schema, Name and Kind are the local relation's.
 	RelationOID OID
 	Schema      string
 	Name        string
+	Kind        RelationKind
 
 	State SubscriptionTableState
 
@@ -701,7 +703,8 @@ type SubscriptionTable struct {
 // Subscription is the subscription the table was read for.
 func (t *SubscriptionTable) Subscription() *Subscription { return t.sub }
 
-// Tables lists the subscription's tables by schema and name, with their
+// Tables lists the subscription's tables, and from PostgreSQL 19 its
+// sequences (state initialize or ready only), by schema and name, with their
 // synchronization state (pg_subscription_rel). They are read through the
 // subscription's database's pool: the catalog, and the tables, are that
 // database's. A subscription created with connect = false has none until
@@ -714,14 +717,15 @@ func (s *Subscription) Tables(ctx context.Context) ([]*SubscriptionTable, error)
 	return scanRows(ctx, q, fmt.Sprintf("list tables of subscription %s in database %q", s.QualifiedName(), s.Database),
 		func(scan func(...any) error) (*SubscriptionTable, error) {
 			t := &SubscriptionTable{sub: s}
-			var state string
-			if err := scan(&t.RelationOID, &t.Schema, &t.Name, &state, &t.LSN); err != nil {
+			var kind, state string
+			if err := scan(&t.RelationOID, &t.Schema, &t.Name, &kind, &state, &t.LSN); err != nil {
 				return nil, err
 			}
+			t.Kind = RelationKind(kind)
 			t.State = SubscriptionTableState(state)
 			return t, nil
 		}, `SELECT c.oid, n.nspname::pg_catalog.text, c.relname::pg_catalog.text,
-	sr.srsubstate::pg_catalog.text, sr.srsublsn::pg_catalog.text
+	c.relkind::pg_catalog.text, sr.srsubstate::pg_catalog.text, sr.srsublsn::pg_catalog.text
 FROM pg_catalog.pg_subscription_rel sr
 JOIN pg_catalog.pg_subscription ss ON ss.oid = sr.srsubid
 JOIN pg_catalog.pg_class c ON c.oid = sr.srrelid
@@ -745,8 +749,9 @@ type SubscriptionWorker struct {
 	Subscription    string
 	Database        string
 
-	// WorkerType is "apply", "parallel apply" or "table synchronization";
-	// "" when PID is 0. The server reports it from PostgreSQL 17; before,
+	// WorkerType is "apply", "parallel apply", "table synchronization" or,
+	// from PostgreSQL 19, "sequence synchronization" (no RelationOID or
+	// LeaderPID); "" when PID is 0. The server reports it from PostgreSQL 17; before,
 	// pgmo derives it the same way (a RelationOID is a sync worker's, a
 	// LeaderPID a parallel apply worker's).
 	WorkerType string

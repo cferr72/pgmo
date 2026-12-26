@@ -3581,7 +3581,8 @@ PostgreSQL's logical replication catalogs — read only.
   whose subscription has no `subconninfo`), dead-tuple retention and receiver
   timeout — `subscriptions` golden.
 - `Subscription.Tables` — `pg_subscription_rel` through the subscription's
-  database's pool; `SubscriptionTableState` is the server's code.
+  database's pool; `SubscriptionTableState` is the server's code. 19 lists
+  sequences there too: `Kind` (`relkind`) tells them apart.
 - `Server.SubscriptionWorkers` — `pg_stat_subscription`, a row per worker
   and one with PID 0 for a subscription none runs for; `WorkerType` is 17's
   column, derived the same way before (relid → sync, leader_pid → parallel

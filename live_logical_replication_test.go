@@ -136,7 +136,7 @@ func TestLiveLogicalReplication(t *testing.T) {
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
-	if tb := tables[0]; tb.Schema != "public" || tb.Name != "t" || tb.RelationOID == 0 || tb.LSN == 0 {
+	if tb := tables[0]; tb.Schema != "public" || tb.Name != "t" || tb.Kind != RelationTable || tb.RelationOID == 0 || tb.LSN == 0 {
 		t.Errorf("subscription table = %+v", *tb)
 	}
 	var copied int
@@ -210,6 +210,29 @@ func TestLiveLogicalReplication(t *testing.T) {
 	})
 	if err != errReplRollback {
 		t.Errorf("as a plain role: %v", err)
+	}
+
+	// 19 lists a sequence beside the table, told apart by its kind.
+	if !atLeast(v, PostgreSQL19) {
+		return
+	}
+	for _, step := range []struct {
+		q    Querier
+		stmt string
+	}{
+		{pub, `CREATE SEQUENCE sq`},
+		{pub, `CREATE PUBLICATION p3 FOR ALL SEQUENCES`},
+		{sub, `CREATE SEQUENCE sq`},
+		{sub, `ALTER SUBSCRIPTION "S 1" ADD PUBLICATION p3`},
+	} {
+		if _, err := step.q.Exec(ctx, step.stmt); err != nil {
+			t.Fatalf("%s: %v", step.stmt, err)
+		}
+	}
+	tables, err = sd.SubscriptionRef("S 1").Tables(ctx)
+	if err != nil || len(tables) != 2 || tables[0].Name != "sq" || tables[0].Kind != RelationSequence ||
+		tables[1].Kind != RelationTable {
+		t.Errorf("Tables with a sequence = %+v, %v", tables, err)
 	}
 }
 

@@ -300,9 +300,9 @@ func TestSubscriptionByNameAndTables(t *testing.T) {
 		}
 		return rowsOf(subscriptionTypes)(q)
 	})
-	f.Database("app").On(subscriptionRelMatch, rowsOf(types(one(pgtype.OIDOID), txt(4)),
-		[]any{uint32(16390), "app", "parent", "r", "1/20"},
-		[]any{uint32(16400), "app", "child", "d", nil}))
+	f.Database("app").On(subscriptionRelMatch, rowsOf(types(one(pgtype.OIDOID), txt(5)),
+		[]any{uint32(16390), "app", "parent", "r", "r", "1/20"},
+		[]any{uint32(16400), "app", "child", "S", "i", nil}))
 	d := f.Server().DatabaseRef("app")
 	s, err := d.SubscriptionByName(t.Context(), "Sub")
 	if err != nil || s.Name != "Sub" || s.Database != "app" {
@@ -321,12 +321,12 @@ func TestSubscriptionByNameAndTables(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(ts) != 2 || ts[0].Subscription() != ref ||
-		ts[0].RelationOID != 16390 || ts[0].Schema != "app" || ts[0].Name != "parent" || ts[0].State != pgmo.SubscriptionTableReady || ts[0].LSN != 0x1_00000020 ||
-		ts[1].State != pgmo.SubscriptionTableDataCopy || ts[1].LSN != 0 {
+		ts[0].RelationOID != 16390 || ts[0].Schema != "app" || ts[0].Name != "parent" || ts[0].Kind != pgmo.RelationTable || ts[0].State != pgmo.SubscriptionTableReady || ts[0].LSN != 0x1_00000020 ||
+		ts[1].Kind != pgmo.RelationSequence || ts[1].State != pgmo.SubscriptionTableInit || ts[1].LSN != 0 {
 		t.Errorf("Tables = %+v", ts)
 	}
-	if n := reflect.TypeFor[pgmo.SubscriptionTable]().NumField(); n != 6 {
-		t.Errorf("SubscriptionTable has %d fields; this test checks 6 — add the new one", n)
+	if n := reflect.TypeFor[pgmo.SubscriptionTable]().NumField(); n != 7 {
+		t.Errorf("SubscriptionTable has %d fields; this test checks 7 — add the new one", n)
 	}
 	if qs := f.Database("app").Queries(); len(qs) != 5 || qs[4].Arg(0) != "Sub" {
 		t.Errorf("Tables read on app's pool: %v, want one read by the name", qs)
