@@ -131,7 +131,9 @@ func TestLiveAutovacuumScoresAndLocks(t *testing.T) {
 	if score.Vacuum <= 1 || score.Score < score.Vacuum || score.Name != "t" || score.NeedsVacuum || score.NeedsAnalyze || score.SampledAt.IsZero() {
 		t.Errorf("score = %+v: want the dead rows past their threshold, autovacuum off", *score)
 	}
-	all, err := d.AutovacuumScores(l.ctx, ObjectFilter{})
+	// The user's tables alone: the shared catalogs' scores are the whole
+	// cluster's doing.
+	all, err := d.AutovacuumScores(l.ctx, ObjectFilter{System: new(false)})
 	if err != nil || len(all) == 0 || all[0].Name != "t" {
 		t.Errorf("AutovacuumScores: %d rows, %v; want public.t first", len(all), err)
 	}
