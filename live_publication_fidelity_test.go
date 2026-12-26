@@ -46,6 +46,31 @@ func TestLiveScriptFidelityPublications(t *testing.T) {
 	if l.num >= 180000 {
 		l.exec(l.conn, `CREATE PUBLICATION gen FOR TABLE ONLY "S s"."T t" WITH (publish_generated_columns = stored)`)
 	}
+	if l.num >= 190000 {
+		l.exec(l.conn,
+			`CREATE SEQUENCE "S s".q`,
+			`CREATE PUBLICATION seqs FOR ALL SEQUENCES`,
+			`CREATE PUBLICATION every FOR ALL TABLES, ALL SEQUENCES`,
+			`CREATE PUBLICATION exc FOR ALL TABLES EXCEPT (TABLE "S s"."T t", a.p)`,
+			`CREATE PUBLICATION "Exc 2" FOR ALL TABLES EXCEPT (TABLE ONLY "S s"."T t"), ALL SEQUENCES WITH (publish = 'insert')`,
+		)
+		p := l.s.DatabaseRef(l.db).PublicationRef("exc")
+		names := func(ts []*PublicationTable, err error) (out []string) {
+			if err != nil {
+				t.Fatal(err)
+			}
+			for _, x := range ts {
+				out = append(out, x.Name)
+			}
+			return out
+		}
+		if got := names(p.Tables(l.ctx)); len(got) != 0 {
+			t.Errorf("the tables EXCEPT leaves out read as published: %q", got)
+		}
+		if got := names(p.ExceptTables(l.ctx)); !slices.Equal(got, []string{"T t", "kid", "p"}) {
+			t.Errorf("ExceptTables = %q", got)
+		}
+	}
 	for _, d := range l.fidelityDiff(bin) {
 		t.Errorf("difference: %s", d)
 	}
@@ -68,12 +93,18 @@ func TestLiveScriptTablePublications(t *testing.T) {
 		`CREATE PUBLICATION whole FOR TABLES IN SCHEMA "S s"`,
 		`CREATE PUBLICATION "A pub" FOR TABLE ONLY "S s"."T t" (z, id) WHERE (id > 0 AND z <> 3), "S s".p1 WHERE (id = 1)`,
 		`CREATE PUBLICATION b FOR TABLE ONLY "S s"."T t", ONLY "S s".kid, "S s".p`)
+	extra := 0
+	if l.num >= 190000 {
+		l.exec(l.conn, `CREATE PUBLICATION x FOR ALL TABLES EXCEPT (TABLE ONLY "S s"."T t", ONLY "S s".kid, "S s".p), ALL SEQUENCES`)
+		extra = 1 // one more publication names each table but the partition
+	}
 	members := func() []string {
 		t.Helper()
 		rows, err := l.conn.Query(l.ctx, `SELECT pg_catalog.format('%s %s %s %s', p.pubname, (pg_catalog.pg_identify_object(1259, pr.prrelid, 0)).identity,
 				(SELECT pg_catalog.array_agg(a.attname ORDER BY a.attnum) FROM pg_catalog.pg_attribute a
 					WHERE a.attrelid = pr.prrelid AND a.attnum = ANY (pr.prattrs)),
 				pg_catalog.pg_get_expr(pr.prqual, pr.prrelid))
+			|| `+colSince(l.num, PostgreSQL19, "CASE WHEN pr.prexcept THEN ' except' ELSE '' END", "''")+`
 			FROM pg_catalog.pg_publication_rel pr JOIN pg_catalog.pg_publication p ON p.oid = pr.prpubid ORDER BY 1`)
 		if err != nil {
 			t.Fatal(err)
@@ -95,7 +126,7 @@ func TestLiveScriptTablePublications(t *testing.T) {
 		return s
 	}
 	want := members()
-	if len(want) != 5 {
+	if len(want) != 5+3*extra {
 		t.Fatalf("fixture: %q", want)
 	}
 	for _, qualify := range []bool{true, false} {
@@ -108,7 +139,7 @@ func TestLiveScriptTablePublications(t *testing.T) {
 		for _, tc := range []struct {
 			name string
 			adds int
-		}{{"kid", 1}, {"p1", 1}, {"plain", 0}} {
+		}{{"kid", 1 + extra}, {"p1", 1}, {"plain", 0}} {
 			s := script(ScriptDropAndCreate, qualify, tc.name)
 			if _, err := l.conn.Exec(l.ctx, s); err != nil {
 				t.Fatalf("%s: %v\n%s", tc.name, err, s)

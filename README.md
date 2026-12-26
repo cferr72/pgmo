@@ -41,7 +41,10 @@ assumed.
   `pg_statio_*` views, `pg_stat_io`, `pg_stat_statements`, progress views,
   cancel and terminate.
 - **EXPLAIN** — estimated and actual plans as parsed JSON.
-- **Maintenance** — VACUUM, ANALYZE, REINDEX, CLUSTER, REFRESH MATERIALIZED
+- **Health reads** — every index's shape and use, tables against their autovacuum
+  thresholds, foreign keys without an index, sequences against their columns, transaction
+  ID ages, prepared transactions, `pg_hba.conf` rules, password kinds.
+- **Maintenance** — VACUUM, ANALYZE, REINDEX, CLUSTER, REPACK, REFRESH MATERIALIZED
   VIEW, `amcheck` and `pgstattuple` reads.
 - **Bulk** — COPY in and out.
 - **Replication (read-only) and pg_cron jobs.**

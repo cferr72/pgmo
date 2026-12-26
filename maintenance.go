@@ -1,7 +1,7 @@
 package pgmo
 
 // maintenance.go is the maintenance a DBA runs by hand or on a schedule:
-// VACUUM, ANALYZE, REINDEX and CLUSTER, on a whole database or on chosen
+// VACUUM, ANALYZE, REINDEX, CLUSTER and REPACK, on a whole database or on chosen
 // relations (P6.6) — gosmo's database_maintenance.go and index management,
 // PostgreSQL's way. REFRESH MATERIALIZED VIEW is MaterializedView.Refresh
 // (view_write.go); a command's progress is Server.Progress (progress.go);
@@ -16,9 +16,9 @@ package pgmo
 //
 // What PostgreSQL refuses in a transaction block is refused under
 // InTransaction before anything is sent (refuseInTx): VACUUM, REINDEX
-// DATABASE / SYSTEM / SCHEMA, any REINDEX CONCURRENTLY, and CLUSTER of the
-// whole database. ANALYZE, REINDEX of one table or index and CLUSTER of one
-// table may run inside it — but not on a partitioned table, which the
+// DATABASE / SYSTEM / SCHEMA, any REINDEX or REPACK CONCURRENTLY, REPACK with
+// ANALYZE, and CLUSTER or REPACK of the whole database. ANALYZE, REINDEX of one table or index and
+// CLUSTER or REPACK of one table may run inside it — but not on a partitioned table, which the
 // server refuses there (25001) and pgmo, holding only a name, cannot tell
 // apart.
 //
@@ -416,6 +416,110 @@ func (d *Database) Cluster(ctx context.Context) error {
 }
 
 // ============================================================
+// REPACK
+// ============================================================
+
+// RepackOptions are the choices of REPACK. The zero value rewrites in physical
+// order, as VACUUM FULL does; Database.Repack takes UsingIndex alone.
+type RepackOptions struct {
+	// Analyze is ANALYZE: the planner's statistics are updated afterwards, of
+	// Columns alone when given (which need it). The server refuses it for a
+	// partitioned table; refused inside InTransaction.
+	Analyze bool
+	Columns []string
+
+	// Concurrently is CONCURRENTLY: reads and writes go on while the copy is
+	// made and the changes made meanwhile are applied to it, the ACCESS
+	// EXCLUSIVE lock being taken only for the swap at the end. A transaction
+	// whose snapshot is older than the REPACK then sees the table empty. It
+	// uses a replication slot (max_repack_replication_slots), and the server
+	// refuses it for a table with no index to identify a row by
+	// (Table.IdentityIndex), an unlogged or a partitioned one or one not of
+	// the heap access method, and a materialized view. Refused inside
+	// InTransaction.
+	Concurrently bool
+
+	// UsingIndex is USING INDEX: the rows are rewritten in the order of the
+	// index marked by the last CLUSTER or REPACK, and the server refuses a
+	// relation with none.
+	UsingIndex bool
+
+	// Index is USING INDEX's index, in the relation's schema; it is marked as
+	// the relation's clustering index for later. It implies UsingIndex.
+	Index string
+}
+
+// repack runs REPACK of rel, the relation's qualified name or "" for the
+// whole database, as op.
+func (d *Database) repack(ctx context.Context, op, rel string, opts RepackOptions) error {
+	if before(int(d.server.version), PostgreSQL19) {
+		return refusalf(ErrUnsupportedVersion, "pgmo: %s: REPACK needs %s or later; the server is %s", op, PostgreSQL19, d.server.version)
+	}
+	if err := requireNames("the columns", opts.Columns); err != nil {
+		return fmt.Errorf("pgmo: %s: %w", op, err)
+	}
+	if len(opts.Columns) > 0 && !opts.Analyze {
+		return invalidf("pgmo: %s: a column list without ANALYZE; REPACK takes columns only to analyze them", op)
+	}
+	if rel == "" || opts.Analyze || opts.Concurrently {
+		if err := refuseInTx(ctx, d.server, op); err != nil {
+			return err
+		}
+	}
+	stmt := "REPACK"
+	switch {
+	case opts.Analyze && opts.Concurrently:
+		stmt += " (ANALYZE, CONCURRENTLY)"
+	case opts.Analyze:
+		stmt += " (ANALYZE)"
+	case opts.Concurrently:
+		stmt += " (CONCURRENTLY)"
+	}
+	if rel != "" {
+		stmt += " " + rel
+	}
+	if len(opts.Columns) > 0 {
+		stmt += " (" + identList(opts.Columns) + ")"
+	}
+	if opts.UsingIndex || opts.Index != "" {
+		stmt += " USING INDEX"
+	}
+	if opts.Index != "" {
+		stmt += " " + pgsql.QuoteIdent(opts.Index)
+	}
+	if err := d.exec(ctx, stmt); err != nil {
+		return fmt.Errorf("pgmo: %s: %w", op, err)
+	}
+	return nil
+}
+
+// repack is REPACK of the relation.
+func (r relationIndexes) repack(ctx context.Context, opts RepackOptions) error {
+	op, err := r.op("repack")
+	if err != nil {
+		return err
+	}
+	return r.db.repack(ctx, op, pgsql.QualifiedName(r.schema, r.name), opts)
+}
+
+// Repack rewrites every table and materialized view of this database, the
+// system catalogs included, each under an ACCESS EXCLUSIVE lock (REPACK); with
+// UsingIndex only those clustered before, each in its clustering index's order
+// (REPACK USING INDEX), as Cluster does. The server takes the other options
+// for one relation only, so they are refused here. A relation the role may not
+// maintain — its owner, a superuser, or a holder of MAINTAIN or pg_maintain
+// may; owning the database is not enough — is skipped with a warning, or
+// silently with UsingIndex. PostgreSQL 19 or later: ErrUnsupportedVersion
+// before. Refused inside InTransaction.
+func (d *Database) Repack(ctx context.Context, opts RepackOptions) error {
+	op := fmt.Sprintf("repack database %q", d.Name)
+	if opts.Analyze || opts.Concurrently || opts.Index != "" {
+		return invalidf("pgmo: %s: ANALYZE, CONCURRENTLY and an index's name go with one relation, not a whole database", op)
+	}
+	return d.repack(ctx, op, "", opts)
+}
+
+// ============================================================
 // The handles' forms
 // ============================================================
 
@@ -464,6 +568,16 @@ func (t *Table) Cluster(ctx context.Context, opts ClusterOptions) error {
 	return t.indexes().cluster(ctx, opts)
 }
 
+// Repack rewrites the table without its dead space (REPACK), under an ACCESS
+// EXCLUSIVE lock unless opts.Concurrently, as RepackOptions says; a partitioned
+// table's partitions are rewritten, outside InTransaction only. The server
+// refuses a table with an invalid index, which VACUUM FULL takes. PostgreSQL 19
+// or later — ErrUnsupportedVersion before — where it does the work of VACUUM
+// FULL and CLUSTER.
+func (t *Table) Repack(ctx context.Context, opts RepackOptions) error {
+	return t.indexes().repack(ctx, opts)
+}
+
 // Vacuum vacuums the materialized view (VACUUM), as Table.Vacuum does.
 // Refused inside InTransaction.
 func (m *MaterializedView) Vacuum(ctx context.Context, opts VacuumOptions) error {
@@ -499,4 +613,10 @@ func (m *MaterializedView) ReindexIndex(ctx context.Context, name string, opts R
 // indexes (CLUSTER … USING), as Table.Cluster does.
 func (m *MaterializedView) Cluster(ctx context.Context, opts ClusterOptions) error {
 	return m.indexes().cluster(ctx, opts)
+}
+
+// Repack rewrites the materialized view without its dead space (REPACK), as
+// Table.Repack does; the server refuses Concurrently.
+func (m *MaterializedView) Repack(ctx context.Context, opts RepackOptions) error {
+	return m.indexes().repack(ctx, opts)
 }

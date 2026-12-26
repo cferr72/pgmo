@@ -183,6 +183,115 @@ func scanTableStats(scan func(...any) error) (*TableStats, error) {
 	return &t, nil
 }
 
+// AutovacuumScore is how urgently autovacuum sees one table: a row of
+// pg_stat_autovacuum_scores (PostgreSQL 19 and later). A worker takes the
+// tables of its database in descending Score. The scores are what the server
+// computes at the read from its settings, the table's storage parameters and
+// its counters: a component above its autovacuum_*_score_weight (1 by default)
+// is past its threshold.
+type AutovacuumScore struct {
+	OID          OID
+	Schema, Name string
+
+	// Score is the greatest of the components.
+	Score float64
+
+	// XID and MultiXactID are the age of the table's oldest transaction ID
+	// and multixact against autovacuum_freeze_max_age and its multixact
+	// counterpart; Vacuum the dead rows, VacuumInsert the rows inserted and
+	// Analyze those modified, against their thresholds.
+	XID, MultiXactID, Vacuum, VacuumInsert, Analyze float64
+
+	// NeedsVacuum and NeedsAnalyze are what the next autovacuum of the table
+	// would do — neither, whatever the scores, where autovacuum is off — and
+	// ForWraparound that it would be to prevent wraparound.
+	NeedsVacuum, NeedsAnalyze, ForWraparound bool
+
+	// SampledAt is the server's time of the read.
+	SampledAt time.Time
+}
+
+// autovacuumScoresSelect is AutovacuumScores' read on server num, ready for a
+// filter's " AND …" terms; "" before 19, which has no such view.
+func autovacuumScoresSelect(num int) string {
+	if !hasColumnSince(num, PostgreSQL19) {
+		return ""
+	}
+	return `SELECT s.relid, n.nspname::pg_catalog.text, c.relname::pg_catalog.text,
+	s.score, s.xid_score, s.mxid_score, s.vacuum_score, s.vacuum_insert_score, s.analyze_score,
+	s.do_vacuum, s.do_analyze, s.for_wraparound, pg_catalog.statement_timestamp()
+FROM pg_catalog.pg_stat_autovacuum_scores s
+JOIN pg_catalog.pg_class c ON c.oid = s.relid
+JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+WHERE true`
+}
+
+// AutovacuumScores returns autovacuum's view of the database's tables f
+// keeps — tables, TOAST tables and materialized views; a partitioned table has
+// none — the most urgent first. A server before 19 is refused with
+// ErrUnsupportedVersion before anything is sent. Any role may read them.
+func (d *Database) AutovacuumScores(ctx context.Context, f ObjectFilter) ([]*AutovacuumScore, error) {
+	op := fmt.Sprintf("read autovacuum scores of database %q", d.Name)
+	sql := autovacuumScoresSelect(int(d.server.version))
+	if sql == "" {
+		return nil, d.server.refuseAutovacuumScores(op)
+	}
+	where, args, err := f.clause(relationFilterColumns, nil)
+	if err != nil {
+		return nil, err
+	}
+	q, err := d.server.onDatabase(ctx, d.Name)
+	if err != nil {
+		return nil, err
+	}
+	return scanRows(ctx, q, op, scanAutovacuumScore, sql+where+`
+ORDER BY s.score DESC, n.nspname, c.relname`, args...)
+}
+
+// AutovacuumScore reads Database.AutovacuumScores' row for this one table, by
+// its OID; ErrNotFound for a partitioned table, which has none.
+func (t *Table) AutovacuumScore(ctx context.Context) (*AutovacuumScore, error) {
+	op := "read autovacuum score of table " + t.QualifiedName()
+	sql := autovacuumScoresSelect(int(t.db.server.version))
+	if sql == "" {
+		return nil, t.db.server.refuseAutovacuumScores(op)
+	}
+	if err := t.requireLoaded("read autovacuum score of table"); err != nil {
+		return nil, err
+	}
+	q, err := t.on(ctx)
+	if err != nil {
+		return nil, err
+	}
+	rows, err := scanRows(ctx, q, op, scanAutovacuumScore, sql+` AND s.relid = $1`, t.OID)
+	if err != nil {
+		return nil, err
+	}
+	if len(rows) == 0 {
+		return nil, notFoundf("pgmo: no autovacuum score for table %s in database %q", t.QualifiedName(), t.db.Name)
+	}
+	return rows[0], nil
+}
+
+// refuseAutovacuumScores is op's refusal on a server without the view.
+func (s *Server) refuseAutovacuumScores(op string) error {
+	return refusalf(ErrUnsupportedVersion, "pgmo: %s: pg_stat_autovacuum_scores needs %s or later; the server is %s", op, PostgreSQL19, s.version)
+}
+
+func scanAutovacuumScore(scan func(...any) error) (*AutovacuumScore, error) {
+	var (
+		a       AutovacuumScore
+		sampled pgtype.Timestamptz
+	)
+	if err := scan(&a.OID, &a.Schema, &a.Name,
+		&a.Score, &a.XID, &a.MultiXactID, &a.Vacuum, &a.VacuumInsert, &a.Analyze,
+		&a.NeedsVacuum, &a.NeedsAnalyze, &a.ForWraparound, &sampled); err != nil {
+		return nil, err
+	}
+	a.SampledAt = sampled.Time
+	return &a, nil
+}
+
 // IndexStats is one index's counters: a row of pg_stat_all_indexes with
 // the index's row of pg_statio_all_indexes.
 type IndexStats struct {

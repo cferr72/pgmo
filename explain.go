@@ -45,9 +45,11 @@ const (
 )
 
 // ExplainOptions are EXPLAIN's options; FORMAT is always JSON. Every
-// boolean is sent explicitly, true or false, so the server's defaults —
-// which change across releases (BUFFERS is on with ANALYZE from 18) — do
-// not: the zero value is a plain estimated plan on every release.
+// boolean but an Analyze that is off is sent explicitly, true or false, so
+// the server's defaults — which change across releases (BUFFERS is on with
+// ANALYZE from 18) — do not: the zero value is a plain estimated plan on
+// every release, and one that takes hypopg's hypothetical indexes into
+// account, which "ANALYZE false" would leave out.
 type ExplainOptions struct {
 	// Analyze runs the statement and reports what each node actually did:
 	// rows, loops and, with Timing, time. The statement's effects are rolled
@@ -75,6 +77,10 @@ type ExplainOptions struct {
 	Memory    bool
 	Serialize ExplainSerialize
 
+	// IO, with Analyze, reports the prefetching and the I/O requests of the
+	// nodes that read a relation as a stream. PostgreSQL 19 or later.
+	IO bool
+
 	// KeepEffects commits what the statement did under Analyze, instead of
 	// rolling it back. Without Analyze nothing is executed and it changes
 	// nothing.
@@ -95,6 +101,7 @@ func (o ExplainOptions) statement(num int, op string) (string, error) {
 		needsAnalyze("WAL", o.WAL),
 		needsAnalyze("Timing", o.Timing),
 		needsAnalyze("Serialize", o.Serialize != ExplainSerializeNone),
+		needsAnalyze("IO", o.IO),
 	} {
 		if check != nil {
 			return "", check
@@ -114,13 +121,20 @@ func (o ExplainOptions) statement(num int, op string) (string, error) {
 	if (o.Memory || o.Serialize != ExplainSerializeNone) && before(num, PostgreSQL17) {
 		return "", refusalf(ErrUnsupportedVersion, "pgmo: %s: Memory and Serialize need %s or later; the server is %s", op, PostgreSQL17, ServerVersion(num))
 	}
+	if o.IO && before(num, PostgreSQL19) {
+		return "", refusalf(ErrUnsupportedVersion, "pgmo: %s: IO needs %s or later; the server is %s", op, PostgreSQL19, ServerVersion(num))
+	}
 
 	var b strings.Builder
 	b.WriteString("EXPLAIN (FORMAT JSON")
 	flag := func(name string, on bool) {
 		fmt.Fprintf(&b, ", %s %t", name, on)
 	}
-	flag("ANALYZE", o.Analyze)
+	// Never "ANALYZE false": the hypopg extension takes the word alone for an
+	// EXPLAIN ANALYZE and leaves its hypothetical indexes out of the plan.
+	if o.Analyze {
+		flag("ANALYZE", true)
+	}
 	flag("VERBOSE", o.Verbose)
 	flag("BUFFERS", o.Buffers)
 	flag("SETTINGS", o.Settings)
@@ -138,6 +152,9 @@ func (o ExplainOptions) statement(num int, op string) (string, error) {
 	if o.Serialize != ExplainSerializeNone {
 		b.WriteString(", SERIALIZE ")
 		b.WriteString(string(o.Serialize))
+	}
+	if o.IO {
+		b.WriteString(", IO true")
 	}
 	b.WriteString(")\n")
 	return b.String(), nil

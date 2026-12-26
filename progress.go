@@ -230,39 +230,51 @@ LEFT JOIN pg_catalog.pg_class i ON i.oid = p.index_relid
 	AND (p.datname = pg_catalog.current_database() OR i.relisshared)
 ORDER BY p.pid`
 
-// ClusterProgress is a CLUSTER or VACUUM FULL in progress: a row of
-// pg_stat_progress_cluster.
+// ClusterProgress is a CLUSTER, VACUUM FULL or REPACK in progress: a row of
+// pg_stat_progress_cluster, from 19 of pg_stat_progress_repack. 19 keeps the
+// old view, but it shows a REPACK as the CLUSTER or VACUUM FULL it stands for.
 type ClusterProgress struct {
 	ProgressTarget
 
-	// Command is "CLUSTER" or "VACUUM FULL".
+	// Command is "CLUSTER", "VACUUM FULL" or, from 19, "REPACK".
 	Command string
 
 	// Phase is "initializing", "seq scanning heap", "index scanning heap",
-	// "sorting tuples", "writing new heap", "swapping relation files",
-	// "rebuilding index" or "performing final cleanup".
+	// "sorting tuples", "writing new heap", "catch-up" (a REPACK
+	// CONCURRENTLY applying the changes made meanwhile), "swapping relation
+	// files", "rebuilding index" or "performing final cleanup".
 	Phase string
 
-	// ClusterIndexOID is the index a CLUSTER orders by, 0 for none.
+	// ClusterIndexOID is the index a CLUSTER or REPACK orders by, 0 for none.
 	ClusterIndexOID OID
 
 	// HeapTuplesScanned and HeapTuplesWritten are the rows read and
-	// written; HeapBlocksTotal and HeapBlocksScanned the heap's blocks and
+	// written (from 19 those inserted and, catching up, updated);
+	// HeapTuplesDeleted those deleted catching up (19 and later; zero
+	// before); HeapBlocksTotal and HeapBlocksScanned the heap's blocks and
 	// those read (a sequential scan's only); IndexRebuildCount the indexes
 	// rebuilt.
 	HeapTuplesScanned, HeapTuplesWritten int64
+	HeapTuplesDeleted                    int64
 	HeapBlocksTotal, HeapBlocksScanned   int64
 	IndexRebuildCount                    int64
 }
 
-// clusterProgressQuery is ClusterProgress' read.
-const clusterProgressQuery = `SELECT ` + progressTargetColumns + `,
-	COALESCE(p.command, ''), COALESCE(p.phase, ''), COALESCE(p.cluster_index_relid, 0),
-	COALESCE(p.heap_tuples_scanned, 0), COALESCE(p.heap_tuples_written, 0),
+// clusterProgressSelect is ClusterProgress' read on server num.
+func clusterProgressSelect(num int) string {
+	view, index, written, deleted := "pg_stat_progress_cluster", "p.cluster_index_relid", "p.heap_tuples_written", "0::bigint"
+	if hasColumnSince(num, PostgreSQL19) {
+		view, index = "pg_stat_progress_repack", "p.repack_index_relid"
+		written, deleted = "p.heap_tuples_inserted + p.heap_tuples_updated", "p.heap_tuples_deleted"
+	}
+	return `SELECT ` + progressTargetColumns + `,
+	COALESCE(p.command, ''), COALESCE(p.phase, ''), COALESCE(` + index + `, 0),
+	COALESCE(p.heap_tuples_scanned, 0), COALESCE(` + written + `, 0), COALESCE(` + deleted + `, 0),
 	COALESCE(p.heap_blks_total, 0), COALESCE(p.heap_blks_scanned, 0), COALESCE(p.index_rebuild_count, 0)
-FROM pg_catalog.pg_stat_progress_cluster p
+FROM pg_catalog.` + view + ` p
 ` + progressRelationJoin + `
 ORDER BY p.pid`
+}
 
 // CopyProgress is a COPY in progress: a row of pg_stat_progress_copy. The
 // relation is the table copied, none (RelationOID 0) for COPY of a query.
@@ -399,12 +411,12 @@ func readProgress(ctx context.Context, q Querier, num int, what string) (*Progre
 	if p.Cluster, err = scanRows(ctx, q, what, func(scan func(...any) error) (*ClusterProgress, error) {
 		var c ClusterProgress
 		if err := scan(append(progressTargetDest(&c.ProgressTarget), &c.Command, &c.Phase, &c.ClusterIndexOID,
-			&c.HeapTuplesScanned, &c.HeapTuplesWritten, &c.HeapBlocksTotal, &c.HeapBlocksScanned,
+			&c.HeapTuplesScanned, &c.HeapTuplesWritten, &c.HeapTuplesDeleted, &c.HeapBlocksTotal, &c.HeapBlocksScanned,
 			&c.IndexRebuildCount)...); err != nil {
 			return nil, err
 		}
 		return &c, nil
-	}, clusterProgressQuery); err != nil {
+	}, clusterProgressSelect(num)); err != nil {
 		return nil, err
 	}
 	if p.Copy, err = scanRows(ctx, q, what, func(scan func(...any) error) (*CopyProgress, error) {

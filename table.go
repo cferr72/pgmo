@@ -223,6 +223,13 @@ type Table struct {
 
 	ReplicaIdentity ReplicaIdentity
 
+	// IdentityIndex reports that the table has the index ReplicaIdentity
+	// names a row by: the primary key under DEFAULT, unless it is
+	// deferrable, or the index of USING INDEX. Without one, logical
+	// replication publishes no UPDATE or DELETE (but under FULL) and REPACK
+	// refuses CONCURRENTLY.
+	IdentityIndex bool
+
 	// RowEstimate is the planner's row count (reltuples), as of the last
 	// VACUUM, ANALYZE or CREATE INDEX; -1 when none has run yet. A
 	// partitioned table holds no rows of its own and reads -1 until
@@ -302,6 +309,12 @@ LEFT JOIN (SELECT i.inhrelid,
 const classCommentJoin = `LEFT JOIN pg_catalog.pg_description ds ON ds.objoid = c.oid
 	AND ds.classoid = 'pg_catalog.pg_class'::pg_catalog.regclass AND ds.objsubid = 0`
 
+// identityIndexJoin LEFT JOINs ri, the index the table c's replica identity
+// goes by: at most one, a table having one primary key and one index marked
+// USING INDEX. A dropped one leaves relreplident 'i' and no row here.
+const identityIndexJoin = `LEFT JOIN pg_catalog.pg_index ri ON ri.indrelid = c.oid AND ri.indisvalid AND ri.indimmediate
+	AND (c.relreplident = 'd' AND ri.indisprimary OR c.relreplident = 'i' AND ri.indisreplident)`
+
 // relationOptions is the reloptions of the relation c and, prefixed
 // "toast.", those of its TOAST table tc: never NULL.
 const relationOptions = `COALESCE(c.reloptions, '{}') || ARRAY(SELECT 'toast.' || o FROM pg_catalog.unnest(tc.reloptions) AS o)`
@@ -330,7 +343,7 @@ func tableQuery(parents, join string) string {
 	c.relrowsecurity, c.relforcerowsecurity, c.reltuples::bigint,
 	c.relacl IS NULL,
 	` + aclColumns("p") + `,
-	COALESCE(ds.description, ''), c.relreplident::pg_catalog.text,
+	COALESCE(ds.description, ''), c.relreplident::pg_catalog.text, ri.indexrelid IS NOT NULL,
 	COALESCE(otn.nspname::pg_catalog.text, ''), COALESCE(ot.typname::pg_catalog.text, ''),
 	COALESCE(am.amname::pg_catalog.text, ''), COALESCE(pam.amname::pg_catalog.text, '')
 FROM pg_catalog.pg_class c
@@ -343,6 +356,7 @@ LEFT JOIN pg_catalog.pg_am am ON am.oid = c.relam
 LEFT JOIN pg_catalog.pg_inherits pi ON pi.inhrelid = c.oid AND c.relispartition
 LEFT JOIN pg_catalog.pg_class ptc ON ptc.oid = pi.inhparent
 LEFT JOIN pg_catalog.pg_am pam ON pam.oid = ptc.relam
+` + identityIndexJoin + `
 ` + originJoin(catalogClass, "c.oid") + `
 ` + classCommentJoin + join + `
 ` + aclLateral("COALESCE(c.relacl, pg_catalog.acldefault('r', c.relowner))", "p") + `
@@ -385,7 +399,7 @@ func scanTable(d *Database, scan func(...any) error) (*Table, error) {
 		&parentSchemas, &parentNames, &t.Tablespace, &options,
 		&t.RowSecurity, &t.ForceRowSecurity, &t.RowEstimate, &t.PrivilegesDefault)
 	dest = append(dest, acl.dest()...)
-	dest = append(dest, &t.Comment, &replicaIdentity,
+	dest = append(dest, &t.Comment, &replicaIdentity, &t.IdentityIndex,
 		&t.OfType.Schema, &t.OfType.Name, &t.AccessMethod, &t.parentAccessMethod)
 	if err := scan(dest...); err != nil {
 		return nil, err
@@ -483,6 +497,13 @@ type ChildTable struct {
 	// ALTER TABLE … DETACH PARTITION … FINALIZE completes it.
 	DetachPending bool
 
+	// Persistence, AccessMethod, ReplicaIdentity and IdentityIndex are its own,
+	// as Table's: a partition need not share its parent's.
+	Persistence     Persistence
+	AccessMethod    string
+	ReplicaIdentity ReplicaIdentity
+	IdentityIndex   bool
+
 	// Privileges are its own ACL, as Table.Privileges: a grant on the parent
 	// is not one on it.
 	Privileges []PrivilegeGrant
@@ -494,14 +515,24 @@ type ChildTable struct {
 // IsDefaultPartition reports the parent's DEFAULT partition.
 func (c ChildTable) IsDefaultPartition() bool { return c.PartitionBound == "DEFAULT" }
 
+// childOwnColumns are ChildTable's Persistence to IdentityIndex of the relation
+// c, read through childOwnJoins.
+const (
+	childOwnColumns = `c.relpersistence::pg_catalog.text, COALESCE(am.amname::pg_catalog.text, ''),
+	c.relreplident::pg_catalog.text, ri.indexrelid IS NOT NULL`
+	childOwnJoins = "LEFT JOIN pg_catalog.pg_am am ON am.oid = c.relam\n" + identityIndexJoin
+)
+
 // childTablesQuery reads the relations inheriting directly from $1.
 var childTablesQuery = `SELECT c.oid, n.nspname::pg_catalog.text, c.relname::pg_catalog.text,
 	c.relkind::pg_catalog.text, pg_catalog.pg_get_userbyid(c.relowner)::pg_catalog.text,
 	COALESCE(pg_catalog.pg_get_expr(c.relpartbound, c.oid), ''), i.inhdetachpending,
+	` + childOwnColumns + `,
 	c.relacl IS NULL, ` + aclColumns("p") + `
 FROM pg_catalog.pg_inherits i
 JOIN pg_catalog.pg_class c ON c.oid = i.inhrelid
 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+` + childOwnJoins + `
 ` + relationACL + `
 WHERE i.inhparent = $1
 ORDER BY n.nspname, c.relname`
@@ -525,13 +556,14 @@ func (t *Table) Children(ctx context.Context) ([]ChildTable, error) {
 // descendantTablesQuery row.
 func scanChildTable(scan func(...any) error) (ChildTable, error) {
 	var c ChildTable
-	var kind string
+	var kind, persistence, identity string
 	var acl privilegeArrays
-	dest := []any{&c.OID, &c.Schema, &c.Name, &kind, &c.Owner, &c.PartitionBound, &c.DetachPending, &c.PrivilegesDefault}
+	dest := []any{&c.OID, &c.Schema, &c.Name, &kind, &c.Owner, &c.PartitionBound, &c.DetachPending,
+		&persistence, &c.AccessMethod, &identity, &c.IdentityIndex, &c.PrivilegesDefault}
 	if err := scan(append(dest, acl.dest()...)...); err != nil {
 		return ChildTable{}, err
 	}
-	c.Kind = RelationKind(kind)
+	c.Kind, c.Persistence, c.ReplicaIdentity = RelationKind(kind), Persistence(persistence), ReplicaIdentity(identity)
 	var err error
 	c.Privileges, err = acl.all()
 	return c, err
@@ -544,6 +576,7 @@ func scanChildTable(scan func(...any) error) (ChildTable, error) {
 var descendantTablesQuery = `SELECT c.oid, n.nspname::pg_catalog.text, c.relname::pg_catalog.text,
 	c.relkind::pg_catalog.text, pg_catalog.pg_get_userbyid(c.relowner)::pg_catalog.text,
 	COALESCE(pg_catalog.pg_get_expr(c.relpartbound, c.oid), ''), tree.detaching,
+	` + childOwnColumns + `,
 	c.relacl IS NULL, ` + aclColumns("p") + `
 FROM (WITH RECURSIVE tree(oid, detaching) AS (
 	SELECT i.inhrelid, i.inhdetachpending FROM pg_catalog.pg_inherits i WHERE i.inhparent = $1
@@ -552,6 +585,7 @@ FROM (WITH RECURSIVE tree(oid, detaching) AS (
 	SELECT tree.oid, tree.detaching FROM tree) tree
 JOIN pg_catalog.pg_class c ON c.oid = tree.oid
 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
+` + childOwnJoins + `
 ` + relationACL + `
 ORDER BY n.nspname, c.relname`
 

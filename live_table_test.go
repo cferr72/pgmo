@@ -196,7 +196,7 @@ func TestLiveTables(t *testing.T) {
 	}
 	got := *parent
 	got.db, got.OID = nil, 0
-	want := Table{Schema: "app", Name: "parent", Owner: connected, Kind: RelationTable, Persistence: PersistencePermanent, ReplicaIdentity: ReplicaIdentityDefault, AccessMethod: "heap",
+	want := Table{Schema: "app", Name: "parent", Owner: connected, Kind: RelationTable, Persistence: PersistencePermanent, ReplicaIdentity: ReplicaIdentityDefault, IdentityIndex: true, AccessMethod: "heap",
 		RowEstimate: 50, Privileges: append(slices.Clone(ownerACL), grant("", connected, PrivilegeSelect)), Comment: "the parent"}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("TableByName(parent) =\n%+v\nwant\n%+v", got, want)
@@ -457,6 +457,10 @@ func TestLiveTables(t *testing.T) {
 		if kids[i].Owner != part.Owner {
 			t.Errorf("Children(part)[%d].Owner = %q, want the parent's %q", i, kids[i].Owner, part.Owner)
 		}
+		if kids[i].Persistence != PersistencePermanent || kids[i].AccessMethod != "heap" || kids[i].ReplicaIdentity != ReplicaIdentityDefault || kids[i].IdentityIndex {
+			t.Errorf("Children(part)[%d] = %+v: want a permanent heap table with no identity index", i, kids[i])
+		}
+		kids[i].Persistence, kids[i].AccessMethod, kids[i].ReplicaIdentity = "", "", ""
 		kids[i].OID, kids[i].Owner = 0, ""
 	}
 	wantKids := []ChildTable{

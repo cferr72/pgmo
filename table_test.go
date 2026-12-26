@@ -26,7 +26,7 @@ var (
 		pgtype.TextOID, pgtype.TextOID, pgtype.BoolOID, pgtype.TextOID, pgtype.TextOID,
 		pgtype.TextArrayOID, pgtype.TextArrayOID, pgtype.TextOID, pgtype.TextArrayOID,
 		pgtype.BoolOID, pgtype.BoolOID, pgtype.Int8OID, pgtype.BoolOID}, append(aclTypes, pgtype.TextOID, pgtype.TextOID,
-		pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID)...)
+		pgtype.BoolOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID)...)
 	columnTypes = append([]uint32{pgtype.Int4OID, pgtype.TextOID, pgtype.OIDOID, pgtype.TextOID, pgtype.BoolOID, pgtype.TextOID,
 		pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID,
 		pgtype.TextOID, pgtype.Int4OID, pgtype.BoolOID, pgtype.Int4OID}, append(aclTypes, pgtype.TextArrayOID, pgtype.TextOID,
@@ -46,7 +46,7 @@ var (
 	policyTypes = []uint32{pgtype.OIDOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.BoolOID, pgtype.TextArrayOID,
 		pgtype.TextOID, pgtype.TextOID, pgtype.TextOID}
 	childTypes = append([]uint32{pgtype.OIDOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.BoolOID,
-		pgtype.BoolOID}, aclTypes...)
+		pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.BoolOID, pgtype.BoolOID}, aclTypes...)
 	sizeTypes = []uint32{pgtype.Int8OID, pgtype.Int8OID, pgtype.Int8OID}
 	// indexSizeTypes is indexSizesQuery's row: OID, name, size.
 	indexSizeTypes = []uint32{pgtype.OIDOID, pgtype.TextOID, pgtype.Int8OID}
@@ -61,7 +61,7 @@ var rowTable = []any{uint32(30001), "app", "kid", "own", false, "citext",
 	[]string{"app", "Other"}, []string{"base", "B b"}, "fast", []string{"fillfactor=70", "toast.autovacuum_enabled=false"},
 	true, true, int64(42), false,
 	[]string{"own", ""}, []string{"own", "own"}, []string{"SELECT", "SELECT"}, []bool{true, false},
-	"the kid", "f", "Other", "T t", "columnar", "heap"}
+	"the kid", "f", true, "Other", "T t", "columnar", "heap"}
 
 // loadedTable reads rowTable through TableByName from database appdb of a
 // fresh fake, which answers each read of a table's parts with the
@@ -102,7 +102,7 @@ func TestTableByNameFillsEveryField(t *testing.T) {
 		OfType:  pgmo.ObjectName{Schema: "Other", Name: "T t"}, AccessMethod: "columnar",
 		Tablespace:  "fast",
 		Options:     []pgmo.ParameterSetting{{Name: "fillfactor", Value: "70"}, {Name: "toast.autovacuum_enabled", Value: "false"}},
-		RowSecurity: true, ForceRowSecurity: true, ReplicaIdentity: pgmo.ReplicaIdentityFull, RowEstimate: 42,
+		RowSecurity: true, ForceRowSecurity: true, ReplicaIdentity: pgmo.ReplicaIdentityFull, IdentityIndex: true, RowEstimate: 42,
 		Privileges: []pgmo.PrivilegeGrant{{Grantee: "own", Grantor: "own", Privilege: pgmo.PrivilegeSelect, Grantable: true},
 			{Grantee: "", Grantor: "own", Privilege: pgmo.PrivilegeSelect}},
 		Comment: "the kid",
@@ -115,8 +115,8 @@ func TestTableByNameFillsEveryField(t *testing.T) {
 	if !reflect.DeepEqual(g, want) {
 		t.Errorf("TableByName =\n%+v\nwant\n%+v", g, want)
 	}
-	if n := reflect.TypeFor[pgmo.Table]().NumField(); n != 24 {
-		t.Errorf("Table has %d fields; this test checks 24 — add the new one", n)
+	if n := reflect.TypeFor[pgmo.Table]().NumField(); n != 25 {
+		t.Errorf("Table has %d fields; this test checks 25 — add the new one", n)
 	}
 	if n := len(f.Queries()); n != 1 {
 		t.Errorf("%d statements on the Server's own database, want 1: the table read went there", n)
@@ -127,7 +127,7 @@ func TestTableByNameFillsEveryField(t *testing.T) {
 	}
 	for _, w := range []string{"WHERE c.relkind IN ('r', 'p')",
 		"AND n.nspname = $1::pg_catalog.text AND c.relname = $2::pg_catalog.text",
-		"COALESCE(c.relacl, pg_catalog.acldefault('r', c.relowner))", "c.relacl IS NULL", "c.relreplident::pg_catalog.text,\n",
+		"COALESCE(c.relacl, pg_catalog.acldefault('r', c.relowner))", "c.relacl IS NULL", "c.relreplident::pg_catalog.text, ri.indexrelid IS NOT NULL,\n",
 		"'toast.' || o FROM pg_catalog.unnest(tc.reloptions)", "ORDER BY i.inhseqno"} {
 		if !strings.Contains(last.Text, w) {
 			t.Errorf("no %q in\n%s", w, last.Text)
@@ -144,7 +144,7 @@ func TestTablesFiltered(t *testing.T) {
 	f := pgmotest.New(t)
 	bare := []any{uint32(30002), "app", "Parent", "own", false, "",
 		"p", "p", false, "RANGE (at)", "", []string{}, []string{}, "", []string{},
-		false, false, int64(-1), true, nil, nil, nil, nil, "", "d", "", "", "", ""}
+		false, false, int64(-1), true, nil, nil, nil, nil, "", "d", false, "", "", "", ""}
 	f.On("FROM pg_catalog.pg_class c\nJOIN", rowsOf(tableTypes, bare))
 	d := f.Server().DatabaseRef(pgmotest.DefaultDatabase)
 	yes := true
@@ -478,9 +478,9 @@ func TestTablePolicies(t *testing.T) {
 func TestTableChildrenAndSize(t *testing.T) {
 	_, _, tb := loadedTable(t, map[string]pgmotest.Responder{
 		"FROM pg_catalog.pg_inherits i": rowsOf(childTypes,
-			[]any{uint32(80001), "app", "p1", "f", "o'wner", "DEFAULT", true, false,
+			[]any{uint32(80001), "app", "p1", "f", "o'wner", "DEFAULT", true, "p", "", "n", false, false,
 				[]string{"m", ""}, []string{"o'wner", "g"}, []string{"MAINTAIN", "SELECT"}, []bool{true, false}},
-			[]any{uint32(80002), "Other", "kid 2", "r", "app", "", false, true, nil, nil, nil, nil}),
+			[]any{uint32(80002), "Other", "kid 2", "r", "app", "", false, "u", "heap", "i", true, true, nil, nil, nil, nil}),
 		"pg_catalog.pg_table_size(c.oid)": rowsOf(sizeTypes, []any{int64(8192), int64(16384), int64(24576)}),
 	})
 	cs, err := tb.Children(t.Context())
@@ -489,9 +489,11 @@ func TestTableChildrenAndSize(t *testing.T) {
 	}
 	want := []pgmo.ChildTable{
 		{OID: 80001, ObjectName: pgmo.ObjectName{Schema: "app", Name: "p1"}, Kind: pgmo.RelationForeignTable, Owner: "o'wner", PartitionBound: "DEFAULT", DetachPending: true,
+			Persistence: pgmo.PersistencePermanent, ReplicaIdentity: pgmo.ReplicaIdentityNothing,
 			Privileges: []pgmo.PrivilegeGrant{{Grantee: "m", Grantor: "o'wner", Privilege: pgmo.PrivilegeMaintain, Grantable: true},
 				{Grantee: "", Grantor: "g", Privilege: pgmo.PrivilegeSelect}}},
-		{OID: 80002, ObjectName: pgmo.ObjectName{Schema: "Other", Name: "kid 2"}, Kind: pgmo.RelationTable, Owner: "app", PrivilegesDefault: true},
+		{OID: 80002, ObjectName: pgmo.ObjectName{Schema: "Other", Name: "kid 2"}, Kind: pgmo.RelationTable, Owner: "app", PrivilegesDefault: true,
+			Persistence: pgmo.PersistenceUnlogged, AccessMethod: "heap", ReplicaIdentity: pgmo.ReplicaIdentityIndex, IdentityIndex: true},
 	}
 	if ds, err := tb.Descendants(t.Context()); err != nil || !reflect.DeepEqual(ds, want) {
 		t.Errorf("Descendants = %+v, %v, want %+v", ds, err, want)

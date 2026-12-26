@@ -14,7 +14,7 @@ three ways, as gosmo: an offline test per gate, a `testdata/version_gates/*.sql`
 file with the exact catalog text, and the live sweep on pg15 (§ Version sweep).
 
 `version_gate.go` (landed P1.4.1): `ServerVersion` is a `server_version_num`
-(major×10000 + minor; `PostgreSQL15`…`PostgreSQL18`, `Major`/`Minor`/`String`).
+(major×10000 + minor; `PostgreSQL15`…`PostgreSQL19`, `Major`/`Minor`/`String`).
 `atLeast`/`before` are the only comparisons, with 0 (never read) counting as
 newest; `colSince` substitutes a typed expression (`NULL::bigint`, `false`) so
 the scan list never changes; `hasColumnSince` is for a term that must be
@@ -31,18 +31,19 @@ hand from the lab catalogs, never from call sites: `catalogGates` (relation or
 column, `since`, `until`), `statementGates` (a probe and the SQLSTATE an older
 server raises), `extensionGates` (`pg_stat_statements` by extension version)
 and `stableColumns`. `live_version_gates_test.go` asks the connected server
-about every entry, both directions; it passes on pg15–pg18. The headlines:
+about every entry, both directions; it passes on pg15–pg19. The headlines:
 
 | Since | What |
 |---|---|
 | 16 | `pg_stat_io`; `pg_auth_members.inherit_option`/`set_option`/`oid` and `GRANT … WITH INHERIT/SET`; `EXPLAIN (GENERIC_PLAN)`; `pg_create_subscription`, `pg_use_reserved_connections`; `daticurules`/`collicurules`; `pg_stat_all_tables.last_seq_scan`…, `pg_stat_all_indexes.last_idx_scan`, `pg_stat_database_conflicts.confl_active_logicalslot` |
 | 17 | `pg_stat_checkpointer`, and `pg_stat_bgwriter` loses its checkpoint and backend counters; `daticulocale`→`datlocale`, `colliculocale`→`colllocale`; builtin collation provider; `MERGE … RETURNING`; `EXPLAIN (SERIALIZE, MEMORY)`; `pg_maintain` and the MAINTAIN privilege; replication-slot failover columns; `pg_stat_progress_vacuum` sizes dead items in bytes (`num_dead_tuples`→`num_dead_item_ids`, `max_dead_tuples` gone) and reports index progress |
 | 18 | virtual generated columns; `pg_stat_io.op_bytes` → `read_bytes`/`write_bytes`/`extend_bytes`; `pg_stat_wal` loses its write/sync counters; `conenforced`/`conperiod`; `relallfrozen`; `pg_signal_autovacuum_worker`; default privileges on large objects; `delay_time` in vacuum and analyze progress; `pg_stat_all_tables.total_*_time`; `pg_stat_checkpointer.num_done`/`slru_written` |
+| 19 | `pg_stat_progress_repack`, over which `pg_stat_progress_cluster` is now a view; `pg_stat_subscription_stats.sync_error_count` → `sync_table_error_count`, plus `sync_seq_error_count` and `confl_update_deleted`; `puballsequences`, `pg_publication_rel.prexcept`; `subserver`, `subretaindeadtuples`, `submaxretention`, `subretentionactive`, `subwalrcvtimeout`; `fdwconnection`; `CREATE AGGREGATE (SUPPORT)`; wait event type `BufferPin` → `Buffer`; `pg_stat_lock`, `pg_stat_recovery`, `pg_stat_autovacuum_scores`; `REPACK`; `EXPLAIN (IO)` |
 | ext | `pg_stat_statements` 1.11 renames `blk_*_time` → `shared_blk_*_time` and adds `local_blk_*_time`, `jit_deform_*`, `stats_since`; 1.12 adds `wal_buffers_full`, `parallel_workers_*`; `jit_*` is 1.10, `*_exec_time` 1.8 |
 
 Ungated, though the plan listed them: `pg_stat_progress_copy` (14) and
 `pg_database.datlocprovider` (15) are at or below the floor;
-`pg_stat_activity` and `pg_stat_replication` have identical columns on 15–18
+`pg_stat_activity` and `pg_stat_replication` have identical columns on 15–19
 (held by `stableColumns`) — only their values drift (`backend_type` gains
 `slotsync worker` in 17, `io worker` in 18).
 
@@ -56,7 +57,7 @@ a `colSince` column to an entry with that `since`, a rename's substitute to one
 with that `until`, a `colUntil` column to its `until`, an `atLeast`/`before`/
 `hasColumnSince` release to something that changes in it, an
 `extensionAtLeast` version to an extension gate. `version_gate_golden_test.go`
-renders each builder in `goldenQueries` at 15–18 into
+renders each builder in `goldenQueries` at 15–19 into
 `testdata/version_gates/<name>.sql` (`go test -run
 TestGatedQueriesMatchTheirGoldenFiles -updategolden`, then read the diff),
 checks every rendering against `catalogGates`, the select-list arity across
@@ -1542,7 +1543,8 @@ privileges, and row-level security.
   empty FOR ROLE or IN SCHEMA list (nil is the connected role, database-wide).
 - **`GRANTED BY` is not offered**: checked on 15–18, a GRANT or REVOKE
   accepts only the current user there (0A000), which is what it records
-  anyway. A superuser's grant is recorded as the owner's.
+  anyway. 19 also accepts a role the current user is a member of, or any for
+  a superuser, and records it. A superuser's grant is recorded as the owner's.
 - **Left to the server**, each held live with its SQLSTATE: an unknown role
   (42704); a sequence named as `SecurableSequence` that is a table (42809);
   a routine's argument types matching none (42883); WITH GRANT OPTION to
@@ -1680,6 +1682,7 @@ a `pg_class` row of kind `r` or `p` — partitions included — read through
 | `Options` | `reloptions`, then the TOAST table's prefixed `toast.`, as `ParameterSetting`s |
 | `RowSecurity`, `ForceRowSecurity` | `relrowsecurity`, `relforcerowsecurity` |
 | `ReplicaIdentity` | `relreplident`; `ReplicaIdentityIndex` is the index with `Index.ReplicaIdentity` (`indisreplident`) |
+| `IdentityIndex` | `identityIndexJoin`: the index `relreplident` names is there, which `REPACK (CONCURRENTLY)` needs |
 | `RowEstimate` | `reltuples::bigint`; -1 never vacuumed or analyzed |
 | `Privileges`, `PrivilegesDefault` | `aclexplode(COALESCE(relacl, acldefault('r', relowner)))`, `relacl IS NULL` |
 | `Comment` | `pg_description`, joined (`classCommentJoin`) |
@@ -2950,7 +2953,9 @@ a poller reads outside `InTransaction`.
   `ErrUnsupportedVersion` on 15 before anything is sent — the builder renders
   `""` there), `BgWriterStats`, `CheckpointerStats` (`pg_stat_checkpointer`
   from 17, `pg_stat_bgwriter`'s checkpoint columns before: one type, the
-  same meaning on every release), `WALStats`, `ArchiverStats`.
+  same meaning on every release), `WALStats`, `ArchiverStats`,
+  and `LockStats` (`pg_stat_lock`: waits longer than `deadlock_timeout` that
+  got their lock; `ErrUnsupportedVersion` before 19).
 - **Per database, on `Database`** (the views show the reading database's
   relations only, so each reads in its own pool, with an `ObjectFilter`
   pushed into the query against `relationFilterColumns`): `TableStats`
@@ -2960,10 +2965,14 @@ a poller reads outside `InTransaction`.
   the index's), `SequenceStats` (`pg_statio_all_sequences`).
   `TupleCounts` sums `n_live_tup`/`n_dead_tup` over the database's tables
   (TOAST tables left out: their tuples are chunks, not rows) in one
-  aggregate — pgMS's ROWS chart (P8.4c2).
+  aggregate — pgMS's ROWS chart (P8.4c2). `AutovacuumScores`
+  (`pg_stat_autovacuum_scores`, 19) is autovacuum's queue, most urgent first;
+  `Table.AutovacuumScore` one table's row, `ErrNotFound` for a partitioned one.
 - **`Server.Progress` / `Database.Progress`** read the six
   `pg_stat_progress_*` views — six statements, not one snapshot — into
   `Progress{Vacuum, Analyze, CreateIndex, Cluster, Copy, BaseBackup}`.
+  `Cluster` reads `pg_stat_progress_repack` from 19: its
+  `pg_stat_progress_cluster` calls a REPACK a CLUSTER or VACUUM FULL.
   Every kind but a base backup embeds `ProgressTarget` (PID, database,
   relation). A relation is named from the reading database's catalog (that
   database's rows, or a shared catalog — `c.relisshared`), as `Locks` names
@@ -3150,7 +3159,9 @@ no session-wide plan capture (`SET SHOWPLAN_XML`), it has a statement,
   …, TIMING …, SUMMARY …)` with **every** ungated boolean explicit, true or
   false, so the server's defaults — which move (18 turns `BUFFERS` on under
   `ANALYZE`) — do not: the zero value is a plain estimated plan everywhere.
-  The gated options (`GENERIC_PLAN` 16, `MEMORY` and `SERIALIZE` 17) are
+  `ANALYZE` alone is left out when off: `hypopg` takes the option's presence,
+  `ANALYZE false` too, for an analyzed plan and ignores its indexes.
+  The gated options (`GENERIC_PLAN` 16, `MEMORY` and `SERIALIZE` 17, `IO` 19) are
   sent only when set; an older server is refused `ErrUnsupportedVersion`,
   and combinations the server rejects (`WAL`/`TIMING`/`SERIALIZE` without
   `ANALYZE`, `GENERIC_PLAN` with it) `ErrInvalidRequest`, before anything
@@ -3242,6 +3253,10 @@ captured by `WithScript`, sent once, never retried, cancelled by `Close`:
   **`ReindexSchema`**; `ReindexOptions{Concurrently, Tablespace}` →
   `REINDEX (TABLESPACE t) TABLE CONCURRENTLY x`.
 - **`Database.Cluster`** (`CLUSTER`: every relation clustered before).
+- **`Database.Repack(ctx, RepackOptions)`** (`REPACK`, 19;
+  `ErrUnsupportedVersion` before): every relation the role maintains, or with
+  `UsingIndex` those clustered before. `Analyze`, `Concurrently` and `Index`
+  are for one relation: `Table.Repack`, `MaterializedView.Repack`.
 - Handle forms on **`Table`** and **`MaterializedView`**: `Vacuum`,
   `Analyze`, `Reindex` (`REINDEX TABLE`, which takes a materialized view),
   `ReindexIndex(name)` (the index in the relation's schema, through
@@ -3249,7 +3264,7 @@ captured by `WithScript`, sent once, never retried, cancelled by `Close`:
   reuses the marked index).
 - **Transactions.** Refused under `InTransaction` (`refuseInTx`): `VACUUM`,
   `REINDEX DATABASE/SYSTEM/SCHEMA`, any `REINDEX CONCURRENTLY`, `CLUSTER`
-  of the database. `ANALYZE`, `REINDEX` of a table or index and `CLUSTER`
+  of the database, `REPACK` of the database, with `ANALYZE` or `CONCURRENTLY`. `ANALYZE`, `REINDEX` of a table or index and `CLUSTER`
   of a table run inside — except on a partitioned table, which the server
   refuses (25001) and a name-only handle cannot tell.
 - `VERBOSE` is not offered: its report is INFO notices, which a write
@@ -3305,6 +3320,34 @@ runs inside, the measures, the checks of a sound index and heap, and a
 **real corrupt index** — an operator class whose comparison function is
 reversed after the build — found as one row. `sweepMaintenanceChecks`
 (the plain role is refused all five: `sweepPrivileged`).
+
+### Health reads (`health.go`)
+
+The catalog as a health report asks for it: one read per question over the
+whole database or cluster, where the families' listings would need one per
+table. Each returns facts; what is too old or too many is the caller's
+(pgMS `internal/health`).
+
+- **`Database.IndexInventory`** → `IndexInfo`: every index's flags, constraint,
+  size (`relpages`), scans, and `Shape`, equal for two indexes that hold the
+  same entries in the same order. A partition's index names its topmost `Root`.
+- **`Database.TableUpkeep`** → `TableUpkeep`: primary key, dead and changed
+  rows, ages (the TOAST table's included), and the thresholds autovacuum
+  applies, worked out as `relation_needs_vacanalyze` does: the settings, the
+  table's own over them, 18's `autovacuum_vacuum_max_threshold` and unfrozen
+  share (`relallfrozen`).
+- **`Database.ForeignKeySupport`** → `ForeignKeyInfo`: `Indexed` when a valid,
+  not partial index has the referencing columns first, in any order.
+  `ParentOID` ties the copies the server keeps for partitions, on either side.
+- **`Database.SequenceUsage`** → `SequenceUsage`: the last value and the columns
+  it fills (owner or default); `Limit` is the nearer of its bound and theirs,
+  `Used` the share gone. `Hidden` where the role may not read it.
+- **`Server.DatabaseAges`**, **`PreparedTransactions`**, **`HBARules`** (a
+  superuser's; the file as on disk) and **`RolePasswords`** (a superuser's; the
+  kind of verifier, never the verifier).
+
+Tests: `TestTableUpkeepThresholds` offline, `TestLiveHealthReads` on
+pg15, pg18 and pg19, `sweepHealth` in the version sweep.
 
 ### COPY (`copy.go`, `copy_value.go`)
 
@@ -3457,7 +3500,10 @@ on `Server`, one round trip each:
 
 - `RecoveryStatus` — `pg_is_in_recovery` and the WAL positions: a primary's
   `CurrentLSN`/`InsertLSN`/`FlushLSN`, a standby's `ReceiveLSN`/`ReplayLSN`,
-  `LastReplayTime`, `ReplayPauseState`; `ReplayDelay()` derives the time lag.
+  `LastReplayTime`, `ReplayPauseState`; `ReplayDelay()` derives the time lag. From 19 `pg_stat_recovery`'s
+  `PromoteTriggered`, `LastRecordLSN`, `ReplayTimeline`, `ReplayingLSN`,
+  `ReplayingTimeline` and `ChunkStartTime`, zero for a role without
+  `pg_read_all_stats`.
   Each of `pg_current_wal_*_lsn` and `pg_get_wal_replay_pause_state` fails on
   the other kind of server, so a `CASE` on `pg_is_in_recovery()` calls each
   only where it answers (all PUBLIC-executable on 15–18).
@@ -3507,8 +3553,10 @@ PostgreSQL's logical replication catalogs — read only.
 - `Database.Publications` (`ObjectFilter`: name; System on the OID; no
   schema, no extension membership) / `PublicationByName` / `PublicationRef`,
   through the database's pool. `Publication` is `pg_publication` with its
-  comment; `GeneratedColumns` is 18's `pubgencols` (the one gate,
-  `publications` golden). `Address()` is `pg_publication`.
+  comment; `GeneratedColumns` is 18's `pubgencols`, `AllSequences` 19's
+  `puballsequences` (`publications` golden). `ExceptTables` is 19's
+  FOR ALL TABLES EXCEPT: `pg_publication_rel` rows with `prexcept`, which
+  `Tables` leaves out. `Address()` is `pg_publication`.
 - A publication's members, each read by its *name* (`$1`) so a Ref reads
   them: `Tables` — `pg_publication_rel` (FOR TABLE), the column list as
   names (`prattrs` joined to `pg_attribute` and grouped, `nil` for none) and
@@ -3529,14 +3577,18 @@ PostgreSQL's logical replication catalogs — read only.
   masks `pg_stat_wal_receiver.conninfo`. `substream` changed type on 16
   (boolean → "char"): its text is mapped in Go (`true`/`t` → on, `p` →
   parallel), no gate. Gated: `subpasswordrequired`, `subrunasowner`,
-  `suborigin` (16), `subfailover` (17) — `subscriptions` golden.
+  `suborigin` (16), `subfailover` (17), and 19's foreign server (`subserver`,
+  whose subscription has no `subconninfo`), dead-tuple retention and receiver
+  timeout — `subscriptions` golden.
 - `Subscription.Tables` — `pg_subscription_rel` through the subscription's
-  database's pool; `SubscriptionTableState` is the server's code.
+  database's pool; `SubscriptionTableState` is the server's code. 19 lists
+  sequences there too: `Kind` (`relkind`) tells them apart.
 - `Server.SubscriptionWorkers` — `pg_stat_subscription`, a row per worker
   and one with PID 0 for a subscription none runs for; `WorkerType` is 17's
   column, derived the same way before (relid → sync, leader_pid → parallel
   apply). `Server.SubscriptionStats` — `pg_stat_subscription_stats`, the
-  conflict counters 18's. Both join `pg_subscription`/`pg_database` for the
+  conflict counters 18's; 19 splits the sync errors into tables and
+  sequences. Both join `pg_subscription`/`pg_database` for the
   database's name.
 
 Tests: `logical_replication_test.go` (pgmotest: every field of every type,

@@ -59,12 +59,12 @@ staticcheck ./...           # must stay clean; deadcode is not a gate (library s
 go test -race -count=1 ./...  # a change touching concurrency (pools, retry, pgmotest); before a tag
 go vet -tags livedb ./...   # after any rename, and before a tag
 go test -tags livedb . -run '^(TestLiveA|TestLiveB)$' -livedb 'service=pg15'   # the tests a change touches
-go test -tags livedb . -run '^(TestLiveA|TestLiveB)$' -livedb 'service=pg18'
-go test -tags livedb . -short -livedb 'service=pg18'   # broad check: skips tests over 15 s
+go test -tags livedb . -run '^(TestLiveA|TestLiveB)$' -livedb 'service=pg19'
+go test -tags livedb . -short -livedb 'service=pg19'   # broad check: skips tests over 15 s
 go test -tags livedb . -run '^TestLiveVersionSweep$' -v -livedb 'service=pg15'   # after any query change
 ```
 
-The lab clusters (pg15–pg18) and how to reach them are in
+The lab clusters (pg15–pg19) and how to reach them are in
 `~/go/pgms/docs/testing.md` — the source of truth; `-livedb` takes a libpq
 **service name**, so no password appears anywhere. Verification rules:
 `~/go/pgms/docs/verification.md`.

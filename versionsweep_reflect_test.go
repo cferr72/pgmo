@@ -330,12 +330,15 @@ var sweepNotReads = map[string]string{
 	"Table.Reindex":                 "REINDEX TABLE",
 	"Table.ReindexIndex":            "REINDEX INDEX",
 	"Table.Cluster":                 "CLUSTER",
+	"Table.Repack":                  "REPACK",
+	"Database.Repack":               "REPACK",
 	"Table.Truncate":                "TRUNCATE",
 	"MaterializedView.Vacuum":       "VACUUM",
 	"MaterializedView.Analyze":      "ANALYZE",
 	"MaterializedView.Reindex":      "REINDEX TABLE",
 	"MaterializedView.ReindexIndex": "REINDEX INDEX",
 	"MaterializedView.Cluster":      "CLUSTER",
+	"MaterializedView.Repack":       "REPACK",
 }
 
 // sweepReaders maps every function that sends a read — calls one of
@@ -509,17 +512,20 @@ var sweepReaders = map[string]string{
 
 	// Cumulative statistics and progress (P6.2): the six progress views
 	// share one reader, driven through both forms.
-	"Server.DatabaseStats":     "Server.DatabaseStats",
-	"Server.IOStats":           "Server.IOStats",
-	"Server.BgWriterStats":     "Server.BgWriterStats",
-	"Server.CheckpointerStats": "Server.CheckpointerStats",
-	"Server.WALStats":          "Server.WALStats",
-	"Server.ArchiverStats":     "Server.ArchiverStats",
-	"Database.TableStats":      "Database.TableStats",
-	"Database.TupleCounts":     "Database.TupleCounts",
-	"Database.IndexStats":      "Database.IndexStats",
-	"Database.SequenceStats":   "Database.SequenceStats",
-	"readProgress":             "Server.Progress",
+	"Server.DatabaseStats":      "Server.DatabaseStats",
+	"Server.IOStats":            "Server.IOStats",
+	"Server.LockStats":          "Server.LockStats",
+	"Server.BgWriterStats":      "Server.BgWriterStats",
+	"Server.CheckpointerStats":  "Server.CheckpointerStats",
+	"Server.WALStats":           "Server.WALStats",
+	"Server.ArchiverStats":      "Server.ArchiverStats",
+	"Database.TableStats":       "Database.TableStats",
+	"Database.TupleCounts":      "Database.TupleCounts",
+	"Database.AutovacuumScores": "Database.AutovacuumScores",
+	"Table.AutovacuumScore":     "Table.AutovacuumScore",
+	"Database.IndexStats":       "Database.IndexStats",
+	"Database.SequenceStats":    "Database.SequenceStats",
+	"readProgress":              "Server.Progress",
 
 	// Physical replication (P14.1).
 	"Server.RecoveryStatus":        "Server.RecoveryStatus",
@@ -570,6 +576,16 @@ var sweepReaders = map[string]string{
 	"Database.CheckIndex":       "Database.CheckIndex",
 	"Database.CheckHeap":        "Database.CheckHeap",
 	"Database.StorageRelations": "Database.StorageRelations",
+
+	// The health report's reads (health.go).
+	"Database.IndexInventory":     "Database.IndexInventory",
+	"Database.TableUpkeep":        "Database.TableUpkeep",
+	"Database.ForeignKeySupport":  "Database.ForeignKeySupport",
+	"Database.SequenceUsage":      "Database.SequenceUsage",
+	"Server.DatabaseAges":         "Server.DatabaseAges",
+	"Server.PreparedTransactions": "Server.PreparedTransactions",
+	"Server.HBARules":             "Server.HBARules",
+	"Server.RolePasswords":        "Server.RolePasswords",
 
 	// COPY (P6.7): the columns a load writes, read by CopyColumns and
 	// CopyFrom alike, and the export both CopyTo and CopyQueryTo send.
@@ -844,12 +860,15 @@ var sweepMustCall = []string{
 	// tables, indexes and sequences; IOStats is refused on 15.
 	"Server.DatabaseStats",
 	"Server.IOStats",
+	"Server.LockStats", // refused before 19
 	"Server.BgWriterStats",
 	"Server.CheckpointerStats",
 	"Server.WALStats",
 	"Server.ArchiverStats",
 	"Database.TableStats",
 	"Database.TupleCounts",
+	"Database.AutovacuumScores", // refused before 19
+	"Table.AutovacuumScore",
 	"Database.IndexStats",
 	"Database.SequenceStats",
 	"Server.Progress",
@@ -870,6 +889,7 @@ var sweepMustCall = []string{
 	"Database.Publications",
 	"Database.PublicationByName",
 	"Publication.Tables",
+	"Publication.ExceptTables",
 	"Publication.PublishedTables",
 	"Publication.Schemas",
 	"Server.Subscriptions",
@@ -918,6 +938,16 @@ var sweepMustCall = []string{
 	"Database.CheckHeap",
 	"Database.StorageRelations",
 
+	// The health report's reads (health.go).
+	"Database.IndexInventory",
+	"Database.TableUpkeep",
+	"Database.ForeignKeySupport",
+	"Database.SequenceUsage",
+	"Server.DatabaseAges",
+	"Server.PreparedTransactions",
+	"Server.HBARules",
+	"Server.RolePasswords",
+
 	// COPY (P6.7), by hand on the fixture's app.child: its columns, and its
 	// export and a query's in each format.
 	"Database.CopyColumns",
@@ -950,6 +980,9 @@ var sweepPrivileged = map[string]string{
 	"Database.CopyTo": "SELECT on the table (and USAGE on its schema)",
 
 	"Server.FileSettings": "pg_file_settings: superuser or a grant",
+
+	"Server.HBARules":      "pg_hba_file_rules: superuser or a grant",
+	"Server.RolePasswords": "pg_authid: superuser",
 }
 
 // sweepMethod is the "<type>.<method>" a sweep label begins with: the label

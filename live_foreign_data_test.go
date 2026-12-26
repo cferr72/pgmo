@@ -150,6 +150,9 @@ func TestLiveForeignData(t *testing.T) {
 			Handler: ObjectName{"public", "postgres_fdw_handler"}, Validator: ObjectName{"public", "postgres_fdw_validator"},
 			Privileges: []PrivilegeGrant{usage(owner, owner)}, PrivilegesDefault: true},
 	}
+	if version >= 190000 {
+		wantWrappers[1].Connection = ObjectName{"public", "postgres_fdw_connection"}
+	}
 	checkWrappers := func(what string, got []*ForeignDataWrapper, want []ForeignDataWrapper) {
 		t.Helper()
 		var g []ForeignDataWrapper

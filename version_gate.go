@@ -31,6 +31,7 @@ const (
 	PostgreSQL16 ServerVersion = 160000
 	PostgreSQL17 ServerVersion = 170000
 	PostgreSQL18 ServerVersion = 180000
+	PostgreSQL19 ServerVersion = 190000
 )
 
 // MinimumServerVersion is the oldest server pgmo supports: PostgreSQL 15.

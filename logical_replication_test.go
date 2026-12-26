@@ -26,14 +26,14 @@ const (
 	subscriptionStatMatch = "FROM pg_catalog.pg_stat_subscription_stats st"
 )
 
-var publicationTypes = types(one(pgtype.OIDOID), txt(2), repeat(6, pgtype.BoolOID), txt(2))
+var publicationTypes = types(one(pgtype.OIDOID), txt(2), repeat(7, pgtype.BoolOID), txt(2))
 
 // Publications fill every field, map pubgencols' codes and push the filter
 // into the read; PublicationByName matches exactly through $1.
 func TestPublications(t *testing.T) {
 	rows := [][]any{
-		{uint32(70001), "Orders", "own", false, true, true, false, true, true, "s", "the orders"},
-		{uint32(70002), "all", "B b", true, true, false, true, false, false, "", ""},
+		{uint32(70001), "Orders", "own", false, true, true, true, false, true, true, "s", "the orders"},
+		{uint32(70002), "all", "B b", true, false, true, false, true, false, false, "", ""},
 	}
 	f := pgmotest.New(t)
 	f.Database("app").On(publicationsMatch, func(q pgmotest.Query) pgmotest.Result {
@@ -58,7 +58,7 @@ func TestPublications(t *testing.T) {
 		t.Fatalf("%d publications", len(got))
 	}
 	want := []pgmo.Publication{
-		{OID: 70001, Name: "Orders", Owner: "own", Insert: true, Update: true, Truncate: true, ViaRoot: true,
+		{OID: 70001, Name: "Orders", Owner: "own", AllSequences: true, Insert: true, Update: true, Truncate: true, ViaRoot: true,
 			GeneratedColumns: "stored", Comment: "the orders"},
 		{OID: 70002, Name: "all", Owner: "B b", AllTables: true, Insert: true, Delete: true},
 	}
@@ -72,8 +72,8 @@ func TestPublications(t *testing.T) {
 			t.Errorf("[%d] = %+v\nwant  %+v", i, g, want[i])
 		}
 	}
-	if n := reflect.TypeFor[pgmo.Publication]().NumField(); n != 12 {
-		t.Errorf("Publication has %d fields; this test checks 12 — add the new one", n)
+	if n := reflect.TypeFor[pgmo.Publication]().NumField(); n != 13 {
+		t.Errorf("Publication has %d fields; this test checks 13 — add the new one", n)
 	}
 	if a := got[0].Address(); a != (pgmo.ObjectAddress{Catalog: "pg_publication", OID: 70001}) {
 		t.Errorf("Address = %+v", a)
@@ -91,9 +91,9 @@ func TestPublications(t *testing.T) {
 	}
 }
 
-// A release before 18 never names pubgencols, and reads "" for it.
+// A release before 18 never names pubgencols, nor one before 19 puballsequences.
 func TestPublicationsGatedColumns(t *testing.T) {
-	for _, v := range []pgmo.ServerVersion{pgmo.PostgreSQL15, pgmo.PostgreSQL17, pgmo.PostgreSQL18} {
+	for _, v := range []pgmo.ServerVersion{pgmo.PostgreSQL15, pgmo.PostgreSQL17, pgmo.PostgreSQL18, pgmo.PostgreSQL19} {
 		f := pgmotest.New(t)
 		f.Version = v
 		f.Database("app").On(publicationsMatch, rowsOf(publicationTypes))
@@ -102,6 +102,9 @@ func TestPublicationsGatedColumns(t *testing.T) {
 		}
 		if named := strings.Contains(f.Database("app").Queries()[0].Text, "pubgencols"); named != (v >= pgmo.PostgreSQL18) {
 			t.Errorf("%s: names pubgencols = %v", v, named)
+		}
+		if named := strings.Contains(f.Database("app").Queries()[0].Text, "puballsequences"); named != (v >= pgmo.PostgreSQL19) {
+			t.Errorf("%s: names puballsequences = %v", v, named)
 		}
 	}
 }
@@ -147,6 +150,21 @@ func TestPublicationMembers(t *testing.T) {
 	if err != nil || len(published) != 1 || !slices.Equal(published[0].Columns, []string{"id", "note"}) {
 		t.Errorf("PublishedTables = %v, %v", published, err)
 	}
+	if _, err := p.ExceptTables(t.Context()); err != nil {
+		t.Error(err)
+	}
+	var except []bool
+	for _, q := range app.Queries() {
+		if strings.Contains(q.Text, publicationRelMatch) {
+			except = append(except, strings.Contains(q.Text, "AND pr.prexcept"))
+			if !strings.Contains(q.Text, "pr.prexcept") {
+				t.Errorf("members and excepted tables not told apart: %s", q.Text)
+			}
+		}
+	}
+	if !slices.Equal(except, []bool{false, true}) {
+		t.Errorf("Tables and ExceptTables asked for the excepted: %v", except)
+	}
 	schemas, err := p.Schemas(t.Context())
 	if err != nil || !slices.Equal(schemas, []string{"app", "Other"}) {
 		t.Errorf("Schemas = %q, %v", schemas, err)
@@ -159,7 +177,8 @@ func TestPublicationMembers(t *testing.T) {
 }
 
 var subscriptionTypes = types(one(pgtype.OIDOID), txt(1), one(pgtype.OIDOID), txt(2), one(pgtype.BoolOID), one(pgtype.TextArrayOID),
-	txt(3), one(pgtype.BoolOID), txt(2), one(pgtype.BoolOID), txt(1), repeat(2, pgtype.BoolOID), txt(1), one(pgtype.BoolOID), txt(1))
+	txt(3), one(pgtype.BoolOID), txt(2), one(pgtype.BoolOID), txt(1), repeat(2, pgtype.BoolOID), txt(1), one(pgtype.BoolOID),
+	one(pgtype.OIDOID), txt(1), one(pgtype.BoolOID), one(pgtype.Int4OID), one(pgtype.BoolOID), txt(2))
 
 // subscriptionFake answers the conninfo privilege with readable and the
 // subscription read with rows.
@@ -178,10 +197,11 @@ func TestSubscriptions(t *testing.T) {
 	rows := [][]any{
 		{uint32(80001), "Sub", uint32(16384), "app", "own", true, []string{"p1", "P 2"},
 			"sub_slot", "host=pub.lan dbname=app user=rep password=s3cret", "off", true,
-			"p", "e", true, "1/10", true, true, "none", true, "the sub"},
+			"p", "e", true, "1/10", true, true, "none", true,
+			uint32(70010), "remote", true, int32(1500), true, "5s", "the sub"},
 		{uint32(80002), "quiet", uint32(16385), "other", "B b", false, []string{"p1"},
 			"", "postgresql://pub.lan/app", "remote_apply", false,
-			"f", "d", false, nil, false, false, "", false, ""},
+			"f", "d", false, nil, false, false, "", false, uint32(0), "", false, int32(0), false, "", ""},
 	}
 	f := subscriptionFake(t, true, rows...)
 	s := f.Server()
@@ -196,7 +216,9 @@ func TestSubscriptions(t *testing.T) {
 		{OID: 80001, Name: "Sub", DatabaseOID: 16384, Database: "app", Owner: "own", Enabled: true, Publications: []string{"p1", "P 2"},
 			SlotName: "sub_slot", ConnInfo: "host=pub.lan dbname=app user=rep password=" + pgmo.MaskedPassword,
 			SynchronousCommit: "off", Binary: true, Streaming: "parallel", TwoPhaseState: "enabled", DisableOnError: true,
-			SkipLSN: 0x1_00000010, PasswordRequired: true, RunAsOwner: true, OriginFilter: "none", Failover: true, Comment: "the sub"},
+			SkipLSN: 0x1_00000010, PasswordRequired: true, RunAsOwner: true, OriginFilter: "none", Failover: true,
+			ForeignServerOID: 70010, ForeignServer: "remote", RetainDeadTuples: true, MaxRetention: 1500 * time.Millisecond,
+			RetentionActive: true, WALReceiverTimeout: "5s", Comment: "the sub"},
 		{OID: 80002, Name: "quiet", DatabaseOID: 16385, Database: "other", Owner: "B b", Publications: []string{"p1"},
 			ConnInfo: "postgresql://pub.lan/app", SynchronousCommit: "remote_apply", Streaming: "off", TwoPhaseState: "disabled"},
 	}
@@ -210,8 +232,8 @@ func TestSubscriptions(t *testing.T) {
 			t.Errorf("[%d] = %+v\nwant  %+v", i, g, want[i])
 		}
 	}
-	if n := reflect.TypeFor[pgmo.Subscription]().NumField(); n != 22 {
-		t.Errorf("Subscription has %d fields; this test checks 22 — add the new one", n)
+	if n := reflect.TypeFor[pgmo.Subscription]().NumField(); n != 28 {
+		t.Errorf("Subscription has %d fields; this test checks 28 — add the new one", n)
 	}
 	if sent := f.Queries()[len(f.Queries())-1].Text; !strings.Contains(sent, "ss.subconninfo") {
 		t.Errorf("a role that may read conninfo does not: %s", sent)
@@ -221,7 +243,7 @@ func TestSubscriptions(t *testing.T) {
 // Before 16, substream is a boolean, whose text is "true"/"false".
 func TestSubscriptionStreamingBefore16(t *testing.T) {
 	row := []any{uint32(80001), "s", uint32(16384), "app", "own", true, []string{"p"},
-		"s", "", "off", false, "true", "p", false, nil, false, false, "", false, ""}
+		"s", "", "off", false, "true", "p", false, nil, false, false, "", false, uint32(0), "", false, int32(0), false, "", ""}
 	f := subscriptionFake(t, true, row)
 	f.Version = pgmo.PostgreSQL15
 	got, err := f.Server().Subscriptions(t.Context(), pgmo.ObjectFilter{})
@@ -243,7 +265,7 @@ func TestSubscriptionStreamingBefore16(t *testing.T) {
 // and ConnInfoHidden.
 func TestSubscriptionConnInfoHidden(t *testing.T) {
 	row := []any{uint32(80001), "s", uint32(16384), "app", "own", true, []string{"p"},
-		"s", nil, "off", false, "f", "d", false, nil, true, false, "any", false, ""}
+		"s", nil, "off", false, "f", "d", false, nil, true, false, "any", false, uint32(0), "", false, int32(0), false, "", ""}
 	f := subscriptionFake(t, false, row)
 	got, err := f.Server().DatabaseRef("app").Subscriptions(t.Context(), pgmo.ObjectFilter{})
 	if err != nil {
@@ -269,7 +291,7 @@ func TestSubscriptionConnInfoHidden(t *testing.T) {
 // tables are read through its database's pool by its name.
 func TestSubscriptionByNameAndTables(t *testing.T) {
 	row := []any{uint32(80001), "Sub", uint32(16384), "app", "own", true, []string{"p"},
-		"s", "", "off", false, "f", "d", false, nil, false, false, "", false, ""}
+		"s", "", "off", false, "f", "d", false, nil, false, false, "", false, uint32(0), "", false, int32(0), false, "", ""}
 	f := pgmotest.New(t)
 	f.Database("app").On(connInfoPrivMatch, rowsOf(one(pgtype.BoolOID), []any{true}))
 	f.Database("app").On(subscriptionsMatch, func(q pgmotest.Query) pgmotest.Result {
@@ -278,9 +300,9 @@ func TestSubscriptionByNameAndTables(t *testing.T) {
 		}
 		return rowsOf(subscriptionTypes)(q)
 	})
-	f.Database("app").On(subscriptionRelMatch, rowsOf(types(one(pgtype.OIDOID), txt(4)),
-		[]any{uint32(16390), "app", "parent", "r", "1/20"},
-		[]any{uint32(16400), "app", "child", "d", nil}))
+	f.Database("app").On(subscriptionRelMatch, rowsOf(types(one(pgtype.OIDOID), txt(5)),
+		[]any{uint32(16390), "app", "parent", "r", "r", "1/20"},
+		[]any{uint32(16400), "app", "child", "S", "i", nil}))
 	d := f.Server().DatabaseRef("app")
 	s, err := d.SubscriptionByName(t.Context(), "Sub")
 	if err != nil || s.Name != "Sub" || s.Database != "app" {
@@ -299,12 +321,12 @@ func TestSubscriptionByNameAndTables(t *testing.T) {
 		t.Fatal(err)
 	}
 	if len(ts) != 2 || ts[0].Subscription() != ref ||
-		ts[0].RelationOID != 16390 || ts[0].Schema != "app" || ts[0].Name != "parent" || ts[0].State != pgmo.SubscriptionTableReady || ts[0].LSN != 0x1_00000020 ||
-		ts[1].State != pgmo.SubscriptionTableDataCopy || ts[1].LSN != 0 {
+		ts[0].RelationOID != 16390 || ts[0].Schema != "app" || ts[0].Name != "parent" || ts[0].Kind != pgmo.RelationTable || ts[0].State != pgmo.SubscriptionTableReady || ts[0].LSN != 0x1_00000020 ||
+		ts[1].Kind != pgmo.RelationSequence || ts[1].State != pgmo.SubscriptionTableInit || ts[1].LSN != 0 {
 		t.Errorf("Tables = %+v", ts)
 	}
-	if n := reflect.TypeFor[pgmo.SubscriptionTable]().NumField(); n != 6 {
-		t.Errorf("SubscriptionTable has %d fields; this test checks 6 — add the new one", n)
+	if n := reflect.TypeFor[pgmo.SubscriptionTable]().NumField(); n != 7 {
+		t.Errorf("SubscriptionTable has %d fields; this test checks 7 — add the new one", n)
 	}
 	if qs := f.Database("app").Queries(); len(qs) != 5 || qs[4].Arg(0) != "Sub" {
 		t.Errorf("Tables read on app's pool: %v, want one read by the name", qs)
@@ -375,17 +397,17 @@ func TestSubscriptionWorkers(t *testing.T) {
 // never named.
 func TestSubscriptionStats(t *testing.T) {
 	t0 := time.Date(2026, 12, 16, 10, 0, 0, 0, time.Local)
-	statTypes := types(one(pgtype.OIDOID), txt(2), i8(9), tz(1))
+	statTypes := types(one(pgtype.OIDOID), txt(2), i8(11), tz(1))
 	f := pgmotest.New(t)
 	f.On(subscriptionStatMatch, rowsOf(statTypes,
-		[]any{uint32(80001), "s", "app", int64(1), int64(2), int64(3), int64(4), int64(5), int64(6), int64(7), int64(8), int64(9), t0}))
+		[]any{uint32(80001), "s", "app", int64(1), int64(2), int64(3), int64(4), int64(5), int64(6), int64(7), int64(8), int64(9), int64(10), int64(11), t0}))
 	got, err := f.Server().SubscriptionStats(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
-	want := pgmo.SubscriptionStats{SubscriptionOID: 80001, Subscription: "s", Database: "app", ApplyErrorCount: 1, SyncErrorCount: 2,
-		ConflictInsertExists: 3, ConflictUpdateOriginDiffers: 4, ConflictUpdateExists: 5, ConflictUpdateMissing: 6,
-		ConflictDeleteOriginDiffers: 7, ConflictDeleteMissing: 8, ConflictMultipleUniqueConflicts: 9, StatsReset: t0}
+	want := pgmo.SubscriptionStats{SubscriptionOID: 80001, Subscription: "s", Database: "app", ApplyErrorCount: 1, SyncErrorCount: 2, SyncSequenceErrorCount: 3,
+		ConflictInsertExists: 4, ConflictUpdateOriginDiffers: 5, ConflictUpdateExists: 6, ConflictUpdateMissing: 7,
+		ConflictDeleteOriginDiffers: 8, ConflictDeleteMissing: 9, ConflictMultipleUniqueConflicts: 10, ConflictUpdateDeleted: 11, StatsReset: t0}
 	if len(got) != 1 || *got[0] != want {
 		t.Errorf("stats = %+v\nwant    %+v", got, want)
 	}
@@ -402,8 +424,8 @@ func TestSubscriptionStats(t *testing.T) {
 }
 
 // DROP and CREATE of a table ends by putting it back in the publications the
-// read gives, under the name the script writes; the other verbs do not read
-// them.
+// read gives, under the name the script writes — by SET of the whole EXCEPT
+// list where it is one left out; the other verbs do not read them.
 func TestScriptTablePublications(t *testing.T) {
 	const match = "WHERE pr.prrelid = $1"
 	for _, tc := range []struct {
@@ -411,9 +433,11 @@ func TestScriptTablePublications(t *testing.T) {
 		want string
 	}{
 		{pgmo.ScriptOptions{Verb: pgmo.ScriptDropAndCreate, SchemaQualify: true}, "DROP TABLE app.kid;\n\nCREATE TABLE app.kid ();\n\n" +
-			"ALTER PUBLICATION \"My pub\" ADD TABLE ONLY app.kid (id, \"My col\") WHERE ((id > 0));\n\nALTER PUBLICATION p ADD TABLE ONLY app.kid;\n"},
+			"ALTER PUBLICATION \"My pub\" ADD TABLE ONLY app.kid (id, \"My col\") WHERE ((id > 0));\n\nALTER PUBLICATION p ADD TABLE ONLY app.kid;\n\n" +
+			"ALTER PUBLICATION x SET ALL TABLES EXCEPT (TABLE ONLY app.kid, TABLE ONLY o.\"T\"), ALL SEQUENCES;\n"},
 		{pgmo.ScriptOptions{Verb: pgmo.ScriptDropAndCreate}, "DROP TABLE kid;\n\nCREATE TABLE kid ();\n\n" +
-			"ALTER PUBLICATION \"My pub\" ADD TABLE ONLY kid (id, \"My col\") WHERE ((id > 0));\n\nALTER PUBLICATION p ADD TABLE ONLY kid;\n"},
+			"ALTER PUBLICATION \"My pub\" ADD TABLE ONLY kid (id, \"My col\") WHERE ((id > 0));\n\nALTER PUBLICATION p ADD TABLE ONLY kid;\n\n" +
+			"ALTER PUBLICATION x SET ALL TABLES EXCEPT (TABLE ONLY kid, TABLE ONLY o.\"T\"), ALL SEQUENCES;\n"},
 		{pgmo.ScriptOptions{Verb: pgmo.ScriptCreate}, "CREATE TABLE kid ();\n"},
 		{pgmo.ScriptOptions{Verb: pgmo.ScriptAlter}, "CREATE TABLE kid ();\n"},
 		{pgmo.ScriptOptions{Verb: pgmo.ScriptDrop}, "DROP TABLE kid;\n"},
@@ -423,9 +447,11 @@ func TestScriptTablePublications(t *testing.T) {
 		app.On(sequenceMatch, rowsOf(sequenceTypes))
 		app.On("FROM pg_catalog.pg_class c\nJOIN", rowsOf(tableTypes, []any{uint32(30001), "app", "kid", "own", false, "",
 			"r", "p", false, "", "", nil, nil, "", nil, false, false, int64(0), true,
-			nil, nil, nil, nil, "", "d", "", "", "heap", ""}))
-		app.On(match, rowsOf(types(txt(1), one(pgtype.TextArrayOID), txt(1)),
-			[]any{"My pub", []string{"id", "My col"}, "(id > 0)"}, []any{"p", nil, ""}))
+			nil, nil, nil, nil, "", "d", false, "", "", "heap", ""}))
+		app.On(match, rowsOf(types(txt(1), repeat(2, pgtype.BoolOID), one(pgtype.TextArrayOID), txt(1)),
+			[]any{"My pub", false, false, []string{"id", "My col"}, "(id > 0)"}, []any{"p", false, false, nil, ""}, []any{"x", true, true, nil, ""}))
+		app.On("AND pr.prexcept", rowsOf(publicationTableTypes,
+			[]any{uint32(30001), "app", "kid", nil, ""}, []any{uint32(30002), "o", "T", nil, ""}))
 		app.OnFunc(func(q pgmotest.Query) bool {
 			return strings.HasPrefix(q.Text, "SELECT") || strings.HasPrefix(q.Text, "WITH")
 		}, rowsOf(nil))

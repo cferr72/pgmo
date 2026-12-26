@@ -428,6 +428,7 @@ func TestLiveVersionSweep(t *testing.T) {
 			sweepServerLog(sw)
 			sweepExplain(sw, db)
 			sweepMaintenanceChecks(sw, db)
+			sweepHealth(sw, db)
 			sweepCopy(sw, db)
 			sweepSettings(sw)
 			sw.checkCoverage()
@@ -2644,6 +2645,13 @@ func sweepLogicalReplication(sw *sweep, db *Database) {
 		}
 		return err
 	})
+	sw.call("Publication.ExceptTables(sweep_repl_pub)", func(ctx context.Context) error {
+		ts, err := db.PublicationRef("sweep_repl_pub").ExceptTables(ctx)
+		if err == nil && len(ts) != 0 {
+			err = fmt.Errorf("tables %s", dumpPublicationTables(ts))
+		}
+		return err
+	})
 	sw.call("Publication.PublishedTables(sweep_repl_schema_pub)", func(ctx context.Context) error {
 		ts, err := db.PublicationRef("sweep_repl_schema_pub").PublishedTables(ctx)
 		if err == nil && !slices.ContainsFunc(ts, func(t *PublicationTable) bool {
@@ -2758,6 +2766,13 @@ func sweepStatistics(sw *sweep, db *Database) {
 		}
 		return err
 	})
+	sw.call("Server.LockStats(rows)", func(ctx context.Context) error {
+		ls, err := sw.srv.LockStats(ctx)
+		if err == nil && !slices.ContainsFunc(ls, func(l *LockStats) bool { return l.LockType == "relation" && !l.StatsReset.IsZero() }) {
+			err = fmt.Errorf("%d rows, none for relation", len(ls))
+		}
+		return err
+	})
 	for label, read := range map[string]func(context.Context) error{
 		"Server.BgWriterStats(read)":     func(ctx context.Context) error { _, err := sw.srv.BgWriterStats(ctx); return err },
 		"Server.CheckpointerStats(read)": func(ctx context.Context) error { _, err := sw.srv.CheckpointerStats(ctx); return err },
@@ -2837,6 +2852,13 @@ func sweepStatistics(sw *sweep, db *Database) {
 		ts, err := db.TableStats(ctx, app)
 		if err == nil && !slices.ContainsFunc(ts, func(t *TableStats) bool { return t.Name == "child" && t.OID != 0 }) {
 			err = fmt.Errorf("%d rows, none for app.child", len(ts))
+		}
+		return err
+	})
+	sw.call("Database.AutovacuumScores(app)", func(ctx context.Context) error {
+		as, err := db.AutovacuumScores(ctx, app)
+		if err == nil && !slices.ContainsFunc(as, func(a *AutovacuumScore) bool { return a.Name == "child" && a.OID != 0 && a.Score > 0 }) {
+			err = fmt.Errorf("%d rows, none for app.child", len(as))
 		}
 		return err
 	})
@@ -3123,6 +3145,46 @@ func sweepMaintenanceChecks(sw *sweep, db *Database) {
 			return fmt.Errorf("%d relations: want app.child and its index child_parent", len(rels))
 		}
 		return nil
+	})
+}
+
+// sweepHealth asserts the health report's reads (health.go) on the fixture:
+// the reflective half has called each already.
+func sweepHealth(sw *sweep, db *Database) {
+	app := ObjectFilter{Schema: []TextCriterion{{Op: TextEquals, Value: "app"}}}
+	sw.call("Database.IndexInventory(app)", func(ctx context.Context) error {
+		all, err := db.IndexInventory(ctx, app)
+		if err == nil && !slices.ContainsFunc(all, func(x *IndexInfo) bool {
+			return x.Name == "child_parent" && x.Table == "child" && x.Method == "btree" && x.Valid && x.Shape != ""
+		}) {
+			err = fmt.Errorf("%d indexes: want app.child_parent", len(all))
+		}
+		return err
+	})
+	sw.call("Database.TableUpkeep(app)", func(ctx context.Context) error {
+		all, err := db.TableUpkeep(ctx, app)
+		if err == nil && !slices.ContainsFunc(all, func(u *TableUpkeep) bool {
+			return u.Name == "child" && u.VacuumThreshold >= 50 && u.AnalyzeThreshold >= 50 && u.FreezeMaxAge > 0
+		}) {
+			err = fmt.Errorf("%d tables: want app.child and its thresholds", len(all))
+		}
+		return err
+	})
+	sw.call("Database.ForeignKeySupport(app)", func(ctx context.Context) error {
+		all, err := db.ForeignKeySupport(ctx, app)
+		if err == nil && !slices.ContainsFunc(all, func(k *ForeignKeyInfo) bool {
+			return k.Table == "child" && k.Referenced.Name == "parent" && k.Indexed && len(k.Columns) > 0
+		}) {
+			err = fmt.Errorf("%d foreign keys: want app.child's, indexed", len(all))
+		}
+		return err
+	})
+	sw.call("Database.SequenceUsage(app)", func(ctx context.Context) error {
+		all, err := db.SequenceUsage(ctx, app)
+		if err == nil && len(all) == 0 {
+			err = fmt.Errorf("no sequences in app")
+		}
+		return err
 	})
 }
 

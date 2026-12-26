@@ -43,7 +43,7 @@ type tableParts struct {
 	partitions []ChildTable
 	// publications are the publications naming the table, which DROP TABLE takes
 	// it out of; ScriptTable reads them for DROP and CREATE alone.
-	publications []*PublicationTable
+	publications []*tablePublication
 	// subscriptions names those replicating into it, read likewise.
 	subscriptions []string
 }
@@ -199,7 +199,7 @@ func (sc *Scripter) tableScript(p *tableParts) (string, error) {
 			s.add(sc.sequenceTail(q, o.sequenceName(t.Schema, q), true)...)
 		}
 		for _, m := range p.publications {
-			s.add("ALTER PUBLICATION " + m.pub.QualifiedName() + " ADD " + m.member(name))
+			s.add(m.restore(name))
 		}
 		return nil
 	})

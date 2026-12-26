@@ -252,6 +252,13 @@ func TestLiveScriptFidelityMore(t *testing.T) {
 			`ALTER TABLE s.t ADD COLUMN vg integer GENERATED ALWAYS AS (a + 1)`,
 		)
 	}
+	if l.num >= 190000 {
+		l.exec(l.conn,
+			`CREATE FUNCTION s.fdw_conn(oid, oid, internal) RETURNS text LANGUAGE c AS '$libdir/postgres_fdw', 'postgres_fdw_connection'`,
+			`CREATE FOREIGN DATA WRAPPER fdw_c CONNECTION s.fdw_conn OPTIONS (a 'b')`,
+			`CREATE AGGREGATE s.sup(integer) (SFUNC = int4pl, STYPE = integer, SUPPORT = int8inc_support, PARALLEL = SAFE)`,
+		)
+	}
 	for _, d := range l.fidelityDiff(bin) {
 		t.Errorf("difference: %s", d)
 	}

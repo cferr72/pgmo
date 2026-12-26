@@ -101,7 +101,7 @@ func readsBack(t *testing.T, ctx context.Context, pool *pgxpool.Pool, ident, wan
 
 // TestLiveQuoteLiteralMatchesServer pins pgsql.QuoteLiteral to the server's
 // quote_literal on quoteCorpus, and proves each literal reads back as its
-// value with standard_conforming_strings both on and off — the reason a
+// value with standard_conforming_strings both on and off (on alone from 19) — the reason a
 // literal holding a backslash is written E'…'.
 func TestLiveQuoteLiteralMatchesServer(t *testing.T) {
 	pool, ctx, done := liveDB(t)
@@ -111,7 +111,7 @@ func TestLiveQuoteLiteralMatchesServer(t *testing.T) {
 		t.Fatalf("acquire: %v", err)
 	}
 	defer conn.Release()
-	for _, scs := range []string{"on", "off"} {
+	for _, scs := range conformingStrings(ctx, t, pool) {
 		if _, err := conn.Exec(ctx, "SET standard_conforming_strings = "+scs); err != nil {
 			t.Fatalf("standard_conforming_strings = %s: %v", scs, err)
 		}

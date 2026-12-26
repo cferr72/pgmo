@@ -307,7 +307,11 @@ func TestLiveTriggers(t *testing.T) {
 
 	// The same listing under standard_conforming_strings off, and as a role
 	// with no privilege on any of it.
-	for _, set := range []string{"SET LOCAL standard_conforming_strings = off", "SET LOCAL ROLE " + q(plain)} {
+	sets := []string{"SET LOCAL ROLE " + q(plain)}
+	if before(int(s.Version()), PostgreSQL19) { // 19 refuses off
+		sets = append(sets, "SET LOCAL standard_conforming_strings = off")
+	}
+	for _, set := range sets {
 		var again []*Trigger
 		err = s.InTransaction(ctx, func(ctx context.Context) error {
 			if _, err := s.on(ctx).Exec(ctx, set); err != nil {

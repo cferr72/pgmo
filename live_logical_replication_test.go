@@ -136,7 +136,7 @@ func TestLiveLogicalReplication(t *testing.T) {
 		}
 		time.Sleep(200 * time.Millisecond)
 	}
-	if tb := tables[0]; tb.Schema != "public" || tb.Name != "t" || tb.RelationOID == 0 || tb.LSN == 0 {
+	if tb := tables[0]; tb.Schema != "public" || tb.Name != "t" || tb.Kind != RelationTable || tb.RelationOID == 0 || tb.LSN == 0 {
 		t.Errorf("subscription table = %+v", *tb)
 	}
 	var copied int
@@ -210,5 +210,69 @@ func TestLiveLogicalReplication(t *testing.T) {
 	})
 	if err != errReplRollback {
 		t.Errorf("as a plain role: %v", err)
+	}
+
+	// 19 lists a sequence beside the table, told apart by its kind.
+	if !atLeast(v, PostgreSQL19) {
+		return
+	}
+	for _, step := range []struct {
+		q    Querier
+		stmt string
+	}{
+		{pub, `CREATE SEQUENCE sq`},
+		{pub, `CREATE PUBLICATION p3 FOR ALL SEQUENCES`},
+		{sub, `CREATE SEQUENCE sq`},
+		{sub, `ALTER SUBSCRIPTION "S 1" ADD PUBLICATION p3`},
+	} {
+		if _, err := step.q.Exec(ctx, step.stmt); err != nil {
+			t.Fatalf("%s: %v", step.stmt, err)
+		}
+	}
+	tables, err = sd.SubscriptionRef("S 1").Tables(ctx)
+	if err != nil || len(tables) != 2 || tables[0].Name != "sq" || tables[0].Kind != RelationSequence ||
+		tables[1].Kind != RelationTable {
+		t.Errorf("Tables with a sequence = %+v, %v", tables, err)
+	}
+}
+
+// TestLiveSubscriptionServer: a subscription that connects through a foreign
+// server, and one that keeps deleted rows (both 19's), read so from their own
+// database; from another, the server has an OID but no name.
+func TestLiveSubscriptionServer(t *testing.T) {
+	l := newLiveScripter(t)
+	if l.num < int(PostgreSQL19) {
+		t.Skip("CREATE SUBSCRIPTION … SERVER is PostgreSQL 19's")
+	}
+	through, retains := pgsql.QuoteIdent(l.role+" srv"), pgsql.QuoteIdent(l.role+" keep")
+	l.exec(l.conn, `SET client_min_messages = error`,
+		`CREATE EXTENSION IF NOT EXISTS postgres_fdw`,
+		`CREATE SERVER "Pub s" FOREIGN DATA WRAPPER postgres_fdw OPTIONS (host 'nowhere')`,
+		`CREATE USER MAPPING FOR CURRENT_USER SERVER "Pub s" OPTIONS (user 'u', password 'x')`)
+	for name, how := range map[string]string{
+		through: `SERVER "Pub s" PUBLICATION p WITH (connect = false, slot_name = NONE)`,
+		retains: `CONNECTION 'dbname=none' PUBLICATION p WITH (connect = false, slot_name = NONE, retain_dead_tuples, max_retention_duration = 1500, wal_receiver_timeout = '5s')`,
+	} {
+		l.exec(l.conn, `CREATE SUBSCRIPTION `+name+` `+how)
+		t.Cleanup(func() { l.exec(l.conn, `DROP SUBSCRIPTION `+name) })
+	}
+	d := l.s.DatabaseRef(l.db)
+	s, err := d.SubscriptionByName(l.ctx, l.role+" srv")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if s.ForeignServer != "Pub s" || s.ForeignServerOID == 0 || s.ConnInfo != "" || s.ConnInfoHidden || s.RetainDeadTuples || s.WALReceiverTimeout != "-1" {
+		t.Errorf("through a server: %+v", *s)
+	}
+	if s, err = d.SubscriptionByName(l.ctx, l.role+" keep"); err != nil {
+		t.Fatal(err)
+	}
+	if s.ForeignServer != "" || s.ForeignServerOID != 0 || s.ConnInfo == "" || !s.RetainDeadTuples || s.MaxRetention != 1500*time.Millisecond ||
+		!s.RetentionActive || s.WALReceiverTimeout != "5s" {
+		t.Errorf("retaining: %+v", *s)
+	}
+	all, err := l.s.Subscriptions(l.ctx, ObjectFilter{Name: []TextCriterion{{Op: TextEquals, Value: through}}})
+	if err != nil || len(all) != 1 || all[0].ForeignServerOID == 0 || all[0].ForeignServer != "" {
+		t.Errorf("from another database: %+v, %v", all, err)
 	}
 }

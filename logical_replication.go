@@ -64,8 +64,13 @@ type Publication struct {
 	Owner string
 
 	// AllTables reports FOR ALL TABLES: every table of the database, now
-	// and later, with no member list (Tables is empty).
+	// and later, with no member list (Tables is empty) — but, from 19, the
+	// tables EXCEPT names (ExceptTables).
 	AllTables bool
+
+	// AllSequences reports FOR ALL SEQUENCES: every sequence of the
+	// database (PostgreSQL 19; false before).
+	AllSequences bool
 
 	// Insert, Update, Delete and Truncate are the operations published
 	// (WITH (publish = …)).
@@ -101,7 +106,7 @@ func (p *Publication) Address() ObjectAddress {
 // scanPublication reads its row.
 func publicationsSelect(num int) string {
 	return `SELECT p.oid, p.pubname::pg_catalog.text, pg_catalog.pg_get_userbyid(p.pubowner)::pg_catalog.text,
-	p.puballtables, p.pubinsert, p.pubupdate, p.pubdelete, p.pubtruncate, p.pubviaroot,
+	p.puballtables, ` + colSince(num, PostgreSQL19, "p.puballsequences", "false") + `, p.pubinsert, p.pubupdate, p.pubdelete, p.pubtruncate, p.pubviaroot,
 	COALESCE((` + colSince(num, PostgreSQL18, "p.pubgencols", "NULL::pg_catalog.char") + `)::pg_catalog.text, ''),
 	COALESCE(ds.description, '')
 FROM pg_catalog.pg_publication p
@@ -117,7 +122,7 @@ var generatedColumnsNames = map[string]string{"n": "none", "s": "stored"}
 func scanPublication(d *Database, scan func(...any) error) (*Publication, error) {
 	p := &Publication{db: d}
 	var gencols string
-	if err := scan(&p.OID, &p.Name, &p.Owner, &p.AllTables, &p.Insert, &p.Update, &p.Delete, &p.Truncate, &p.ViaRoot,
+	if err := scan(&p.OID, &p.Name, &p.Owner, &p.AllTables, &p.AllSequences, &p.Insert, &p.Update, &p.Delete, &p.Truncate, &p.ViaRoot,
 		&gencols, &p.Comment); err != nil {
 		return nil, err
 	}
@@ -207,10 +212,17 @@ type PublicationTable struct {
 // Publication is the publication the table was read for.
 func (t *PublicationTable) Publication() *Publication { return t.pub }
 
-// publicationTablesQuery is Publication.Tables' read: the tables named
-// FOR TABLE (pg_publication_rel), each with its column list (prattrs, NULL
-// for none) and row filter. The column names are one join, grouped.
-const publicationTablesQuery = `SELECT c.oid, n.nspname::pg_catalog.text, c.relname::pg_catalog.text,
+// publicationTablesSelect is Publication.Tables' read on server num: the
+// tables named FOR TABLE (pg_publication_rel), each with its column list
+// (prattrs, NULL for none) and row filter. The column names are one join,
+// grouped. From 19 the catalog also holds the tables EXCEPT leaves out
+// (prexcept), which except asks for instead.
+func publicationTablesSelect(num int, except bool) string {
+	which := colSince(num, PostgreSQL19, "NOT pr.prexcept", "true")
+	if except {
+		which = colSince(num, PostgreSQL19, "pr.prexcept", "false")
+	}
+	return `SELECT c.oid, n.nspname::pg_catalog.text, c.relname::pg_catalog.text,
 	pg_catalog.array_agg(a.attname::pg_catalog.text ORDER BY a.attnum) FILTER (WHERE a.attnum IS NOT NULL),
 	COALESCE(pg_catalog.pg_get_expr(pr.prqual, pr.prrelid), '')
 FROM pg_catalog.pg_publication_rel pr
@@ -218,9 +230,10 @@ JOIN pg_catalog.pg_publication p ON p.oid = pr.prpubid
 JOIN pg_catalog.pg_class c ON c.oid = pr.prrelid
 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
 LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid = pr.prrelid AND a.attnum = ANY (pr.prattrs)
-WHERE p.pubname = $1::pg_catalog.text
+WHERE p.pubname = $1::pg_catalog.text AND ` + which + `
 GROUP BY c.oid, n.nspname, c.relname, pr.prqual, pr.prrelid
 ORDER BY n.nspname, c.relname`
+}
 
 // publishedTablesQuery is Publication.PublishedTables' read: the server's
 // own expansion (pg_publication_tables) of FOR ALL TABLES, TABLES IN
@@ -257,7 +270,14 @@ func (p *Publication) publicationTables(ctx context.Context, what, query string)
 // ALL TABLES publication names none, and the tables of a TABLES IN SCHEMA
 // member are Schemas'; PublishedTables is what all of it amounts to.
 func (p *Publication) Tables(ctx context.Context) ([]*PublicationTable, error) {
-	return p.publicationTables(ctx, "list tables", publicationTablesQuery)
+	return p.publicationTables(ctx, "list tables", publicationTablesSelect(int(p.db.server.version), false))
+}
+
+// ExceptTables lists the tables a FOR ALL TABLES publication leaves out
+// (EXCEPT), by schema and name; a member has neither a column list nor a row
+// filter. PostgreSQL 19; none before.
+func (p *Publication) ExceptTables(ctx context.Context) ([]*PublicationTable, error) {
+	return p.publicationTables(ctx, "list excepted tables", publicationTablesSelect(int(p.db.server.version), true))
 }
 
 // PublishedTables lists every table the publication publishes now, by
@@ -268,31 +288,54 @@ func (p *Publication) PublishedTables(ctx context.Context) ([]*PublicationTable,
 	return p.publicationTables(ctx, "list published tables", publishedTablesQuery)
 }
 
-// tablePublicationsQuery is Table.publications' read: publicationTablesQuery's
-// members, of one table.
-const tablePublicationsQuery = `SELECT p.pubname::pg_catalog.text,
+// tablePublicationsSelect is Table.publications' read on server num:
+// publicationTablesSelect's members, of one table, the excepted too.
+func tablePublicationsSelect(num int) string {
+	return `SELECT p.pubname::pg_catalog.text,
+	` + colSince(num, PostgreSQL19, "pr.prexcept", "false") + `, ` + colSince(num, PostgreSQL19, "p.puballsequences", "false") + `,
 	pg_catalog.array_agg(a.attname::pg_catalog.text ORDER BY a.attnum) FILTER (WHERE a.attnum IS NOT NULL),
 	COALESCE(pg_catalog.pg_get_expr(pr.prqual, pr.prrelid), '')
 FROM pg_catalog.pg_publication_rel pr
 JOIN pg_catalog.pg_publication p ON p.oid = pr.prpubid
 LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid = pr.prrelid AND a.attnum = ANY (pr.prattrs)
 WHERE pr.prrelid = $1
-GROUP BY p.pubname, pr.prqual, pr.prrelid
+GROUP BY p.oid, p.pubname, pr.oid, pr.prqual, pr.prrelid
 ORDER BY p.pubname`
+}
 
-// publications lists the table as a member of each publication that names it
-// FOR TABLE, by the publication's name; not one publishing it as FOR ALL
-// TABLES or TABLES IN SCHEMA does.
-func (t *Table) publications(ctx context.Context) ([]*PublicationTable, error) {
+// tablePublication is a publication that names a table: as the member
+// PublicationTable, or, when except is not nil, among the tables its FOR ALL
+// TABLES leaves out, which are except.
+type tablePublication struct {
+	*PublicationTable
+	except []*PublicationTable
+}
+
+// publications lists each publication that names the table, FOR TABLE or
+// EXCEPT, by the publication's name; not one publishing it as FOR ALL TABLES
+// or TABLES IN SCHEMA does.
+func (t *Table) publications(ctx context.Context) ([]*tablePublication, error) {
 	q, err := t.on(ctx)
 	if err != nil {
 		return nil, err
 	}
-	return scanRows(ctx, q, "list publications of table "+t.QualifiedName(), func(scan func(...any) error) (*PublicationTable, error) {
-		m := &PublicationTable{pub: &Publication{db: t.db}, RelationOID: t.OID, Schema: t.Schema, Name: t.Name}
-		err := scan(&m.pub.Name, &m.Columns, &m.RowFilter)
+	ms, err := scanRows(ctx, q, "list publications of table "+t.QualifiedName(), func(scan func(...any) error) (*tablePublication, error) {
+		m := &tablePublication{PublicationTable: &PublicationTable{pub: &Publication{db: t.db}, RelationOID: t.OID, Schema: t.Schema, Name: t.Name}}
+		// A publication with excepted tables is FOR ALL TABLES.
+		err := scan(&m.pub.Name, &m.pub.AllTables, &m.pub.AllSequences, &m.Columns, &m.RowFilter)
 		return m, err
-	}, tablePublicationsQuery, t.OID)
+	}, tablePublicationsSelect(int(t.db.server.version)), t.OID)
+	if err != nil {
+		return nil, err
+	}
+	for _, m := range ms {
+		if m.pub.AllTables {
+			if m.except, err = m.pub.ExceptTables(ctx); err != nil {
+				return nil, err
+			}
+		}
+	}
+	return ms, nil
 }
 
 // Schemas lists the schemas the publication names FOR TABLES IN SCHEMA, by
@@ -357,6 +400,14 @@ type Subscription struct {
 	ConnInfo       string
 	ConnInfoHidden bool
 
+	// ForeignServerOID and ForeignServer are the foreign server whose
+	// options and user mapping make the connection, instead of ConnInfo
+	// (CREATE SUBSCRIPTION … SERVER, PostgreSQL 19); 0 and "" for none. A
+	// foreign server is its database's, so, as Comment is, the name is read
+	// only for the subscriptions of the database read in.
+	ForeignServerOID OID
+	ForeignServer    string
+
 	// SynchronousCommit is the apply workers' synchronous_commit ("off" by
 	// default).
 	SynchronousCommit string
@@ -394,6 +445,19 @@ type Subscription struct {
 	// (PostgreSQL 17; false before).
 	Failover bool
 
+	// RetainDeadTuples reports retain_dead_tuples: the subscriber keeps
+	// deleted rows long enough to detect an update of one as a conflict.
+	// MaxRetention is max_retention_duration, how long it may keep them, 0
+	// for no limit; RetentionActive that it is keeping them now, not stopped
+	// for exceeding it. PostgreSQL 19; zero before.
+	RetainDeadTuples bool
+	MaxRetention     time.Duration
+	RetentionActive  bool
+
+	// WALReceiverTimeout is the apply workers' wal_receiver_timeout, "-1"
+	// for the server's own (PostgreSQL 19; "" before).
+	WALReceiverTimeout string
+
 	// Comment is COMMENT ON SUBSCRIPTION's text, empty for none. The
 	// server keeps it in the subscription's database (pg_description, not
 	// the shared pg_shdescription), so Server.Subscriptions reads it only
@@ -426,9 +490,15 @@ func subscriptionsSelect(num int, conninfo bool) string {
 	` + colSince(num, PostgreSQL16, "ss.subpasswordrequired", "false") + `, ` + colSince(num, PostgreSQL16, "ss.subrunasowner", "false") + `,
 	COALESCE(` + colSince(num, PostgreSQL16, "ss.suborigin", "NULL::pg_catalog.text") + `, ''),
 	` + colSince(num, PostgreSQL17, "ss.subfailover", "false") + `,
+	` + colSince(num, PostgreSQL19, "ss.subserver", "0::pg_catalog.oid") + `, COALESCE(fs.srvname::pg_catalog.text, ''),
+	` + colSince(num, PostgreSQL19, "ss.subretaindeadtuples", "false") + `, ` + colSince(num, PostgreSQL19, "ss.submaxretention", "0") + `,
+	` + colSince(num, PostgreSQL19, "ss.subretentionactive", "false") + `,
+	COALESCE(` + colSince(num, PostgreSQL19, "ss.subwalrcvtimeout", "NULL::pg_catalog.text") + `, ''),
 	COALESCE(ds.description, '')
 FROM pg_catalog.pg_subscription ss
 JOIN pg_catalog.pg_database db ON db.oid = ss.subdbid
+LEFT JOIN pg_catalog.pg_foreign_server fs ON fs.oid = ` + colSince(num, PostgreSQL19, "ss.subserver", "0::pg_catalog.oid") + `
+	AND db.datname = pg_catalog.current_database()
 LEFT JOIN pg_catalog.pg_description ds ON ds.objoid = ss.oid
 	AND ds.classoid = 'pg_catalog.pg_subscription'::pg_catalog.regclass AND ds.objsubid = 0
 WHERE true`
@@ -448,13 +518,17 @@ func scanSubscription(srv *Server, hidden bool, scan func(...any) error) (*Subsc
 	s := &Subscription{srv: srv, ConnInfoHidden: hidden}
 	var conninfo pgtype.Text
 	var stream, twoPhase string
+	var maxRetention int32
 	if err := scan(&s.OID, &s.Name, &s.DatabaseOID, &s.Database, &s.Owner, &s.Enabled, &s.Publications,
 		&s.SlotName, &conninfo, &s.SynchronousCommit, &s.Binary,
 		&stream, &twoPhase, &s.DisableOnError, &s.SkipLSN,
-		&s.PasswordRequired, &s.RunAsOwner, &s.OriginFilter, &s.Failover, &s.Comment); err != nil {
+		&s.PasswordRequired, &s.RunAsOwner, &s.OriginFilter, &s.Failover,
+		&s.ForeignServerOID, &s.ForeignServer, &s.RetainDeadTuples, &maxRetention, &s.RetentionActive, &s.WALReceiverTimeout,
+		&s.Comment); err != nil {
 		return nil, err
 	}
 	s.ConnInfo = maskConnInfo(conninfo.String)
+	s.MaxRetention = time.Duration(maxRetention) * time.Millisecond
 	s.Streaming, s.TwoPhaseState = codeName(streamingNames, stream), codeName(twoPhaseNames, twoPhase)
 	if len(s.Publications) == 0 {
 		s.Publications = nil
@@ -606,15 +680,17 @@ func (s SubscriptionTableState) String() string {
 	return fmt.Sprintf("SubscriptionTableState(%q)", string(s))
 }
 
-// SubscriptionTable is one table a subscription replicates into, and how
-// far its initial synchronization is.
+// SubscriptionTable is one relation a subscription replicates into, and how
+// far its initial synchronization is: a table, or from PostgreSQL 19 a
+// sequence, which Kind tells apart.
 type SubscriptionTable struct {
 	sub *Subscription
 
-	// RelationOID, Schema and Name are the local table's.
+	// RelationOID, Schema, Name and Kind are the local relation's.
 	RelationOID OID
 	Schema      string
 	Name        string
+	Kind        RelationKind
 
 	State SubscriptionTableState
 
@@ -627,7 +703,8 @@ type SubscriptionTable struct {
 // Subscription is the subscription the table was read for.
 func (t *SubscriptionTable) Subscription() *Subscription { return t.sub }
 
-// Tables lists the subscription's tables by schema and name, with their
+// Tables lists the subscription's tables, and from PostgreSQL 19 its
+// sequences (state initialize or ready only), by schema and name, with their
 // synchronization state (pg_subscription_rel). They are read through the
 // subscription's database's pool: the catalog, and the tables, are that
 // database's. A subscription created with connect = false has none until
@@ -640,14 +717,15 @@ func (s *Subscription) Tables(ctx context.Context) ([]*SubscriptionTable, error)
 	return scanRows(ctx, q, fmt.Sprintf("list tables of subscription %s in database %q", s.QualifiedName(), s.Database),
 		func(scan func(...any) error) (*SubscriptionTable, error) {
 			t := &SubscriptionTable{sub: s}
-			var state string
-			if err := scan(&t.RelationOID, &t.Schema, &t.Name, &state, &t.LSN); err != nil {
+			var kind, state string
+			if err := scan(&t.RelationOID, &t.Schema, &t.Name, &kind, &state, &t.LSN); err != nil {
 				return nil, err
 			}
+			t.Kind = RelationKind(kind)
 			t.State = SubscriptionTableState(state)
 			return t, nil
 		}, `SELECT c.oid, n.nspname::pg_catalog.text, c.relname::pg_catalog.text,
-	sr.srsubstate::pg_catalog.text, sr.srsublsn::pg_catalog.text
+	c.relkind::pg_catalog.text, sr.srsubstate::pg_catalog.text, sr.srsublsn::pg_catalog.text
 FROM pg_catalog.pg_subscription_rel sr
 JOIN pg_catalog.pg_subscription ss ON ss.oid = sr.srsubid
 JOIN pg_catalog.pg_class c ON c.oid = sr.srrelid
@@ -671,8 +749,9 @@ type SubscriptionWorker struct {
 	Subscription    string
 	Database        string
 
-	// WorkerType is "apply", "parallel apply" or "table synchronization";
-	// "" when PID is 0. The server reports it from PostgreSQL 17; before,
+	// WorkerType is "apply", "parallel apply", "table synchronization" or,
+	// from PostgreSQL 19, "sequence synchronization" (no RelationOID or
+	// LeaderPID); "" when PID is 0. The server reports it from PostgreSQL 17; before,
 	// pgmo derives it the same way (a RelationOID is a sync worker's, a
 	// LeaderPID a parallel apply worker's).
 	WorkerType string
@@ -751,17 +830,22 @@ type SubscriptionStats struct {
 	Database        string
 
 	// ApplyErrorCount and SyncErrorCount are the errors applying changes
-	// and synchronizing tables.
+	// and synchronizing tables; SyncSequenceErrorCount those synchronizing
+	// sequences (PostgreSQL 19; 0 before).
 	ApplyErrorCount, SyncErrorCount int64
+	SyncSequenceErrorCount          int64
 
 	// The conflicts applying changes met, by kind (PostgreSQL 18; 0
 	// before): an insert or update violating a unique constraint
 	// (InsertExists, UpdateExists), a row to update or delete last changed
 	// by another origin (UpdateOriginDiffers, DeleteOriginDiffers) or not
 	// found (UpdateMissing, DeleteMissing), and a row violating several
-	// unique constraints (MultipleUniqueConflicts).
+	// unique constraints (MultipleUniqueConflicts). UpdateDeleted is a row to
+	// update found deleted by another origin, which RetainDeadTuples tells
+	// from a missing one (PostgreSQL 19; 0 before).
 	ConflictInsertExists, ConflictUpdateOriginDiffers, ConflictUpdateExists, ConflictUpdateMissing int64
 	ConflictDeleteOriginDiffers, ConflictDeleteMissing, ConflictMultipleUniqueConflicts            int64
+	ConflictUpdateDeleted                                                                          int64
 
 	// StatsReset is when the counters were last reset; zero for never.
 	StatsReset time.Time
@@ -770,7 +854,8 @@ type SubscriptionStats struct {
 // subscriptionStatsSelect is SubscriptionStats' read on server num.
 func subscriptionStatsSelect(num int) string {
 	return `SELECT st.subid, st.subname::pg_catalog.text, db.datname::pg_catalog.text,
-	st.apply_error_count, st.sync_error_count,
+	st.apply_error_count, ` + colSince(num, PostgreSQL19, "st.sync_table_error_count", "st.sync_error_count") + `,
+	` + colSince(num, PostgreSQL19, "st.sync_seq_error_count", "0::bigint") + `,
 	` + colSince(num, PostgreSQL18, "st.confl_insert_exists", "0::bigint") + `,
 	` + colSince(num, PostgreSQL18, "st.confl_update_origin_differs", "0::bigint") + `,
 	` + colSince(num, PostgreSQL18, "st.confl_update_exists", "0::bigint") + `,
@@ -778,6 +863,7 @@ func subscriptionStatsSelect(num int) string {
 	` + colSince(num, PostgreSQL18, "st.confl_delete_origin_differs", "0::bigint") + `,
 	` + colSince(num, PostgreSQL18, "st.confl_delete_missing", "0::bigint") + `,
 	` + colSince(num, PostgreSQL18, "st.confl_multiple_unique_conflicts", "0::bigint") + `,
+	` + colSince(num, PostgreSQL19, "st.confl_update_deleted", "0::bigint") + `,
 	st.stats_reset
 FROM pg_catalog.pg_stat_subscription_stats st
 JOIN pg_catalog.pg_subscription ss ON ss.oid = st.subid
@@ -793,9 +879,10 @@ func (s *Server) SubscriptionStats(ctx context.Context) ([]*SubscriptionStats, e
 			st    SubscriptionStats
 			reset pgtype.Timestamptz
 		)
-		if err := scan(&st.SubscriptionOID, &st.Subscription, &st.Database, &st.ApplyErrorCount, &st.SyncErrorCount,
+		if err := scan(&st.SubscriptionOID, &st.Subscription, &st.Database, &st.ApplyErrorCount, &st.SyncErrorCount, &st.SyncSequenceErrorCount,
 			&st.ConflictInsertExists, &st.ConflictUpdateOriginDiffers, &st.ConflictUpdateExists, &st.ConflictUpdateMissing,
-			&st.ConflictDeleteOriginDiffers, &st.ConflictDeleteMissing, &st.ConflictMultipleUniqueConflicts, &reset); err != nil {
+			&st.ConflictDeleteOriginDiffers, &st.ConflictDeleteMissing, &st.ConflictMultipleUniqueConflicts,
+			&st.ConflictUpdateDeleted, &reset); err != nil {
 			return nil, err
 		}
 		st.StatsReset = reset.Time

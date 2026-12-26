@@ -75,3 +75,17 @@ func TestLiveConnect(t *testing.T) {
 	}
 	t.Logf("server_version_num = %d", num)
 }
+
+// conformingStrings are the values the server lets a session give
+// standard_conforming_strings: from 19, on alone.
+func conformingStrings(ctx context.Context, t *testing.T, pool *pgxpool.Pool) []string {
+	t.Helper()
+	var num int
+	if err := pool.QueryRow(ctx, "SELECT pg_catalog.current_setting('server_version_num')::integer").Scan(&num); err != nil {
+		t.Fatal(err)
+	}
+	if atLeast(num, PostgreSQL19) {
+		return []string{"on"}
+	}
+	return []string{"on", "off"}
+}

@@ -245,6 +245,62 @@ func (s *Server) IOStats(ctx context.Context) ([]*IOStats, error) {
 	}, sql)
 }
 
+// LockStats is one row of pg_stat_lock (PostgreSQL 19 and later): the waits
+// for one type of heavyweight lock, in every database.
+type LockStats struct {
+	// LockType is Lock.Type's: "relation", "extend", "tuple",
+	// "transactionid", "advisory", ….
+	LockType string
+
+	// Waits are the locks taken after waiting longer than deadlock_timeout,
+	// WaitTime those waits' time: neither a shorter wait nor one given up is
+	// counted.
+	Waits    int64
+	WaitTime time.Duration
+
+	// FastPathExceeded are the locks that could not be taken by the fast
+	// path for want of a slot (max_locks_per_transaction).
+	FastPathExceeded int64
+
+	// StatsReset is when this row was last reset; SampledAt is the server's
+	// time of the read.
+	StatsReset, SampledAt time.Time
+}
+
+// lockStatsSelect is LockStats' read on server num, "" before 19, which has
+// no pg_stat_lock.
+func lockStatsSelect(num int) string {
+	if !hasColumnSince(num, PostgreSQL19) {
+		return ""
+	}
+	return `SELECT l.locktype, l.waits, l.wait_time, l.fastpath_exceeded,
+	l.stats_reset, pg_catalog.statement_timestamp()
+FROM pg_catalog.pg_stat_lock l
+ORDER BY l.locktype`
+}
+
+// LockStats returns pg_stat_lock, by lock type. A server before 19 has no such
+// view: it is refused there with ErrUnsupportedVersion before anything is
+// sent. Any role may read it.
+func (s *Server) LockStats(ctx context.Context) ([]*LockStats, error) {
+	sql := lockStatsSelect(int(s.version))
+	if sql == "" {
+		return nil, refusalf(ErrUnsupportedVersion, "pgmo: read lock statistics: pg_stat_lock needs %s or later; the server is %s", PostgreSQL19, s.version)
+	}
+	return scanRows(ctx, s.on(ctx), "read lock statistics", func(scan func(...any) error) (*LockStats, error) {
+		var (
+			l              LockStats
+			wait           float64
+			reset, sampled pgtype.Timestamptz
+		)
+		if err := scan(&l.LockType, &l.Waits, &wait, &l.FastPathExceeded, &reset, &sampled); err != nil {
+			return nil, err
+		}
+		l.WaitTime, l.StatsReset, l.SampledAt = msDuration(wait), reset.Time, sampled.Time
+		return &l, nil
+	}, sql)
+}
+
 // BgWriterStats is pg_stat_bgwriter: the background writer's work. The
 // checkpoint counters that view held before 17 are CheckpointerStats', on
 // every release.

@@ -119,6 +119,25 @@ type RecoveryStatus struct {
 	// (pg_get_wal_replay_pause_state) on a standby, "" on a primary.
 	ReplayPauseState string
 
+	// The rest but SampledAt is pg_stat_recovery's, on a standby of 19 or
+	// later; zero otherwise, and for a role without pg_read_all_stats
+	// (ReplayTimeline 0 tells). PromoteTriggered reports a promotion asked for and not yet
+	// done.
+	PromoteTriggered bool
+
+	// LastRecordLSN is where the last record replayed starts (it ends at
+	// ReplayLSN) and ReplayTimeline the timeline it is on; ReplayingLSN is
+	// the end of the record being replayed now, ReplayLSN when none is, and
+	// ReplayingTimeline its timeline.
+	LastRecordLSN     LSN
+	ReplayTimeline    int32
+	ReplayingLSN      LSN
+	ReplayingTimeline int32
+
+	// ChunkStartTime is when replay was last seen to have caught up with the
+	// WAL streamed so far: zero when none has been.
+	ChunkStartTime time.Time
+
 	// SampledAt is the server's time of the read.
 	SampledAt time.Time
 }
@@ -134,32 +153,46 @@ func (r *RecoveryStatus) ReplayDelay() time.Duration {
 	return r.SampledAt.Sub(r.LastReplayTime)
 }
 
-// recoveryStatusQuery is RecoveryStatus' read. The functions a primary and a
-// standby answer differ, and each of pg_current_wal_*_lsn and
+// recoveryStatusSelect is RecoveryStatus' read on server num. The functions a
+// primary and a standby answer differ, and each of pg_current_wal_*_lsn and
 // pg_get_wal_replay_pause_state fails on the other kind, so each is called
-// only on its own (all are executable by PUBLIC on 15–18).
-const recoveryStatusQuery = `SELECT r.rec, r.cur,
+// only on its own (all are executable by PUBLIC on 15–19). pg_stat_recovery
+// has no row on a primary.
+func recoveryStatusSelect(num int) string {
+	join := ""
+	if hasColumnSince(num, PostgreSQL19) {
+		join = "\nLEFT JOIN pg_catalog.pg_stat_recovery v ON true"
+	}
+	return `SELECT r.rec, r.cur,
 	CASE WHEN r.rec THEN NULL ELSE pg_catalog.pg_current_wal_insert_lsn()::pg_catalog.text END,
 	CASE WHEN r.rec THEN NULL ELSE pg_catalog.pg_current_wal_flush_lsn()::pg_catalog.text END,
 	pg_catalog.pg_last_wal_receive_lsn()::pg_catalog.text, pg_catalog.pg_last_wal_replay_lsn()::pg_catalog.text,
 	pg_catalog.pg_last_xact_replay_timestamp(),
 	CASE WHEN r.rec THEN pg_catalog.pg_get_wal_replay_pause_state() ELSE '' END,
+	COALESCE(` + colSince(num, PostgreSQL19, "v.promote_triggered", "false") + `, false),
+	` + colSince(num, PostgreSQL19, "v.last_replayed_read_lsn", "NULL::pg_catalog.pg_lsn") + `::pg_catalog.text,
+	COALESCE(` + colSince(num, PostgreSQL19, "v.last_replayed_tli", "0") + `, 0),
+	` + colSince(num, PostgreSQL19, "v.replay_end_lsn", "NULL::pg_catalog.pg_lsn") + `::pg_catalog.text,
+	COALESCE(` + colSince(num, PostgreSQL19, "v.replay_end_tli", "0") + `, 0),
+	` + colSince(num, PostgreSQL19, "v.current_chunk_start_time", "NULL::pg_catalog.timestamptz") + `,
 	pg_catalog.statement_timestamp()
-FROM (SELECT pg_catalog.pg_is_in_recovery() AS rec, ` + currentLSN + ` AS cur) r`
+FROM (SELECT pg_catalog.pg_is_in_recovery() AS rec, ` + currentLSN + ` AS cur) r` + join
+}
 
 // RecoveryStatus reads whether the server is in recovery and its WAL
 // positions.
 func (s *Server) RecoveryStatus(ctx context.Context) (*RecoveryStatus, error) {
 	var (
-		r                   RecoveryStatus
-		lastReplay, sampled pgtype.Timestamptz
+		r                          RecoveryStatus
+		lastReplay, chunk, sampled pgtype.Timestamptz
 	)
-	err := queryRowScan(ctx, s.on(ctx), recoveryStatusQuery, nil,
-		&r.InRecovery, &r.CurrentLSN, &r.InsertLSN, &r.FlushLSN, &r.ReceiveLSN, &r.ReplayLSN, &lastReplay, &r.ReplayPauseState, &sampled)
+	err := queryRowScan(ctx, s.on(ctx), recoveryStatusSelect(int(s.version)), nil,
+		&r.InRecovery, &r.CurrentLSN, &r.InsertLSN, &r.FlushLSN, &r.ReceiveLSN, &r.ReplayLSN, &lastReplay, &r.ReplayPauseState,
+		&r.PromoteTriggered, &r.LastRecordLSN, &r.ReplayTimeline, &r.ReplayingLSN, &r.ReplayingTimeline, &chunk, &sampled)
 	if err != nil {
 		return nil, wrapRead("read recovery status", err)
 	}
-	r.LastReplayTime, r.SampledAt = lastReplay.Time, sampled.Time
+	r.LastReplayTime, r.ChunkStartTime, r.SampledAt = lastReplay.Time, chunk.Time, sampled.Time
 	return &r, nil
 }
 

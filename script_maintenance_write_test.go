@@ -3,6 +3,7 @@ package pgmo_test
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/radix29/pgmo"
@@ -74,6 +75,20 @@ func TestScriptMaintenanceWrites(t *testing.T) {
 		{"table cluster", func(ctx context.Context) error { return tb.Cluster(ctx, pgmo.ClusterOptions{}) }, `CLUSTER "My ""S"""."user"`},
 		{"table cluster using", func(ctx context.Context) error { return tb.Cluster(ctx, pgmo.ClusterOptions{Index: `I"x`}) },
 			`CLUSTER "My ""S"""."user" USING "I""x"`},
+		// REPACK
+		{"repack database", func(ctx context.Context) error { return d.Repack(ctx, pgmo.RepackOptions{}) }, `REPACK`},
+		{"repack clustered", func(ctx context.Context) error { return d.Repack(ctx, pgmo.RepackOptions{UsingIndex: true}) }, `REPACK USING INDEX`},
+		{"table repack", func(ctx context.Context) error { return tb.Repack(ctx, pgmo.RepackOptions{}) }, `REPACK "My ""S"""."user"`},
+		{"table repack every option", func(ctx context.Context) error {
+			return tb.Repack(ctx, pgmo.RepackOptions{Analyze: true, Columns: []string{"a", `B"b`}, Concurrently: true, Index: `I"x`})
+		}, `REPACK (ANALYZE, CONCURRENTLY) "My ""S"""."user" (a, "B""b") USING INDEX "I""x"`},
+		{"table repack analyze", func(ctx context.Context) error { return tb.Repack(ctx, pgmo.RepackOptions{Analyze: true}) },
+			`REPACK (ANALYZE) "My ""S"""."user"`},
+		{"table repack concurrently, marked index", func(ctx context.Context) error {
+			return tb.Repack(ctx, pgmo.RepackOptions{Concurrently: true, UsingIndex: true})
+		}, `REPACK (CONCURRENTLY) "My ""S"""."user" USING INDEX`},
+		{"matview repack", func(ctx context.Context) error { return mv.Repack(ctx, pgmo.RepackOptions{Index: "i"}) },
+			`REPACK "My ""S"""."user" USING INDEX i`},
 		{"matview cluster using", func(ctx context.Context) error { return mv.Cluster(ctx, pgmo.ClusterOptions{Index: "user"}) },
 			`CLUSTER "My ""S"""."user" USING "user"`},
 	})
@@ -111,6 +126,16 @@ func TestMaintenanceRefusals(t *testing.T) {
 		{"reindex schema without one", func(ctx context.Context) error { return d.ReindexSchema(ctx, "", pgmo.ReindexOptions{}) }, sch},
 		{"table reindex without schema", func(ctx context.Context) error { return d.TableRef("", "t").Reindex(ctx, pgmo.ReindexOptions{}) }, sch},
 		{"reindex index without name", func(ctx context.Context) error { return tb.ReindexIndex(ctx, "", pgmo.ReindexOptions{}) }, inv},
+		{"table repack without schema", func(ctx context.Context) error { return d.TableRef("", "t").Repack(ctx, pgmo.RepackOptions{}) }, sch},
+		{"repack database concurrently", func(ctx context.Context) error { return d.Repack(ctx, pgmo.RepackOptions{Concurrently: true}) }, inv},
+		{"repack database analyze", func(ctx context.Context) error { return d.Repack(ctx, pgmo.RepackOptions{Analyze: true}) }, inv},
+		{"repack database on an index", func(ctx context.Context) error { return d.Repack(ctx, pgmo.RepackOptions{Index: "i"}) }, inv},
+		{"repack columns without analyze", func(ctx context.Context) error {
+			return tb.Repack(ctx, pgmo.RepackOptions{Columns: []string{"a"}})
+		}, inv},
+		{"repack empty column", func(ctx context.Context) error {
+			return tb.Repack(ctx, pgmo.RepackOptions{Analyze: true, Columns: []string{""}})
+		}, inv},
 		{"table cluster without schema", func(ctx context.Context) error { return d.TableRef("", "t").Cluster(ctx, pgmo.ClusterOptions{}) }, sch},
 	})
 }
@@ -137,7 +162,10 @@ func TestMaintenanceInTransaction(t *testing.T) {
 		"reindex matview concurrently": func(ctx context.Context) error {
 			return mv.Reindex(ctx, conc)
 		},
-		"cluster database": func(ctx context.Context) error { return d.Cluster(ctx) },
+		"repack database":           func(ctx context.Context) error { return d.Repack(ctx, pgmo.RepackOptions{}) },
+		"repack table concurrently": func(ctx context.Context) error { return tb.Repack(ctx, pgmo.RepackOptions{Concurrently: true}) },
+		"repack table analyze":      func(ctx context.Context) error { return tb.Repack(ctx, pgmo.RepackOptions{Analyze: true}) },
+		"cluster database":          func(ctx context.Context) error { return d.Cluster(ctx) },
 	}
 	for name, call := range refused {
 		for _, scripting := range []bool{false, true} {
@@ -172,6 +200,7 @@ func TestMaintenanceInTransaction(t *testing.T) {
 			mv.Reindex(ctx, pgmo.ReindexOptions{}),
 			tb.Cluster(ctx, pgmo.ClusterOptions{Index: "i"}),
 			mv.Cluster(ctx, pgmo.ClusterOptions{}),
+			tb.Repack(ctx, pgmo.RepackOptions{Index: "i"}),
 		)
 	})
 	if err != nil {
@@ -186,7 +215,28 @@ func TestMaintenanceInTransaction(t *testing.T) {
 			stmts++
 		}
 	}
-	if stmts != 7 {
-		t.Errorf("sent %d statements on the transaction, want 7", stmts)
+	if stmts != 8 {
+		t.Errorf("sent %d statements on the transaction, want 8", stmts)
+	}
+}
+
+// REPACK is 19's: refused before anything is sent on an older server.
+func TestRepackRefusedBefore19(t *testing.T) {
+	f := pgmotest.New(t)
+	f.Version = pgmo.PostgreSQL18
+	d := f.Server().DatabaseRef("app")
+	for name, err := range map[string]error{
+		"database": d.Repack(t.Context(), pgmo.RepackOptions{}),
+		"table":    d.TableRef("app", "t").Repack(t.Context(), pgmo.RepackOptions{}),
+		"matview":  d.MaterializedViewRef("app", "m").Repack(t.Context(), pgmo.RepackOptions{}),
+	} {
+		if !errors.Is(err, pgmo.ErrUnsupportedVersion) {
+			t.Errorf("%s on 18: %v, want ErrUnsupportedVersion", name, err)
+		}
+	}
+	for _, q := range f.Queries() {
+		if strings.Contains(q.Text, "REPACK") {
+			t.Errorf("sent %q", q.Text)
+		}
 	}
 }

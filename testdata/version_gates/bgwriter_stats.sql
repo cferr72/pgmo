@@ -22,3 +22,9 @@ SELECT b.buffers_clean, b.maxwritten_clean, b.buffers_alloc,
 	0::bigint,
 	b.stats_reset, pg_catalog.statement_timestamp()
 FROM pg_catalog.pg_stat_bgwriter b
+-- PostgreSQL 19
+SELECT b.buffers_clean, b.maxwritten_clean, b.buffers_alloc,
+	0::bigint,
+	0::bigint,
+	b.stats_reset, pg_catalog.statement_timestamp()
+FROM pg_catalog.pg_stat_bgwriter b

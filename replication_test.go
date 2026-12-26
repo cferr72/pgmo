@@ -51,10 +51,10 @@ func TestLSN(t *testing.T) {
 // position is 0 and ReplayDelay is the standby's alone.
 func TestRecoveryStatus(t *testing.T) {
 	t0 := time.Date(2026, 12, 16, 10, 0, 0, 0, time.Local)
-	recoveryTypes := types(one(pgtype.BoolOID), txt(5), tz(1), txt(1), tz(1))
+	recoveryTypes := types(one(pgtype.BoolOID), txt(5), tz(1), txt(1), one(pgtype.BoolOID), txt(1), one(pgtype.Int4OID), txt(1), one(pgtype.Int4OID), tz(2))
 	f := pgmotest.New(t)
 	f.On("pg_is_in_recovery", rowsOf(recoveryTypes,
-		[]any{false, "2/D75D33C0", "2/D75D3400", "2/D75D33C0", nil, nil, nil, "", t0}))
+		[]any{false, "2/D75D33C0", "2/D75D3400", "2/D75D33C0", nil, nil, nil, "", false, nil, int32(0), nil, int32(0), nil, t0}))
 	got, err := f.Server().RecoveryStatus(t.Context())
 	if err != nil {
 		t.Fatal(err)
@@ -68,13 +68,16 @@ func TestRecoveryStatus(t *testing.T) {
 
 	f = pgmotest.New(t)
 	f.On("pg_is_in_recovery", rowsOf(recoveryTypes,
-		[]any{true, "1/10", nil, nil, "1/20", "1/10", t0.Add(-3 * time.Second), "paused", t0}))
+		[]any{true, "1/10", nil, nil, "1/20", "1/10", t0.Add(-3 * time.Second), "paused",
+			true, "1/8", int32(2), "1/18", int32(3), t0.Add(-time.Second), t0}))
 	got, err = f.Server().RecoveryStatus(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}
 	want := pgmo.RecoveryStatus{InRecovery: true, CurrentLSN: 0x1_00000010, ReceiveLSN: 0x1_00000020, ReplayLSN: 0x1_00000010,
-		LastReplayTime: t0.Add(-3 * time.Second), ReplayPauseState: "paused", SampledAt: t0}
+		LastReplayTime: t0.Add(-3 * time.Second), ReplayPauseState: "paused",
+		PromoteTriggered: true, LastRecordLSN: 0x1_00000008, ReplayTimeline: 2, ReplayingLSN: 0x1_00000018, ReplayingTimeline: 3,
+		ChunkStartTime: t0.Add(-time.Second), SampledAt: t0}
 	if *got != want {
 		t.Errorf("standby = %+v\nwant      %+v", *got, want)
 	}

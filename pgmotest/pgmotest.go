@@ -80,7 +80,7 @@ import (
 )
 
 // DefaultVersion is the server version a new Fake reports.
-const DefaultVersion = pgmo.PostgreSQL18
+const DefaultVersion = pgmo.PostgreSQL19
 
 // DefaultDatabase is the database a new Fake reports it is connected to.
 const DefaultDatabase = "postgres"

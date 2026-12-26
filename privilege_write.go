@@ -28,7 +28,8 @@ import (
 // default privileges for schemas (0LP01) — is left to it (docs/decisions.md).
 //
 // GRANTED BY is not offered: PostgreSQL 15–18 accept only the current user
-// there (0A000 otherwise), which is what the statement records anyway.
+// there (0A000 otherwise), which is what the statement records anyway. 19 also
+// accepts a role the current user is a member of, or any for a superuser.
 // Nothing is mirrored: the server merges a grant into the ACL (one item per
 // grantee and grantor) and records a superuser's as the owner's — read the
 // object's Privileges again.

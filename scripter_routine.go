@@ -153,7 +153,7 @@ func (sc *Scripter) ScriptAggregate(ctx context.Context, schema, name string, ar
 			return s, nil
 		}
 		return o.script(op, o.drop("AGGREGATE", sig), func(s *scriptText) error {
-			s.add(o.aggregateCreate(a))
+			s.add(o.aggregateCreate(a, int(sc.db.server.version)))
 			s.add(o.owner("AGGREGATE", sig, a.Owner))
 			s.add(o.comment("AGGREGATE "+sig, a.Comment))
 			// GRANT takes an aggregate under FUNCTION, whose form of a
@@ -180,8 +180,8 @@ func aggregateArgument(a RoutineArgument) string {
 
 // aggregateCreate is the aggregate's CREATE AGGREGATE, its options in the
 // order the documentation lists them, each written only when it is not the
-// default.
-func (o ScriptOptions) aggregateCreate(a *Aggregate) string {
+// default. num is the server's version.
+func (o ScriptOptions) aggregateCreate(a *Aggregate, num int) string {
 	args := make([]string, len(a.Arguments))
 	for i, arg := range a.Arguments {
 		args[i] = aggregateArgument(arg)
@@ -256,6 +256,9 @@ func (o ScriptOptions) aggregateCreate(a *Aggregate) string {
 	}
 	if a.SortOperator != "" {
 		opts = append(opts, "SORTOP = "+a.SortOperator)
+	}
+	if a.SupportFunction.Name != "" && atLeast(num, PostgreSQL19) {
+		opts = append(opts, "SUPPORT = "+fn(a.SupportFunction))
 	}
 	switch a.Parallel {
 	case ParallelSafe:

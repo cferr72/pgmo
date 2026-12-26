@@ -452,6 +452,11 @@ type Aggregate struct {
 	// for none.
 	SortOperator string
 
+	// SupportFunction is the planner support function (prosupport), zero
+	// for none. CREATE AGGREGATE takes one, SUPPORT, from PostgreSQL 19;
+	// before, only a built-in aggregate (count) has one.
+	SupportFunction ObjectName
+
 	// Privileges are the aggregate's ACL, per grantee, in stored order;
 	// one never set reads as EXECUTE to PUBLIC and the owner
 	// (PrivilegesDefault).
@@ -687,7 +692,8 @@ func aggregateSelect(byName bool) string {
 	` + procedureName("mff") + `, g.aggmfinalextra, g.aggmfinalmodify::pg_catalog.text,
 	COALESCE(g.agginitval, ''), g.agginitval IS NOT NULL,
 	COALESCE(g.aggminitval, ''), g.aggminitval IS NOT NULL,
-	COALESCE('OPERATOR(' || pg_catalog.quote_ident(son.nspname) || '.' || so.oprname::pg_catalog.text || ')', ''),` + routineTail + `
+	COALESCE('OPERATOR(' || pg_catalog.quote_ident(son.nspname) || '.' || so.oprname::pg_catalog.text || ')', ''),
+	` + procedureName("sp") + `,` + routineTail + `
 JOIN pg_catalog.pg_aggregate g ON g.aggfnoid = p.oid
 ` + typeJoins("LEFT JOIN", "p.prorettype", "rt") + `
 ` + typeJoins("LEFT JOIN", "g.aggtranstype", "st") + `
@@ -700,6 +706,7 @@ JOIN pg_catalog.pg_aggregate g ON g.aggfnoid = p.oid
 ` + procedureJoin("g.aggmtransfn", "mtf") + `
 ` + procedureJoin("g.aggminvtransfn", "mif") + `
 ` + procedureJoin("g.aggmfinalfn", "mff") + `
+` + procedureJoin("p.prosupport", "sp") + `
 LEFT JOIN pg_catalog.pg_operator so ON so.oid = g.aggsortop
 LEFT JOIN pg_catalog.pg_namespace son ON son.oid = so.oprnamespace
 ` + routineJoins(`'a'`, byName) + `
@@ -816,7 +823,7 @@ func scanAggregate(d *Database, scan func(...any) error) (*Aggregate, error) {
 	a := &Aggregate{db: d}
 	var args routineArgumentArrays
 	var parallel, kind, finalModify, mFinalModify string
-	var trans, final, combine, serial, deserial, mTrans, mInv, mFinal []string
+	var trans, final, combine, serial, deserial, mTrans, mInv, mFinal, support []string
 	var acl privilegeArrays
 	dest := routineScan(&a.RoutineIdentity, &a.Origin, &a.Owner, &args)
 	dest = append(dest, &a.ReturnType, &a.Result, &parallel, &kind, &a.DirectArguments,
@@ -826,7 +833,7 @@ func scanAggregate(d *Database, scan func(...any) error) (*Aggregate, error) {
 		&mTrans, &mInv, &a.MovingStateType, &a.MovingStateSpace,
 		&mFinal, &a.MovingFinalExtra, &mFinalModify,
 		&a.InitialCondition, &a.HasInitialCondition, &a.MovingInitialCondition, &a.HasMovingInitialCondition,
-		&a.SortOperator)
+		&a.SortOperator, &support)
 	dest = append(dest, routineTailDest(&a.PrivilegesDefault, &acl, &a.Comment)...)
 	if err := scan(dest...); err != nil {
 		return nil, err
@@ -836,7 +843,7 @@ func scanAggregate(d *Database, scan func(...any) error) (*Aggregate, error) {
 	a.TransitionFunction, a.FinalFunction = objectNameOf(trans), objectNameOf(final)
 	a.CombineFunction, a.SerialFunction, a.DeserialFunction = objectNameOf(combine), objectNameOf(serial), objectNameOf(deserial)
 	a.MovingTransitionFunction, a.MovingInverseFunction = objectNameOf(mTrans), objectNameOf(mInv)
-	a.MovingFinalFunction = objectNameOf(mFinal)
+	a.MovingFinalFunction, a.SupportFunction = objectNameOf(mFinal), objectNameOf(support)
 	var err error
 	if a.Arguments, err = args.arguments(); err != nil {
 		return nil, err

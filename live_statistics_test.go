@@ -271,3 +271,52 @@ func TestLiveStatistics(t *testing.T) {
 		t.Errorf("copied %d rows (%v), want 3", rows, err)
 	}
 }
+
+// TestLiveClusterProgress holds a rewrite in its index build, whose expression
+// sleeps, and checks Progress reports it under its own command: VACUUM FULL,
+// and from 19 REPACK, which pg_stat_progress_cluster calls VACUUM FULL too.
+func TestLiveClusterProgress(t *testing.T) {
+	l := newLiveScripter(t)
+	l.exec(l.conn,
+		`CREATE TABLE public.t (a integer)`,
+		`INSERT INTO public.t VALUES (1), (2)`,
+		`CREATE FUNCTION public.slow(integer) RETURNS integer IMMUTABLE LANGUAGE plpgsql AS 'BEGIN RETURN $1; END'`,
+		`CREATE INDEX i ON public.t (public.slow(a))`,
+		`CREATE OR REPLACE FUNCTION public.slow(integer) RETURNS integer IMMUTABLE LANGUAGE plpgsql AS 'BEGIN PERFORM pg_catalog.pg_sleep(30); RETURN $1; END'`)
+	commands := []string{"VACUUM FULL"}
+	if l.num >= 190000 {
+		commands = append(commands, "REPACK")
+	}
+	pid := int(l.conn.PgConn().PID())
+	for _, command := range commands {
+		ctx, cancel := context.WithCancel(l.ctx)
+		ran := make(chan error, 1)
+		go func() {
+			_, err := l.conn.Exec(ctx, command+" public.t")
+			ran <- err
+		}()
+		var got *ClusterProgress
+		for deadline := time.Now().Add(10 * time.Second); got == nil && time.Now().Before(deadline); time.Sleep(50 * time.Millisecond) {
+			p, err := l.s.DatabaseRef(l.db).Progress(l.ctx)
+			if err != nil {
+				t.Error(err)
+				break
+			}
+			if i := slices.IndexFunc(p.Cluster, func(x *ClusterProgress) bool { return x.PID == pid && x.Phase == "rebuilding index" }); i >= 0 {
+				got = p.Cluster[i]
+			}
+		}
+		if got == nil {
+			t.Errorf("%s: never seen rebuilding its index", command)
+		} else if got.Command != command || got.RelationName != "t" || got.HeapTuplesScanned != 2 || got.HeapTuplesWritten != 2 || got.HeapTuplesDeleted != 0 {
+			t.Errorf("%s: %+v", command, *got)
+		}
+		if _, err := l.admin.Exec(l.ctx, "SELECT pg_catalog.pg_cancel_backend($1)", pid); err != nil {
+			t.Error(err)
+		}
+		if err := <-ran; !IsQueryCanceled(err) {
+			t.Errorf("%s: %v, want it cancelled", command, err)
+		}
+		cancel()
+	}
+}

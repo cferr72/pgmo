@@ -64,7 +64,7 @@ reached through an ssh-forwarded socket). After the restart, run
 Measured against `pg_dump --schema-only` by `TestLiveScriptFidelity` and
 `TestLiveScriptFidelityMore` (a second fixture), neither allowing a
 difference (P5.4, `ARCHITECTURE.md` § Scripter › Fidelity oracle):
-none on pg15–pg18 (2026-12-24, pg_dump 18.7). The fixture cannot show what pgmo does not read and pg_dump
+none on pg15–pg19 (2026-12-26, pg_dump 19.0). The fixture cannot show what pgmo does not read and pg_dump
 writes only with options or providers the lab lacks (security labels). Known gaps of P5.1
 (`ARCHITECTURE.md` § Scripter):
 
@@ -595,7 +595,7 @@ scripter (P5.1) writes a note for a member, never the member's DDL;
   `ApplyPrivileges` writes one, or ALL … IN SCHEMA. A pgMS multi-select
   grant is one call per object — inside `InTransaction` to be atomic.
 - **Not offered:** `GRANTED BY` (15–18 accept only the current user,
-  0A000); `REVOKE … RESTRICT` (the default, written by omission); a role
+  0A000; 19 also a role it is a member of); `REVOKE … RESTRICT` (the default, written by omission); a role
   spec keyword (`CURRENT_USER`, `SESSION_USER`, `CURRENT_ROLE`) — a
   grantee is a name, quoted, so pgMS resolves the current role itself;
   `ALTER DEFAULT PRIVILEGES … ON ROUTINES` (the same `f` entry as

@@ -117,6 +117,10 @@ var catalogGates = []catalogGate{
 
 	// pg_class, pg_constraint.
 	{"pg_class", "relallfrozen", PostgreSQL18, 0, ""},
+
+	// pg_hba_file_rules: 16 reads included files, so names each line's.
+	{"pg_hba_file_rules", "file_name", PostgreSQL16, 0, ""},
+	{"pg_hba_file_rules", "rule_number", PostgreSQL16, 0, ""},
 	{"pg_constraint", "conenforced", PostgreSQL18, 0, ""},
 	{"pg_constraint", "conperiod", PostgreSQL18, 0, ""},
 
@@ -160,6 +164,38 @@ var catalogGates = []catalogGate{
 	{"pg_stat_subscription_stats", "confl_delete_origin_differs", PostgreSQL18, 0, ""},
 	{"pg_stat_subscription_stats", "confl_delete_missing", PostgreSQL18, 0, ""},
 	{"pg_stat_subscription_stats", "confl_multiple_unique_conflicts", PostgreSQL18, 0, ""},
+
+	// 19 (checked on the lab, 19.0, on 2026-12-26).
+	{"pg_stat_subscription_stats", "sync_error_count", 0, PostgreSQL19, "renamed sync_table_error_count"},
+	{"pg_stat_subscription_stats", "sync_table_error_count", PostgreSQL19, 0, ""},
+	{"pg_stat_subscription_stats", "sync_seq_error_count", PostgreSQL19, 0, ""},
+	{"pg_stat_subscription_stats", "confl_update_deleted", PostgreSQL19, 0, ""},
+	{"pg_subscription", "subserver", PostgreSQL19, 0, ""},
+	{"pg_subscription", "subretaindeadtuples", PostgreSQL19, 0, ""},
+	{"pg_subscription", "submaxretention", PostgreSQL19, 0, ""},
+	{"pg_subscription", "subretentionactive", PostgreSQL19, 0, ""},
+	{"pg_subscription", "subwalrcvtimeout", PostgreSQL19, 0, ""},
+	{"pg_publication", "puballsequences", PostgreSQL19, 0, ""},
+	{"pg_publication_rel", "prexcept", PostgreSQL19, 0, ""},
+	{"pg_foreign_data_wrapper", "fdwconnection", PostgreSQL19, 0, ""},
+	// 19 keeps pg_stat_progress_cluster over the new view, but shows a REPACK
+	// in it as CLUSTER or VACUUM FULL: its columns stay, read before 19 only.
+	{"pg_stat_progress_repack", "", PostgreSQL19, 0, ""},
+	{"pg_stat_progress_repack", "repack_index_relid", PostgreSQL19, 0, ""},
+	{"pg_stat_progress_repack", "heap_tuples_inserted", PostgreSQL19, 0, ""},
+	{"pg_stat_progress_repack", "heap_tuples_updated", PostgreSQL19, 0, ""},
+	{"pg_stat_progress_repack", "heap_tuples_deleted", PostgreSQL19, 0, ""},
+	{"pg_stat_lock", "", PostgreSQL19, 0, ""},
+	{"pg_stat_lock", "fastpath_exceeded", PostgreSQL19, 0, ""},
+	{"pg_stat_autovacuum_scores", "", PostgreSQL19, 0, ""},
+	{"pg_stat_autovacuum_scores", "for_wraparound", PostgreSQL19, 0, ""},
+	{"pg_stat_recovery", "", PostgreSQL19, 0, ""},
+	{"pg_stat_recovery", "promote_triggered", PostgreSQL19, 0, ""},
+	{"pg_stat_recovery", "last_replayed_read_lsn", PostgreSQL19, 0, ""},
+	{"pg_stat_recovery", "last_replayed_tli", PostgreSQL19, 0, ""},
+	{"pg_stat_recovery", "replay_end_lsn", PostgreSQL19, 0, ""},
+	{"pg_stat_recovery", "replay_end_tli", PostgreSQL19, 0, ""},
+	{"pg_stat_recovery", "current_chunk_start_time", PostgreSQL19, 0, ""},
 }
 
 // stableColumns are relations the plan expected to drift and that did not,
@@ -194,7 +230,6 @@ var stableColumns = map[string][]string{
 	},
 	// The logical replication catalogs read ungated (P14.2, checked on
 	// 15–18).
-	"pg_publication_rel":       {"oid", "prpubid", "prrelid", "prqual", "prattrs"},
 	"pg_publication_namespace": {"oid", "pnpubid", "pnnspid"},
 	"pg_publication_tables":    {"pubname", "schemaname", "tablename", "attnames", "rowfilter"},
 	"pg_subscription_rel":      {"srsubid", "srrelid", "srsubstate", "srsublsn"},
@@ -269,6 +304,20 @@ var statementGates = []statementGate{
 	{"role pg_create_subscription", PostgreSQL16, nil, `SELECT 'pg_create_subscription'::regrole`, "42704"},
 	{"role pg_use_reserved_connections", PostgreSQL16, nil, `SELECT 'pg_use_reserved_connections'::regrole`, "42704"},
 	{"role pg_maintain", PostgreSQL17, nil, `SELECT 'pg_maintain'::regrole`, "42704"},
+	// ScriptPublication's EXCEPT and ALL SEQUENCES, ScriptForeignDataWrapper's
+	// CONNECTION, ScriptAggregate's SUPPORT.
+	{"publication EXCEPT and ALL SEQUENCES", PostgreSQL19,
+		[]string{`CREATE TABLE public.pgmo_gate_except (a int)`},
+		`CREATE PUBLICATION pgmo_gate_pub FOR ALL TABLES EXCEPT (TABLE ONLY public.pgmo_gate_except), ALL SEQUENCES`,
+		"42601"},
+	{"REPACK", PostgreSQL19,
+		[]string{`CREATE TABLE public.pgmo_gate_repack (a int)`},
+		`REPACK public.pgmo_gate_repack`,
+		"42601"},
+	{"EXPLAIN (IO)", PostgreSQL19, nil, `EXPLAIN (ANALYZE, IO) SELECT 1`, "42601"},
+	{"foreign data wrapper CONNECTION", PostgreSQL19, nil,
+		`CREATE FOREIGN DATA WRAPPER pgmo_gate_fdw NO CONNECTION`,
+		"42601"},
 	{"role pg_signal_autovacuum_worker", PostgreSQL18, nil, `SELECT 'pg_signal_autovacuum_worker'::regrole`, "42704"},
 }
 
@@ -345,7 +394,7 @@ var extensionGates = []extensionGate{
 // supportedVersions are the releases a gate may name: above the floor (a gate
 // at or below it could only ever be true) and no newer than the newest
 // release pgmo knows.
-var supportedVersions = []ServerVersion{PostgreSQL16, PostgreSQL17, PostgreSQL18}
+var supportedVersions = []ServerVersion{PostgreSQL16, PostgreSQL17, PostgreSQL18, PostgreSQL19}
 
 // catalogGateExpected is what the inventory says about g on num: whether a
 // read may name it there.

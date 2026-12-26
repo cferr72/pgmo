@@ -16,7 +16,7 @@ import (
 // SELECT order, as the server sends them.
 var (
 	foreignDataWrapperTypes = append([]uint32{pgtype.OIDOID, pgtype.TextOID, pgtype.TextOID, pgtype.BoolOID, pgtype.TextOID,
-		pgtype.TextArrayOID, pgtype.TextArrayOID, pgtype.TextArrayOID, pgtype.BoolOID}, append(aclTypes, pgtype.TextOID)...)
+		pgtype.TextArrayOID, pgtype.TextArrayOID, pgtype.TextArrayOID, pgtype.TextArrayOID, pgtype.BoolOID}, append(aclTypes, pgtype.TextOID)...)
 	foreignServerTypes = append([]uint32{pgtype.OIDOID, pgtype.TextOID, pgtype.TextOID, pgtype.BoolOID, pgtype.TextOID,
 		pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextArrayOID, pgtype.BoolOID}, append(aclTypes, pgtype.TextOID)...)
 	userMappingTypes = []uint32{pgtype.OIDOID, pgtype.OIDOID, pgtype.TextOID, pgtype.OIDOID, pgtype.TextOID,
@@ -34,10 +34,10 @@ const (
 // not.
 var (
 	rowWrapper1 = []any{uint32(16390), "postgres_fdw", "postgres", false, "postgres_fdw",
-		[]string{"public", "postgres_fdw_handler"}, []string{"public", "postgres_fdw_validator"}, []string{}, true,
+		[]string{"public", "postgres_fdw_handler"}, []string{"public", "postgres_fdw_validator"}, []string{"public", "postgres_fdw_connection"}, []string{}, true,
 		[]string{"postgres"}, []string{"postgres"}, []string{"USAGE"}, []bool{false}, ""}
 	rowWrapper2 = []any{uint32(70002), "My W", "own", true, "",
-		[]string{}, []string{}, []string{"debug=a=b", "level=1"}, false,
+		[]string{}, []string{}, []string{}, []string{"debug=a=b", "level=1"}, false,
 		[]string{"own", ""}, []string{"own", "own"}, []string{"USAGE", "USAGE"}, []bool{true, false}, "wrapper"}
 
 	rowServer1 = []any{uint32(70010), "remote", "own", false, "",
@@ -57,6 +57,7 @@ var (
 		{Origin: pgmo.Origin{Extension: "postgres_fdw"}, OID: 16390, Name: "postgres_fdw", Owner: "postgres",
 			Handler:           pgmo.ObjectName{Schema: "public", Name: "postgres_fdw_handler"},
 			Validator:         pgmo.ObjectName{Schema: "public", Name: "postgres_fdw_validator"},
+			Connection:        pgmo.ObjectName{Schema: "public", Name: "postgres_fdw_connection"},
 			Privileges:        []pgmo.PrivilegeGrant{{Grantee: "postgres", Grantor: "postgres", Privilege: pgmo.PrivilegeUsage}},
 			PrivilegesDefault: true},
 		{Origin: pgmo.Origin{IsSystem: true}, OID: 70002, Name: "My W", Owner: "own",
@@ -105,7 +106,7 @@ func checkForeign[T any](t *testing.T, got []*T, want []T, d *pgmo.Database, db 
 func checkWrappers(t *testing.T, got []*pgmo.ForeignDataWrapper, d *pgmo.Database) {
 	t.Helper()
 	checkForeign(t, got, wantWrappers, d, (*pgmo.ForeignDataWrapper).Database,
-		func(w *pgmo.ForeignDataWrapper) { w.SetDatabase(nil) }, 11)
+		func(w *pgmo.ForeignDataWrapper) { w.SetDatabase(nil) }, 12)
 }
 
 func checkServers(t *testing.T, got []*pgmo.ForeignServer, d *pgmo.Database) {
@@ -128,6 +129,7 @@ var (
 		foreignDataWrapperMatch,
 		"LEFT JOIN pg_catalog.pg_proc fh ON fh.oid = w.fdwhandler::pg_catalog.oid",
 		"LEFT JOIN pg_catalog.pg_proc fv ON fv.oid = w.fdwvalidator::pg_catalog.oid",
+		"LEFT JOIN pg_catalog.pg_proc fc ON fc.oid = w.fdwconnection::pg_catalog.oid",
 		"d.classid = 'pg_catalog.pg_foreign_data_wrapper'::pg_catalog.regclass AND d.objid = w.oid",
 		"LEFT JOIN pg_catalog.pg_description ds ON ds.objoid = w.oid\n\tAND ds.classoid = 'pg_catalog.pg_foreign_data_wrapper'::pg_catalog.regclass AND ds.objsubid = 0",
 		"COALESCE(w.fdwacl, pg_catalog.acldefault('F', w.fdwowner))",

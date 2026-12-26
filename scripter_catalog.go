@@ -487,6 +487,9 @@ func (sc *Scripter) ScriptForeignDataWrapper(ctx context.Context, name string) (
 			if w.Validator.Name != "" {
 				stmt += "\n    VALIDATOR " + w.Validator.QualifiedName()
 			}
+			if w.Connection.Name != "" {
+				stmt += "\n    CONNECTION " + w.Connection.QualifiedName()
+			}
 			if len(w.Options) > 0 {
 				stmt += "\n    OPTIONS " + genericOptions(w.Options)
 			}

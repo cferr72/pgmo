@@ -63,7 +63,7 @@ func TestLiveScriptLiteralsMatchBinding(t *testing.T) {
 		{"pg_catalog.length($1)", "abc"},
 		{"$1 = 'x'", "x"},
 	}
-	for _, scs := range []string{"on", "off"} {
+	for _, scs := range conformingStrings(ctx, t, pool) {
 		conn, err := pool.Acquire(ctx)
 		if err != nil {
 			t.Fatal(err)

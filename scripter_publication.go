@@ -73,8 +73,8 @@ func (sc *Scripter) ScriptPublication(ctx context.Context, name string) (string,
 	op := "script publication " + pgsql.QuoteIdent(name)
 	type publication struct {
 		*Publication
-		tables  []*PublicationTable
-		schemas []string
+		tables, except []*PublicationTable
+		schemas        []string
 	}
 	return scriptOf(ctx, sc.in(""), func(ctx context.Context) (*publication, error) {
 		p, err := sc.db.PublicationByName(ctx, name)
@@ -85,12 +85,15 @@ func (sc *Scripter) ScriptPublication(ctx context.Context, name string) (string,
 		if r.tables, err = p.Tables(ctx); err != nil {
 			return nil, err
 		}
+		if r.except, err = p.ExceptTables(ctx); err != nil {
+			return nil, err
+		}
 		r.schemas, err = p.Schemas(ctx)
 		return r, err
 	}, func(p *publication) (string, error) {
 		o, pname := sc.opts, p.QualifiedName()
 		return o.script(op, o.drop("PUBLICATION", pname), func(s *scriptText) error {
-			s.add("CREATE PUBLICATION " + pname + publicationMembers(p.AllTables, p.tables, p.schemas) + publicationOptions(p.Publication))
+			s.add("CREATE PUBLICATION " + pname + publicationMembers(p.Publication, p.tables, p.except, p.schemas) + publicationOptions(p.Publication))
 			s.add(o.owner("PUBLICATION", pname, p.Owner))
 			s.add(o.comment("PUBLICATION "+pname, p.Comment))
 			return nil
@@ -100,11 +103,14 @@ func (sc *Scripter) ScriptPublication(ctx context.Context, name string) (string,
 
 // publicationMembers is CREATE PUBLICATION's FOR clause, on lines of its own;
 // "" for a publication of nothing.
-func publicationMembers(all bool, tables []*PublicationTable, schemas []string) string {
-	if all {
-		return "\n    FOR ALL TABLES"
-	}
+func publicationMembers(p *Publication, tables, except []*PublicationTable, schemas []string) string {
 	var members []string
+	if p.AllTables {
+		members = append(members, allTables(except, nil, ""))
+	}
+	if p.AllSequences {
+		members = append(members, "ALL SEQUENCES")
+	}
 	for _, t := range tables {
 		members = append(members, t.member(pgsql.QualifiedName(t.Schema, t.Name)))
 	}
@@ -115,6 +121,36 @@ func publicationMembers(all bool, tables []*PublicationTable, schemas []string) 
 		return ""
 	}
 	return "\n    FOR " + strings.Join(members, ",\n        ")
+}
+
+// allTables is ALL TABLES with its EXCEPT clause; the table self, if any, is
+// written name.
+func allTables(except []*PublicationTable, self *PublicationTable, name string) string {
+	if len(except) == 0 {
+		return "ALL TABLES"
+	}
+	list := make([]string, len(except))
+	for i, t := range except {
+		list[i] = "TABLE ONLY " + pgsql.QualifiedName(t.Schema, t.Name)
+		if self != nil && t.RelationOID == self.RelationOID {
+			list[i] = "TABLE ONLY " + name
+		}
+	}
+	return "ALL TABLES EXCEPT (" + strings.Join(list, ", ") + ")"
+}
+
+// restore is the statement that puts the table, dropped and created again as
+// name, back in the publication: ADD for a member; for one of those EXCEPT
+// leaves out, which nothing adds to, SET of the whole list.
+func (m *tablePublication) restore(name string) string {
+	if !m.pub.AllTables {
+		return "ALTER PUBLICATION " + m.pub.QualifiedName() + " ADD " + m.member(name)
+	}
+	s := "ALTER PUBLICATION " + m.pub.QualifiedName() + " SET " + allTables(m.except, m.PublicationTable, name)
+	if m.pub.AllSequences {
+		s += ", ALL SEQUENCES"
+	}
+	return s
 }
 
 // member is the table, written name, as CREATE and ALTER PUBLICATION take it.

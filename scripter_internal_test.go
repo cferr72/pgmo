@@ -332,6 +332,14 @@ func TestAggregateCreate(t *testing.T) {
 	id := func(args ...string) RoutineIdentity {
 		return RoutineIdentity{Schema: "S s", Name: "ag", Kind: RoutineAggregate, ArgumentTypeNames: args}
 	}
+	count := Aggregate{RoutineIdentity: id("integer"), AggregateKind: AggregateNormal, Arguments: []RoutineArgument{{Mode: ArgumentIn, Type: "integer"}},
+		TransitionFunction: ObjectName{"pg_catalog", "int4pl"}, StateType: "integer", SupportFunction: ObjectName{"S s", "sup"}}
+	const counted = "CREATE AGGREGATE \"S s\".ag (integer) (\n    SFUNC = pg_catalog.int4pl,\n    STYPE = integer"
+	for num, want := range map[ServerVersion]string{PostgreSQL18: counted + "\n)", PostgreSQL19: counted + ",\n    SUPPORT = \"S s\".sup\n)"} {
+		if got := o.aggregateCreate(&count, int(num)); got != want {
+			t.Errorf("%s: got\n%s\nwant\n%s", num, got, want)
+		}
+	}
 	for _, tc := range []struct {
 		opts ScriptOptions
 		agg  Aggregate
@@ -369,7 +377,7 @@ func TestAggregateCreate(t *testing.T) {
 			StateType: "internal", FinalModify: FinalReadWrite},
 			"CREATE AGGREGATE \"S s\".ag (ORDER BY anyelement) (\n    SFUNC = pg_catalog.t,\n    STYPE = internal\n)"},
 	} {
-		if got := tc.opts.aggregateCreate(&tc.agg); got != tc.want {
+		if got := tc.opts.aggregateCreate(&tc.agg, int(PostgreSQL19)); got != tc.want {
 			t.Errorf("got\n%s\nwant\n%s", got, tc.want)
 		}
 	}

@@ -262,6 +262,9 @@ func scriptChanges(s *pgmo.Server) map[string]scriptChange {
 		"Table.Reindex":           {tb, func(ctx context.Context) error { return tb.Reindex(ctx, pgmo.ReindexOptions{}) }},
 		"Table.ReindexIndex":      {tb, func(ctx context.Context) error { return tb.ReindexIndex(ctx, "i", pgmo.ReindexOptions{}) }},
 		"Table.Cluster":           {tb, func(ctx context.Context) error { return tb.Cluster(ctx, pgmo.ClusterOptions{Index: "i"}) }},
+		"Database.Repack":         {db, func(ctx context.Context) error { return db.Repack(ctx, pgmo.RepackOptions{UsingIndex: true}) }},
+		"Table.Repack":            {tb, func(ctx context.Context) error { return tb.Repack(ctx, pgmo.RepackOptions{Index: "i"}) }},
+		"MaterializedView.Repack": {mv, func(ctx context.Context) error { return mv.Repack(ctx, pgmo.RepackOptions{}) }},
 		"MaterializedView.Vacuum": {mv, func(ctx context.Context) error { return mv.Vacuum(ctx, pgmo.VacuumOptions{}) }},
 		"MaterializedView.Analyze": {mv, func(ctx context.Context) error {
 			return mv.Analyze(ctx, pgmo.AnalyzeOptions{})

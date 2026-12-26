@@ -36,7 +36,7 @@ var (
 		pgtype.TextArrayOID, pgtype.TextArrayOID, pgtype.TextOID, pgtype.Int4OID,
 		pgtype.TextArrayOID, pgtype.BoolOID, pgtype.TextOID,
 		pgtype.TextOID, pgtype.BoolOID, pgtype.TextOID, pgtype.BoolOID,
-		pgtype.TextOID}, routineTailTypes)
+		pgtype.TextOID, pgtype.TextArrayOID}, routineTailTypes)
 
 	routineBodyTypes = []uint32{pgtype.TextOID, pgtype.TextOID}
 )
@@ -78,7 +78,7 @@ var (
 		[]string{"app", "ag_mtrans"}, []string{"app", "ag_minv"}, "app.st", int32(16),
 		[]string{"app", "ag_mfinal"}, false, "s",
 		"", true, "{0}", true,
-		"OPERATOR(pg_catalog.<)",
+		"OPERATOR(pg_catalog.<)", []string{"app", "ag_support"},
 		false, []string{"B b"}, []string{"own"}, []string{"EXECUTE"}, []bool{false},
 		"the ag"}
 )
@@ -196,9 +196,10 @@ func TestRoutineFamiliesByNameFillEveryField(t *testing.T) {
 		MovingStateType:          "app.st", MovingStateSpace: 16,
 		MovingFinalFunction: pgmo.ObjectName{Schema: "app", Name: "ag_mfinal"}, MovingFinalModify: pgmo.FinalShareable,
 		HasInitialCondition: true, MovingInitialCondition: "{0}", HasMovingInitialCondition: true,
-		SortOperator: "OPERATOR(pg_catalog.<)",
-		Privileges:   []pgmo.PrivilegeGrant{{Grantee: "B b", Grantor: "own", Privilege: pgmo.PrivilegeExecute}},
-		Comment:      "the ag",
+		SortOperator:    "OPERATOR(pg_catalog.<)",
+		SupportFunction: pgmo.ObjectName{Schema: "app", Name: "ag_support"},
+		Privileges:      []pgmo.PrivilegeGrant{{Grantee: "B b", Grantor: "own", Privilege: pgmo.PrivilegeExecute}},
+		Comment:         "the ag",
 	}
 	ga := *a
 	ga.SetDatabase(nil)
@@ -208,7 +209,7 @@ func TestRoutineFamiliesByNameFillEveryField(t *testing.T) {
 	for typ, want := range map[reflect.Type]int{
 		reflect.TypeFor[pgmo.Function]():        23,
 		reflect.TypeFor[pgmo.Procedure]():       13,
-		reflect.TypeFor[pgmo.Aggregate]():       34,
+		reflect.TypeFor[pgmo.Aggregate]():       35,
 		reflect.TypeFor[pgmo.RoutineArgument](): 5,
 	} {
 		if n := typ.NumField(); n != want {

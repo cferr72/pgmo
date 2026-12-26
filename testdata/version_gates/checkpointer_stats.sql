@@ -22,3 +22,9 @@ SELECT c.num_timed, c.num_requested, c.num_done,
 	c.write_time, c.sync_time, c.buffers_written, c.slru_written,
 	c.stats_reset, pg_catalog.statement_timestamp()
 FROM pg_catalog.pg_stat_checkpointer c
+-- PostgreSQL 19
+SELECT c.num_timed, c.num_requested, c.num_done,
+	c.restartpoints_timed, c.restartpoints_req, c.restartpoints_done,
+	c.write_time, c.sync_time, c.buffers_written, c.slru_written,
+	c.stats_reset, pg_catalog.statement_timestamp()
+FROM pg_catalog.pg_stat_checkpointer c

@@ -237,8 +237,8 @@ func TestProgressFillsEveryKind(t *testing.T) {
 	other.On("pg_stat_progress_create_index", rowsOf(types(targetTypes, one(pgtype.OIDOID), txt(3), i8(2), one(pgtype.Int4OID), i8(6)),
 		slices.Concat(target, []any{uint32(16402), "t_pkey", "REINDEX", "building index", int64(1), int64(2), int32(43),
 			int64(3), int64(4), int64(5), int64(6), int64(7), int64(8)})))
-	other.On("pg_stat_progress_cluster", rowsOf(types(targetTypes, txt(2), one(pgtype.OIDOID), i8(5)),
-		slices.Concat(target, []any{"VACUUM FULL", "writing new heap", uint32(0), int64(1), int64(2), int64(3), int64(4), int64(5)})))
+	other.On("pg_stat_progress_repack", rowsOf(types(targetTypes, txt(2), one(pgtype.OIDOID), i8(6)),
+		slices.Concat(target, []any{"REPACK", "catch-up", uint32(0), int64(1), int64(2), int64(3), int64(4), int64(5), int64(6)})))
 	other.On("pg_stat_progress_copy", rowsOf(types(targetTypes, txt(2), i8(5)),
 		slices.Concat(target, []any{"COPY FROM", "PIPE", int64(1), int64(2), int64(3), int64(4), int64(5)})))
 	other.On("pg_stat_progress_basebackup", rowsOf(types(one(pgtype.Int4OID), txt(1), i8(4), one(pgtype.BoolOID)),
@@ -264,8 +264,8 @@ func TestProgressFillsEveryKind(t *testing.T) {
 		BlocksTotal: 3, BlocksDone: 4, TuplesTotal: 5, TuplesDone: 6, PartitionsTotal: 7, PartitionsDone: 8}) {
 		t.Errorf("create index = %+v", p.CreateIndex)
 	}
-	if len(p.Cluster) != 1 || *p.Cluster[0] != (pgmo.ClusterProgress{ProgressTarget: pt, Command: "VACUUM FULL", Phase: "writing new heap",
-		HeapTuplesScanned: 1, HeapTuplesWritten: 2, HeapBlocksTotal: 3, HeapBlocksScanned: 4, IndexRebuildCount: 5}) {
+	if len(p.Cluster) != 1 || *p.Cluster[0] != (pgmo.ClusterProgress{ProgressTarget: pt, Command: "REPACK", Phase: "catch-up",
+		HeapTuplesScanned: 1, HeapTuplesWritten: 2, HeapTuplesDeleted: 3, HeapBlocksTotal: 4, HeapBlocksScanned: 5, IndexRebuildCount: 6}) {
 		t.Errorf("cluster = %+v", p.Cluster)
 	}
 	if len(p.Copy) != 1 || *p.Copy[0] != (pgmo.CopyProgress{ProgressTarget: pt, Command: "COPY FROM", Type: "PIPE",
@@ -277,5 +277,59 @@ func TestProgressFillsEveryKind(t *testing.T) {
 	}
 	if n := len(other.Queries()); n != 6 {
 		t.Errorf("%d statements in appdb, want 6", n)
+	}
+}
+
+// pg_stat_lock and pg_stat_autovacuum_scores are 19's: refused before anything
+// is sent on 18.
+func TestStatsRefusedBefore19(t *testing.T) {
+	f := pgmotest.New(t)
+	f.Version = pgmo.PostgreSQL18
+	s := f.Server()
+	_, locks := s.LockStats(t.Context())
+	_, scores := s.DatabaseRef("app").AutovacuumScores(t.Context(), pgmo.ObjectFilter{})
+	_, score := s.DatabaseRef("app").TableRef("app", "t").AutovacuumScore(t.Context())
+	for name, err := range map[string]error{"LockStats": locks, "AutovacuumScores": scores, "AutovacuumScore": score} {
+		if !errors.Is(err, pgmo.ErrUnsupportedVersion) {
+			t.Errorf("%s on 18: %v, want ErrUnsupportedVersion", name, err)
+		}
+	}
+	for _, q := range f.Queries() {
+		if strings.Contains(q.Text, "pg_stat_") {
+			t.Errorf("sent %q", q.Text)
+		}
+	}
+}
+
+// Every LockStats and AutovacuumScore field is filled from its own column; the
+// scores are read in their own database, filtered there.
+func TestLockStatsAndScoresFillEveryField(t *testing.T) {
+	t0 := time.Date(2026, 12, 26, 10, 0, 0, 0, time.Local)
+	f := pgmotest.New(t)
+	f.On("pg_stat_lock", rowsOf(types(txt(1), i8(1), f8(1), i8(1), tz(2)), []any{"relation", int64(1), 2.5, int64(3), t0, t0.Add(time.Hour)}))
+	locks, err := f.Server().LockStats(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (pgmo.LockStats{LockType: "relation", Waits: 1, WaitTime: 2500 * time.Microsecond, FastPathExceeded: 3,
+		StatsReset: t0, SampledAt: t0.Add(time.Hour)}); len(locks) != 1 || *locks[0] != want {
+		t.Errorf("locks = %+v, want %+v", *locks[0], want)
+	}
+
+	other := f.Database("appdb")
+	other.On("pg_stat_autovacuum_scores", rowsOf(types(one(pgtype.OIDOID), txt(2), f8(6), repeat(3, pgtype.BoolOID), tz(1)),
+		[]any{uint32(16400), "app", "t", 1.5, 0.1, 0.2, 1.5, 0.3, 0.4, true, false, true, t0}))
+	scores, err := f.Server().DatabaseRef("appdb").AutovacuumScores(t.Context(),
+		pgmo.ObjectFilter{Schema: []pgmo.TextCriterion{{Op: pgmo.TextEquals, Value: "app"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := (pgmo.AutovacuumScore{OID: 16400, Schema: "app", Name: "t", Score: 1.5, XID: 0.1, MultiXactID: 0.2, Vacuum: 1.5,
+		VacuumInsert: 0.3, Analyze: 0.4, NeedsVacuum: true, ForWraparound: true, SampledAt: t0}); len(scores) != 1 || *scores[0] != want {
+		t.Errorf("scores = %+v, want %+v", *scores[0], want)
+	}
+	q := other.Queries()[len(other.Queries())-1]
+	if !strings.Contains(q.Text, "n.nspname = $1") || q.Arg(0) != "app" {
+		t.Errorf("filter not pushed: %q %v", q.Text, q.Args)
 	}
 }

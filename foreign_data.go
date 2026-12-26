@@ -65,6 +65,11 @@ type ForeignDataWrapper struct {
 	// any option is accepted unchecked.
 	Validator ObjectName
 
+	// Connection is the function that makes a libpq connection string of a
+	// server and a user mapping, for CREATE SUBSCRIPTION … SERVER
+	// (fdwconnection, PostgreSQL 19); zero for none, and before.
+	Connection ObjectName
+
 	// Options are the wrapper's own options (fdwoptions) in stored order;
 	// nil for none.
 	Options []ParameterSetting
@@ -191,12 +196,13 @@ func (m *UserMapping) Signature() string {
 // ============================================================
 
 // foreignDataWrapperSelect is the pg_foreign_data_wrapper read a
-// *ForeignDataWrapper is built from, ending in WHERE true without an ORDER
+// *ForeignDataWrapper is built from on server num, ending in WHERE true without an ORDER
 // BY; scanForeignDataWrapper reads its row.
-var foreignDataWrapperSelect = `SELECT w.oid, w.fdwname::pg_catalog.text,
+func foreignDataWrapperSelect(num int) string {
+	return `SELECT w.oid, w.fdwname::pg_catalog.text,
 	pg_catalog.pg_get_userbyid(w.fdwowner)::pg_catalog.text,
 	w.oid < 16384, COALESCE(ext.extname::pg_catalog.text, ''),
-	` + procedureName("fh") + `, ` + procedureName("fv") + `,
+	` + procedureName("fh") + `, ` + procedureName("fv") + `, ` + procedureName("fc") + `,
 	COALESCE(w.fdwoptions, '{}'),
 	w.fdwacl IS NULL,
 	` + aclColumns("p") + `,
@@ -204,27 +210,29 @@ var foreignDataWrapperSelect = `SELECT w.oid, w.fdwname::pg_catalog.text,
 FROM pg_catalog.pg_foreign_data_wrapper w
 ` + procedureJoin("w.fdwhandler", "fh") + `
 ` + procedureJoin("w.fdwvalidator", "fv") + `
+` + procedureJoin(colSince(num, PostgreSQL19, "w.fdwconnection", "0"), "fc") + `
 ` + originJoin(catalogForeignDataWrapper, "w.oid") + `
 LEFT JOIN pg_catalog.pg_description ds ON ds.objoid = w.oid
 	AND ds.classoid = 'pg_catalog.pg_foreign_data_wrapper'::pg_catalog.regclass AND ds.objsubid = 0
 ` + aclLateral("COALESCE(w.fdwacl, pg_catalog.acldefault('F', w.fdwowner))", "p") + `
 WHERE true`
+}
 
 // scanForeignDataWrapper builds a *ForeignDataWrapper of d from one
 // foreignDataWrapperSelect row.
 func scanForeignDataWrapper(d *Database, scan func(...any) error) (*ForeignDataWrapper, error) {
 	w := &ForeignDataWrapper{db: d}
-	var handler, validator, options []string
+	var handler, validator, connection, options []string
 	var acl privilegeArrays
 	dest := []any{&w.OID, &w.Name, &w.Owner}
 	dest = append(dest, scanOrigin(&w.Origin)...)
-	dest = append(dest, &handler, &validator, &options, &w.PrivilegesDefault)
+	dest = append(dest, &handler, &validator, &connection, &options, &w.PrivilegesDefault)
 	dest = append(dest, acl.dest()...)
 	dest = append(dest, &w.Comment)
 	if err := scan(dest...); err != nil {
 		return nil, err
 	}
-	w.Handler, w.Validator = objectNameOf(handler), objectNameOf(validator)
+	w.Handler, w.Validator, w.Connection = objectNameOf(handler), objectNameOf(validator), objectNameOf(connection)
 	w.Options = parseSettings(options)
 	var err error
 	w.Privileges, err = acl.all()
@@ -256,7 +264,7 @@ func (d *Database) ForeignDataWrappers(ctx context.Context, f ObjectFilter) ([]*
 	return scanRows(ctx, q, fmt.Sprintf("list foreign data wrappers of database %q", d.Name),
 		func(scan func(...any) error) (*ForeignDataWrapper, error) {
 			return scanForeignDataWrapper(d, scan)
-		}, foreignDataWrapperSelect+where+`
+		}, foreignDataWrapperSelect(int(d.server.version))+where+`
 ORDER BY w.fdwname`, args...)
 }
 
@@ -269,7 +277,7 @@ func (d *Database) ForeignDataWrapperByName(ctx context.Context, name string) (*
 	if err != nil {
 		return nil, err
 	}
-	return readByName(ctx, q, d, scanForeignDataWrapper, foreignDataWrapperSelect+`
+	return readByName(ctx, q, d, scanForeignDataWrapper, foreignDataWrapperSelect(int(d.server.version))+`
 	AND w.fdwname = $1::pg_catalog.text`, []any{name},
 		notFoundf("pgmo: foreign data wrapper %s not found in database %q", pgsql.QuoteIdent(name), d.Name),
 		fmt.Sprintf("read foreign data wrapper %s of database %q", pgsql.QuoteIdent(name), d.Name))
