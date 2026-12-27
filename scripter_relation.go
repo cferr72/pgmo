@@ -208,6 +208,9 @@ func (sc *Scripter) tableScript(p *tableParts) (string, error) {
 				s.add(addConstraint(t, name, c))
 			}
 			s.add("ALTER TABLE " + t.Parents[0].QualifiedName() + " ATTACH PARTITION " + name + " " + t.PartitionBound)
+			for _, c := range localNotNulls(p.columns, p.constraints) {
+				s.add(addConstraint(t, name, c))
+			}
 			for _, k := range made.last {
 				s.add(freeKeyName(name, o.name(t.Schema, k)))
 			}
@@ -308,7 +311,13 @@ func reorderedColumns(columns []*Column) bool {
 // madeApart reports a partition made as a table of its own and attached, as
 // PARTITION OF cannot make it as it is.
 func (p *tableParts) madeApart() bool {
-	return p.reordered() || p.keyAttached() || len(p.keyCopies) > 0
+	return p.reordered() || p.keyAttached() || len(p.keyCopies) > 0 ||
+		p.table.IsPartition && len(p.table.Parents) == 1 && attachedNotNull(p.columns, p.constraints)
+}
+
+// foreignMadeApart is madeApart for a foreign table that is a partition.
+func foreignMadeApart(columns []*Column, constraints []*Constraint) bool {
+	return reorderedColumns(columns) || attachedNotNull(columns, constraints)
 }
 
 // made is p as its CREATE TABLE writes it, and whether ATTACH PARTITION follows.
@@ -1464,7 +1473,7 @@ func (sc *Scripter) foreignTableScript(p *foreignTableParts) (string, error) {
 	return o.script(op, o.drop("FOREIGN TABLE", fname), func(s *scriptText) error {
 		partition := f.IsPartition && len(f.Parents) == 1
 		columns, constraints := p.columns, p.constraints
-		attach := partition && reorderedColumns(columns) // as tableScript's
+		attach := partition && foreignMadeApart(columns, constraints) // as tableScript's
 		if attach {
 			partition = false
 			columns, constraints = standaloneParts(columns, constraints)
@@ -1528,6 +1537,9 @@ func (sc *Scripter) foreignTableScript(p *foreignTableParts) (string, error) {
 		s.add(b.String())
 		if attach {
 			s.add("ALTER TABLE " + f.Parents[0].QualifiedName() + " ATTACH PARTITION " + fname + " " + f.PartitionBound)
+			for _, c := range localNotNulls(p.columns, p.constraints) {
+				s.add("ALTER FOREIGN TABLE " + fname + " ADD CONSTRAINT " + pgsql.QuoteIdent(c.Name) + " " + c.Definition)
+			}
 		}
 		s.add(later...)
 		alter := "ALTER FOREIGN TABLE ONLY " + fname

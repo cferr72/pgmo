@@ -2645,7 +2645,9 @@ operator's operand types, a table's part by table and name.
   (`identityStatements`; its owner is always the table's);
   a NOT NULL constraint's name (tables 18+, domains 17+) when not the
   server's `t_c_not_null`; one `NOT VALID` as `ADD CONSTRAINT`, an item of
-  its own in a database script.
+  its own in a database script. One a partition only inherits, under
+  another name than its parent's, has the partition made apart (`madeApart`):
+  written in `PARTITION OF` it would be the partition's own too.
 - **`ScriptOptions`**: `SchemaQualify`, `IncludeOwner`, `IncludeComments`,
   `IncludePrivileges`, `IfExists` (DROP), `IfNotExists` (only where
   PostgreSQL's CREATE has it; no DO-block guard), `Cascade` (not on a
