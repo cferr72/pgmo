@@ -160,6 +160,23 @@ func TestLiveSpanUnescapeMatchesServer(t *testing.T) {
 			t.Errorf("Unescape(%s) = %q, server reads %q", text, got, server)
 		}
 	}
+	// A constant in several segments: the value is theirs joined.
+	for _, text := range []string{
+		"E'a'\n'\\' '", "e'a'\r'\\'b'", "E'a'\r\n'\\x41'", "E'a' -- c\n'\\'b'", "E'a'\n-- c\n '\\tb'",
+		"E'a'\n'b'\n'\\'c'", "'a'\n'\\'", "N'a'\n'b\\n'",
+	} {
+		var got, server string
+		for sp := range pgsql.Spans(text) {
+			if sp.IsLiteral() {
+				got += sp.Unescape(text)
+			}
+		}
+		if err := pool.QueryRow(ctx, "SELECT "+text+"::text").Scan(&server); err != nil {
+			t.Errorf("%q: %v", text, err)
+		} else if got != server {
+			t.Errorf("%q reads as %q, server reads %q", text, got, server)
+		}
+	}
 	for _, text := range []string{`"a""b"`, `U&"d\0061t"`, `U&"a""\+01F600"`, `"Orders"`} {
 		var sp pgsql.Span
 		for sp = range pgsql.Spans(text) {

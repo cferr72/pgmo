@@ -177,7 +177,11 @@ fields (runtime parameters to `Params`, whatever no field holds — a
 connection keyword such as `passfile`, or hosts on different ports — left in
 `ConnString`) without resolving anything; `ConnectionString(mask)` writes
 `ConnString` with the fields over it as one keyword/value string, quoted only
-where libpq needs it, the password as `MaskedPassword` on request. The parser
+where libpq needs it, the password as `MaskedPassword` on request. A parse
+error says where the fault is ("keyword 2", "the port") and never quotes the
+text there, which may be a piece of an unquoted password.
+`ConnStringKeywords` lists what `ConnString` sets, and `IsConnectionKeyword`
+says which of those are safe to show for the same reason. The parser
 is pgx v5.13.0's keyword/value and URI parsers ported (pgx exports neither
 without its env/service/passfile merge). `TestConnectionStringAgreesWithPgx`
 is the oracle: pgx's `ParseConfig` of the input, of the parsed fields and of
