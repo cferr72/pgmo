@@ -6,20 +6,19 @@ import (
 	"github.com/radix29/pgmo/pgsql"
 )
 
-// foreignKeyItem is an item adding a table's own foreign key.
+// foreignKeyItem is an item adding a foreign key to its table: its own or, with
+// copied, its copy of a key above (partitionKeyCopies).
 type foreignKeyItem struct {
-	item int
-	key  *Constraint
+	item   int
+	key    *Constraint
+	copied bool
 }
 
 // linkPartitionKeys orders a partition's own foreign key after those like it of
 // the tables above. A foreign key added to a partitioned table takes for its
 // copy one like it that a partition already has, whatever its name, and the
-// partition would be left with one key of its two.
-//
-// Not a key with the name of one above, like it or not: its table has the copy
-// under another name, which the server chooses only when the name is taken. It
-// is added in the order of the names, as it would fail after the other.
+// partition would be left with one key of its two. For the same reason a
+// partition's copy with an item of its own comes before them.
 func (b *dbScript) linkPartitionKeys() {
 	for table, own := range b.foreignKeys {
 		var above []foreignKeyItem
@@ -27,11 +26,12 @@ func (b *dbScript) linkPartitionKeys() {
 			above = append(above, b.foreignKeys[t]...)
 		}
 		for _, k := range own {
-			if slices.ContainsFunc(above, func(a foreignKeyItem) bool { return a.key.Name == k.key.Name }) {
-				continue
-			}
 			for _, a := range above {
-				if likeForeignKeys(k.key, a.key) {
+				switch {
+				case !likeForeignKeys(k.key, a.key):
+				case k.copied:
+					b.g.add(a.item, k.item, nil)
+				default:
 					b.g.add(k.item, a.item, nil)
 				}
 			}

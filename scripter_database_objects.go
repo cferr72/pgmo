@@ -375,9 +375,11 @@ type dbScript struct {
 	// ownedBy is a sequence's OWNED BY item, shells a base type's shell
 	// item, by item.
 	ownedBy, shells map[int]int
-	// foreignKeys are the items adding each table's own foreign keys, by the
-	// table's qualified name.
+	// foreignKeys are the items adding each table's foreign keys, by the table's
+	// qualified name, and keyCopies those adding a partition's copy of one, by
+	// the copy.
 	foreignKeys map[string][]foreignKeyItem
+	keyCopies   map[ObjectAddress]int
 	// ownIndexes are partitions' own indexes like one made with their parent's,
 	// attachedKeys those that are keys made with the table and attached to another
 	// index, and earlyTables the partitions an index above has to follow.
@@ -827,9 +829,10 @@ func (b *dbScript) addTable(p *tableParts) {
 	qrel := pgsql.QualifiedName(t.Schema, t.Name)
 	ti := &tableItem{parts: p, rel: rel}
 	made, _ := ti.own().made()
-	comments := inheritedComments(made.columns, made.constraints)
+	keyCopy := func(c *Constraint) bool { return slices.Contains(p.keyCopies, c) }
+	comments := slices.DeleteFunc(inheritedComments(made.columns, made.constraints), keyCopy)
 	bare := *p
-	elsewhere := slices.Clone(comments)
+	elsewhere := slices.Concat(comments, p.keyCopies)
 	for _, x := range p.indexes {
 		if c := p.remadeKey(x); c != nil {
 			elsewhere = append(elsewhere, c) // its item's to write
@@ -844,19 +847,27 @@ func (b *dbScript) addTable(p *tableParts) {
 	i := b.put(t.Address(), it)
 	line := b.addLineage(i, t.Schema, t.Name, t.Parents)
 	for _, c := range p.constraints {
-		if !separateConstraint(c) {
+		copied := keyCopy(c)
+		if !separateConstraint(c) && !copied {
 			continue
 		}
-		kind, rank := ScriptedConstraint, rankConstraint
+		addr, kind, rank := c.Address(), ScriptedConstraint, rankConstraint
 		if c.Kind == ConstraintForeignKey {
 			kind, rank = ScriptedForeignKey, rankForeignKey
 			if b.foreignKeys == nil {
 				b.foreignKeys = map[string][]foreignKeyItem{}
 			}
-			b.foreignKeys[qrel] = append(b.foreignKeys[qrel], foreignKeyItem{len(b.g.items), c}) // the part added next
+			b.foreignKeys[qrel] = append(b.foreignKeys[qrel], foreignKeyItem{len(b.g.items), c, copied}) // the part added next
+		}
+		if copied { // what needs the key needs the topmost one
+			if b.keyCopies == nil {
+				b.keyCopies = map[ObjectAddress]int{}
+			}
+			b.keyCopies[addr] = len(b.g.items)
+			addr = ObjectAddress{}
 		}
 		cname := pgsql.QuoteIdent(c.Name)
-		b.part(i, c.Address(), kind, rank, t.Schema, t.Name, c.Name, string(kind)+" "+cname+" on "+qrel,
+		b.part(i, addr, kind, rank, t.Schema, t.Name, c.Name, string(kind)+" "+cname+" on "+qrel,
 			statements(addConstraint(t, rel, c), o.comment("CONSTRAINT "+cname+" ON "+rel, c.Comment)))
 		line.added = append(line.added, addedConstraint{c, len(b.g.items) - 1})
 	}
@@ -1039,7 +1050,7 @@ func (b *dbScript) addTriggers(rel int, schema, table, relName string, triggers 
 func (ti *tableItem) own() *tableParts {
 	p := *ti.parts
 	p.indexes, p.statistics, p.rules, p.triggers, p.policies = nil, nil, nil, nil, nil
-	p.constraints = nil
+	p.constraints, p.keyCopies = nil, nil
 	nullable := map[string]bool{} // the columns whose NOT NULL is an item of its own
 	for _, c := range ti.parts.constraints {
 		if separateConstraint(c) {
@@ -1441,6 +1452,11 @@ func (b *dbScript) link(edges []orderEdgeRow) error {
 		}
 		out = append(out, edge{from, to, part})
 		has[[2]int{from, to}] = true
+		// What a key needs its copy, added before it, needs too.
+		if i, ok := b.keyCopies[e.obj]; ok && to != from {
+			out = append(out, edge{i, to, nil})
+			has[[2]int{i, to}] = true
+		}
 	}
 	for _, e := range out {
 		// A base type's I/O function, or a range's CANONICAL, needs only its shell.

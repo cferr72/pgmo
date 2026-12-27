@@ -6,7 +6,7 @@ import (
 )
 
 // A partition's own foreign key follows each one like it of the tables above,
-// but not one that differs, nor any when a key above has its name.
+// one with its name too, but not one that differs.
 func TestPartitionForeignKeysOrder(t *testing.T) {
 	b := fakeScript()
 	b.sc.db.server = &Server{}
@@ -54,7 +54,7 @@ func TestPartitionForeignKeysOrder(t *testing.T) {
 		slices.Sort(out)
 		return out
 	}
-	want := map[OID][]string{30001: {"mid_fk", "top_fk"}, 30002: {"mid_fk", "top_fk"}, 30021: {"top_fk"}}
+	want := map[OID][]string{30001: {"mid_fk", "top_fk"}, 30002: {"mid_fk", "top_fk"}, 30003: {"mid_fk", "top_fk"}, 30021: {"top_fk"}}
 	for _, oid := range []OID{30001, 30002, 30003, 30004, 30005, 30006, 30007, 30008, 30009, 30010, 30011, 30021, 30031, 30041} {
 		if got := needs(oid); !slices.Equal(got, want[oid]) {
 			t.Errorf("%s needs %q, want %q", b.g.items[b.byAddr[addr("pg_constraint", oid)]].obj.Name, got, want[oid])

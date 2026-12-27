@@ -28,8 +28,7 @@ func writtenNotNull(columns []*Column, c *Constraint) bool {
 
 // inheritedComment reports a comment on c, a constraint the table of columns
 // takes from a parent and no statement of its script writes, under the name it
-// gets there. A foreign key's copy may have another than its parent's:
-// dropRenamedKeyComments has taken its comment away.
+// gets there.
 func inheritedComment(columns []*Column, c *Constraint) bool {
 	if c.IsLocal || c.Comment == "" {
 		return false
@@ -72,45 +71,41 @@ func withoutComments(cs, commented []*Constraint) []*Constraint {
 	return out
 }
 
-// sameNamedKeysQuery reads the foreign keys of the table $1 that have the name
-// of every key above them, which is the one they get when made again.
-const sameNamedKeysQuery = `WITH RECURSIVE up(oid, name, parent) AS (
-	SELECT co.oid, co.conname, co.conparentid
+// renamedKeyCopiesQuery tells whether the table $1 has a copy of its parent's
+// foreign key under another name than its parent's.
+const renamedKeyCopiesQuery = `SELECT EXISTS (SELECT
 	FROM pg_catalog.pg_constraint co
-	WHERE co.conrelid = $1 AND co.contype = 'f' AND co.conparentid <> 0
-	UNION ALL
-	SELECT up.oid, up.name, pco.conparentid
-	FROM up JOIN pg_catalog.pg_constraint pco ON pco.oid = up.parent
-	WHERE pco.conname = up.name)
-SELECT up.oid FROM up WHERE up.parent = 0`
+	JOIN pg_catalog.pg_constraint up ON up.oid = co.conparentid AND up.conrelid <> co.conrelid
+	WHERE co.conrelid = $1 AND co.contype = 'f' AND co.conname <> up.conname)`
 
-// dropRenamedKeyComments takes away the comment of each foreign key among cs,
-// t's, that is a copy of its parent's under another name: a script gives the
-// copy its parent's name, and a comment on the other would fail. Nothing is
-// sent when no copy has a comment.
-func (t *Table) dropRenamedKeyComments(ctx context.Context, cs []*Constraint) error {
-	commented := func(c *Constraint) bool { return c.Kind == ConstraintForeignKey && !c.IsLocal && c.Comment != "" }
-	if !slices.ContainsFunc(cs, commented) {
-		return nil
+// partitionKeyCopies is the foreign keys among cs, t's, that are copies of its
+// parent's, if one of them has another name than its parent's; nil otherwise.
+// The server gives a copy it makes its parent's name, but takes for one a key
+// like it that the partition already has, whatever its name: a script adds
+// these before what would make them. All of them, for one not to be taken for
+// another like it. Nothing is sent when there is no copy.
+func (t *Table) partitionKeyCopies(ctx context.Context, cs []*Constraint) ([]*Constraint, error) {
+	var copies []*Constraint
+	for _, c := range cs {
+		if c.Kind == ConstraintForeignKey && !c.IsLocal {
+			copies = append(copies, c)
+		}
+	}
+	if len(copies) == 0 {
+		return nil, nil
 	}
 	q, err := t.on(ctx)
 	if err != nil {
-		return err
+		return nil, err
 	}
-	same, err := scanRows(ctx, q, "read the inherited foreign keys of table "+t.QualifiedName(), func(scan func(...any) error) (OID, error) {
-		var oid OID
-		err := scan(&oid)
-		return oid, err
-	}, sameNamedKeysQuery, t.OID)
-	if err != nil {
-		return err
+	var renamed bool
+	if err := queryRowScan(ctx, q, renamedKeyCopiesQuery, []any{t.OID}, &renamed); err != nil {
+		return nil, wrapRead("read the inherited foreign keys of table "+t.QualifiedName(), err)
 	}
-	for _, c := range cs {
-		if commented(c) && !slices.Contains(same, c.OID) {
-			c.Comment = ""
-		}
+	if !renamed {
+		return nil, nil
 	}
-	return nil
+	return copies, nil
 }
 
 // lineage is a table or foreign table of a database script: its item, its
@@ -173,6 +168,8 @@ func (b *dbScript) addInheritedComments(i int, schema, table, rel string, cs []*
 // A foreign key added to a partitioned table takes for its copy one alike that
 // a partition already has, whatever its name: the keys of the tables from the
 // comment's up to the key's follow it, for the copy to be made under its name.
+// The nearest key of that name is the one copied: a table between may have an
+// item for its own copy of one above (partitionKeyCopies).
 func (b *dbScript) linkInheritedComments() {
 	for _, x := range b.inherited {
 		seen := map[string]bool{x.table: true}
@@ -183,15 +180,20 @@ func (b *dbScript) linkInheritedComments() {
 				continue
 			}
 			b.g.add(x.item, l.item, nil)
+			made := false
 			for _, a := range l.added {
 				if sameInherited(a.constraint, x.constraint) {
 					b.g.add(x.item, a.item, nil)
 					if x.constraint.Kind == ConstraintForeignKey {
+						made = true
 						for _, i := range below {
 							b.g.add(i, a.item, nil)
 						}
 					}
 				}
+			}
+			if made {
+				break
 			}
 			for _, a := range l.added {
 				if a.constraint.Kind == ConstraintForeignKey {
