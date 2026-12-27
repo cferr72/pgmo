@@ -70,6 +70,21 @@ func TestAttachedIndexStatements(t *testing.T) {
 	if got := sc.attachedIndexStatements(p, plain, "s.t"); len(got) != 1 || !strings.HasPrefix(got[0], "DO $$\nDECLARE") {
 		t.Errorf("a name that may be taken: %q", got)
 	}
+	// So may one whose name is not certain, on an expression, but not one of
+	// the table's own, made under its name, nor a key's, which ends otherwise.
+	expr := &Index{Name: "mine", KeyColumns: []string{"lower(b)"}, Parent: root, Root: root}
+	p.indexes[1] = expr
+	if got := sc.attachedIndexStatements(p, plain, "s.t"); len(got) != 1 || !strings.HasPrefix(got[0], "DO $$\nDECLARE") {
+		t.Errorf("a name that an index on an expression may take: %q", got)
+	}
+	expr.Exclusion, expr.Constraint = true, "mine"
+	if got := sc.attachedIndexStatements(p, plain, "s.t"); got != nil {
+		t.Errorf("beside an exclusion constraint's: %q", got)
+	}
+	p.indexes[1] = &Index{Name: "mine", KeyColumns: []string{"lower(b)"}}
+	if got := sc.attachedIndexStatements(p, plain, "s.t"); got != nil {
+		t.Errorf("beside an index of the table's own: %q", got)
+	}
 	full := &Index{OID: 2, Name: "I i", Constraint: "I i", Tablespace: "f s", Comment: "ix", Clustered: true, ReplicaIdentity: true,
 		ColumnStatistics: []IndexColumnStatistics{{2, 7}}, Parent: ObjectName{"s", "mid"}, Root: root}
 	p.constraints = []*Constraint{{Name: "I i", Comment: "co"}}
@@ -100,7 +115,8 @@ func TestAttachedIndexStatements(t *testing.T) {
 // A partitioned partition's indexes are made anew, all of them and unnamed,
 // when one has storage parameters of its own.
 func TestRemakeAttached(t *testing.T) {
-	sc := &Scripter{opts: ScriptOptions{SchemaQualify: true, IfNotExists: true}}
+	server := &Server{version: PostgreSQL18 + 5}
+	sc := &Scripter{opts: ScriptOptions{SchemaQualify: true, IfNotExists: true}, db: &Database{server: server}}
 	root := func(n string) ObjectName { return ObjectName{"s", n} }
 	p := &tableParts{table: &Table{Schema: "s", Name: "m", Parents: []ObjectName{{"s", "p"}}, PartitionBound: "FOR VALUES IN ('a')", Kind: RelationPartitionedTable},
 		indexes: []*Index{
@@ -125,6 +141,11 @@ func TestRemakeAttached(t *testing.T) {
 		if !strings.Contains(got, w) {
 			t.Errorf("no %s in\n%s", w, got)
 		}
+	}
+	// One that attaches no exclusion constraint makes its own.
+	server.version = PostgreSQL18 + 4
+	if got, w := sc.remakeAttached(p, "s.m"), `ADD PRIMARY KEY (k)'),`+"\n        ('s.c', NULL)\n    )"; !strings.Contains(got, w) {
+		t.Errorf("no %s in\n%s", w, got)
 	}
 }
 
@@ -396,6 +417,24 @@ func TestAttachedFirst(t *testing.T) {
 	}
 	if strings.Contains(script, "DETACH") || strings.Count(script, "CONSTRAINT c_own") != 1 {
 		t.Errorf("made anew or twice:\n%s", script)
+	}
+
+	// An exclusion constraint too, in its tablespace, where the server attaches
+	// one; one that does not makes its own.
+	for version, want := range map[ServerVersion]int{PostgreSQL18 + 5: 1, PostgreSQL18 + 4: 0} {
+		p = parts("a")
+		p.table.db = &Database{server: &Server{version: version}}
+		p.indexes = append(p.indexes, &Index{OID: 10, Name: "x", Constraint: "x", Exclusion: true, KeyColumns: []string{"a"}, Parent: up("px"), Root: up("px"), Tablespace: "T s"})
+		p.constraints = append(p.constraints, &Constraint{Name: "x", Kind: ConstraintExclusion, Columns: []string{"a"}, Validated: true, Deferrable: true,
+			Definition: "EXCLUDE USING btree (a WITH =) WITH (fillfactor='60') DEFERRABLE"})
+		if script, err = sc.tableScript(p); err != nil {
+			t.Fatal(err)
+		}
+		before, _, _ := strings.Cut(script, "ATTACH PARTITION")
+		w := `('s.px', 'ALTER TABLE s.t ADD CONSTRAINT x EXCLUDE USING btree (a WITH =) WITH (fillfactor=''60'') USING INDEX TABLESPACE "T s" DEFERRABLE')`
+		if strings.Count(before, w) != want || strings.Count(script, "EXCLUDE") != want {
+			t.Errorf("%s: want %d of %s before ATTACH PARTITION in\n%s", version, want, w, script)
+		}
 	}
 
 	// Unlike the copy, the key is added as any other.

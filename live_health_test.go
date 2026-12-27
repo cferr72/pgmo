@@ -47,6 +47,14 @@ func TestLiveHealthReads(t *testing.T) {
 		`CREATE SEQUENCE public.down INCREMENT -1 MINVALUE -100 MAXVALUE 0`,
 		`SELECT pg_catalog.setval('public.down', -90)`,
 		`CREATE SEQUENCE public.fresh`,
+		// Columns inherited from tables whose names sort after their children's.
+		`CREATE TABLE public.ztop (id serial, k integer) PARTITION BY LIST (k)`,
+		`CREATE TABLE public.mid PARTITION OF public.ztop FOR VALUES IN (1) PARTITION BY LIST (k)`,
+		`CREATE TABLE public.leaf PARTITION OF public.mid FOR VALUES IN (1)`,
+		`CREATE SEQUENCE public.leafs`,
+		`ALTER TABLE public.leaf ALTER COLUMN k SET DEFAULT nextval('public.leafs')`,
+		`CREATE TABLE public.zbase (id serial)`,
+		`CREATE TABLE public.child (own integer DEFAULT nextval('public.zbase_id_seq')) INHERITS (public.zbase)`,
 		`ANALYZE public.par`)
 	if _, err := l.conn.Exec(l.ctx, `CREATE UNIQUE INDEX CONCURRENTLY dup_x ON public.dup (x)`); err == nil {
 		t.Fatal("a unique index was built over duplicates")
@@ -143,6 +151,16 @@ func TestLiveHealthReads(t *testing.T) {
 	}
 	if s := sq["pt_id_seq"]; s == nil || len(s.Columns) != 1 || s.Columns[0] != (SequenceColumn{"public", "pt", "id", "bigint"}) {
 		t.Errorf("pt_id_seq: %+v", s)
+	}
+
+	for name, want := range map[string][]SequenceColumn{
+		"ztop_id_seq":  {{"public", "ztop", "id", "integer"}},
+		"leafs":        {{"public", "ztop", "k", "integer"}},
+		"zbase_id_seq": {{"public", "child", "own", "integer"}, {"public", "zbase", "id", "integer"}},
+	} {
+		if s := sq[name]; s == nil || !slices.Equal(s.Columns, want) {
+			t.Errorf("%s fills %+v, want %+v", name, s, want)
+		}
 	}
 
 	ages, err := l.s.DatabaseAges(l.ctx)

@@ -141,7 +141,9 @@ func sameSettings(a, b []ParameterSetting) bool {
 // attaches it.
 //
 // All are made anew, in the order of the parent's: the server attaches the
-// first that fits to each of the parent's in that order, and two may fit. The
+// first that fits to each of the parent's in that order, and two may fit. An
+// exclusion constraint is only dropped where the server attaches none
+// (attachesExclusions): it makes one of its own, beside any that is there. The
 // names are the server's again, for attachedIndexStatements to set. Where that
 // would take something else along — a view needing the primary key, a
 // partition's own constraint — the block warns and leaves them.
@@ -156,9 +158,14 @@ func (sc *Scripter) remakeAttached(p *tableParts, rel string) string {
 	lit := pgsql.QuoteLiteral
 	var makes []string
 	for _, i := range p.indexes {
-		if p.madeWithParent(i) {
-			makes = append(makes, "("+lit(i.Root.QualifiedName())+", "+lit(sc.makeUnnamed(p, i, rel))+")")
+		if !p.madeWithParent(i) {
+			continue
 		}
+		stmt := "NULL"
+		if !i.Exclusion || attachesExclusions(sc.db.server.version) {
+			stmt = lit(sc.makeUnnamed(p, i, rel))
+		}
+		makes = append(makes, "("+lit(i.Root.QualifiedName())+", "+stmt+")")
 	}
 	parent := t.Parents[0].QualifiedName()
 	return "DO " + pgsql.QuoteDollar(`
@@ -172,7 +179,7 @@ BEGIN
     SELECT pg_catalog.array_agg(i.indexrelid),
         pg_catalog.array_agg(CASE WHEN c.oid IS NULL THEN pg_catalog.format('DROP INDEX %s', i.indexrelid::pg_catalog.regclass)
             ELSE pg_catalog.format('ALTER TABLE %s DROP CONSTRAINT %I', part, c.conname) END),
-        pg_catalog.array_agg(v.make ORDER BY h.inhparent)
+        pg_catalog.array_agg(v.make ORDER BY h.inhparent) FILTER (WHERE v.make IS NOT NULL)
     INTO attached, drops, makes
     FROM (VALUES
         `+strings.Join(makes, ",\n        ")+`
@@ -215,17 +222,7 @@ func (sc *Scripter) makeUnnamed(p *tableParts, i *Index, rel string) string {
 		if i.Constraint == "" || c.Name != i.Constraint {
 			continue
 		}
-		def := c.Definition
-		if i.Exclusion && i.Tablespace != "" { // withIndexParameters adds the others'
-			at := len(def)
-			for _, kw := range []string{"WHERE", "DEFERRABLE"} {
-				if k := topLevelKeyword(def, kw); k >= 0 {
-					at = min(at, k)
-				}
-			}
-			def = strings.TrimSpace(strings.TrimRight(def[:at], " ") + " USING INDEX TABLESPACE " + pgsql.QuoteIdent(i.Tablespace) + " " + def[at:])
-		}
-		return "ALTER TABLE " + rel + " ADD " + def
+		return "ALTER TABLE " + rel + " ADD " + definitionInTablespace(c, i)
 	}
 	bare := *sc
 	bare.opts.IfNotExists = false // it needs a name
@@ -238,6 +235,23 @@ func (sc *Scripter) makeUnnamed(p *tableParts, i *Index, rel string) string {
 		def = head + "ON" + def[at+len("ON ONLY"):]
 	}
 	return def
+}
+
+// definitionInTablespace is the definition of c, the constraint of the index i,
+// with the tablespace of an exclusion constraint's; withIndexParameters adds the
+// others'.
+func definitionInTablespace(c *Constraint, i *Index) string {
+	def := c.Definition
+	if !i.Exclusion || i.Tablespace == "" {
+		return def
+	}
+	at := len(def)
+	for _, kw := range []string{"WHERE", "DEFERRABLE"} {
+		if k := topLevelKeyword(def, kw); k >= 0 {
+			at = min(at, k)
+		}
+	}
+	return strings.TrimSpace(strings.TrimRight(def[:at], " ") + " USING INDEX TABLESPACE " + pgsql.QuoteIdent(i.Tablespace) + " " + def[at:])
 }
 
 // madeWithParent reports an index of p that its parent's makes: attached, and
@@ -286,11 +300,18 @@ func (sc *Scripter) attachedIndexStatements(p *tableParts, i *Index, rel string)
 }
 
 // hasDefaultName reports that i has the name the server gives it when it makes
-// it: its default one, which no other index of the table could take first.
+// it: its default one, which no other index of the table could take first, nor
+// one made with its parent's whose own default name is not certain.
 func (p *tableParts) hasDefaultName(i *Index) bool {
-	def := defaultIndexName(p.table.Name, i)
+	t := p.table
+	def := defaultIndexName(t.Name, i)
 	return def == i.Name && !slices.ContainsFunc(p.indexes, func(x *Index) bool {
-		return x != i && defaultIndexName(p.table.Name, x) == def
+		if x == i {
+			return false
+		}
+		other := defaultIndexName(t.Name, x)
+		return other == def ||
+			other == "" && p.madeWithParent(x) && copyName{t.Schema, t.Name, other, indexLabel(x)}.takes(def)
 	})
 }
 
@@ -376,10 +397,10 @@ func (p *tableParts) attachedFirst() bool {
 	})
 }
 
-// madeFirst reports an index that makeFirst makes. The server never attaches an
-// exclusion constraint's: ATTACH PARTITION makes that one.
+// madeFirst reports an index that makeFirst makes. Where the server attaches no
+// exclusion constraint's (attachesExclusions), ATTACH PARTITION makes that one.
 func (p *tableParts) madeFirst(i *Index) bool {
-	return p.first && i.Parent.Name != "" && !i.Exclusion
+	return p.first && i.Parent.Name != "" && (!i.Exclusion || attachesExclusions(p.table.db.server.version))
 }
 
 // keyMadeFirst reports a key whose index makeFirst makes.
@@ -401,7 +422,9 @@ func (sc *Scripter) makeFirst(p *tableParts, rel string) string {
 		stmt := sc.indexCreate(i, true)
 		for _, c := range p.constraints {
 			if i.Constraint != "" && c.Name == i.Constraint {
-				stmt = addConstraint(p.table, rel, c)
+				placed := *c
+				placed.Definition = definitionInTablespace(c, i)
+				stmt = addConstraint(p.table, rel, &placed)
 			}
 		}
 		makes = append(makes, "("+lit(i.Parent.QualifiedName())+", "+lit(stmt)+")")

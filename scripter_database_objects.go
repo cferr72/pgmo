@@ -385,10 +385,12 @@ type dbScript struct {
 	earlyTables              []earlyTable
 	// copyNames are the partitions' indexes an item renames, renames those
 	// items by the partition's schema and name, and named the relations made
-	// as part of a table (linkCopyNames).
-	copyNames []copyName
-	renames   map[[2]string][]int
-	named     []namedRelation
+	// as part of a table (linkCopyNames). defaultNames are the partitions'
+	// indexes without an item (addDefaultNames).
+	copyNames    []copyName
+	renames      map[[2]string][]int
+	named        []namedRelation
+	defaultNames []defaultName
 }
 
 func (b *dbScript) want(k ScriptedKind) bool {
@@ -775,6 +777,7 @@ func (b *dbScript) collectRelations() error {
 		}
 		b.addTable(p)
 	}
+	b.addDefaultNames()
 	views, err := d.Views(ctx, userObjects())
 	if err != nil {
 		return err

@@ -121,6 +121,8 @@ var sweepSchema = []string{
 	`ALTER TABLE app.part_2026 DISABLE TRIGGER part_touch`,
 	// A commented partition's copy of a key.
 	`ALTER TABLE app.part ADD CONSTRAINT part_child FOREIGN KEY (id) REFERENCES app.child`,
+	`CREATE INDEX part_at ON app.part (at)`,
+	`CREATE INDEX part_2026_own ON app.part_2026 (at)`,
 	`COMMENT ON CONSTRAINT part_child ON app.part_2026 IS 'sweep'`,
 	// A view's INSTEAD OF trigger with arguments, and a commented event
 	// trigger narrowed to one command tag.
@@ -2481,6 +2483,15 @@ func sweepScripter(sw *sweep, db *Database) {
 		o.Verb = ScriptDropAndCreate
 		s, err := NewScripter(db, o).ScriptConstraint(ctx, "app", "part", "part_child")
 		if err == nil && !strings.HasPrefix(s, "ALTER TABLE app.part DROP CONSTRAINT part_child;\n") {
+			err = fmt.Errorf("script:\n%s", s)
+		}
+		return err
+	})
+	sw.call("Scripter.ScriptIndex(app.part)", func(ctx context.Context) error {
+		o := DefaultScriptOptions()
+		o.Verb = ScriptDropAndCreate
+		s, err := NewScripter(db, o).ScriptIndex(ctx, "app", "part", "part_at")
+		if err == nil && !strings.HasSuffix(s, "\nALTER INDEX app.part_at ATTACH PARTITION app.part_2026_at_idx;\n") {
 			err = fmt.Errorf("script:\n%s", s)
 		}
 		return err
