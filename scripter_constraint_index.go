@@ -22,7 +22,8 @@ import (
 type copyIndex struct {
 	table   *Table // its Schema and Name alone
 	index   *Index
-	comment string // its constraint's
+	comment string      // its constraint's
+	key     *Constraint // that constraint, as a script needs it, nil for none
 	change  attachedChange
 	taken   bool // the parent's, made anew, would take another of its table's for it
 
@@ -38,6 +39,8 @@ func copyIndexesQuery(taken string) string {
 	return indexSelect(`,
 	tn.nspname::pg_catalog.text, tc.relname::pg_catalog.text, tc.relkind = 'p',
 	COALESCE(pg_catalog.obj_description(co.oid, 'pg_constraint'), ''),
+	COALESCE(co.contype::pg_catalog.text, ''), COALESCE(pg_catalog.pg_get_constraintdef(co.oid), ''),
+	COALESCE(co.condeferrable, false), COALESCE(co.condeferred, false),
 	EXISTS (SELECT FROM pg_catalog.pg_index x`+taken+`)`) + `
 JOIN pg_catalog.pg_class tc ON tc.oid = i.indrelid
 JOIN pg_catalog.pg_namespace tn ON tn.oid = tc.relnamespace
@@ -78,11 +81,16 @@ func (t *Table) copyIndexes(ctx context.Context, op, query string, args ...any) 
 		return nil, err
 	}
 	return scanRows(ctx, q, op, func(scan func(...any) error) (copyIndex, error) {
-		x := copyIndex{table: &Table{}}
+		x, key, kind := copyIndex{table: &Table{}}, &Constraint{}, ""
 		var err error
 		x.index, err = scanIndex(func(dest ...any) error {
-			return scan(append(dest, &x.table.Schema, &x.table.Name, &x.partitioned, &x.comment, &x.taken)...)
+			return scan(append(dest, &x.table.Schema, &x.table.Name, &x.partitioned, &x.comment,
+				&kind, &key.Definition, &key.Deferrable, &key.InitiallyDeferred, &x.taken)...)
 		})
+		if err == nil && x.index.Constraint != "" {
+			key.Name, key.Kind, key.Comment = x.index.Constraint, ConstraintKind(kind), x.comment
+			x.key = key
+		}
 		return x, err
 	}, query, args...)
 }
@@ -117,8 +125,8 @@ func (t *Table) constraintCopyIndexes(ctx context.Context, c *Constraint, indexe
 // no constraint creates and attached to none. apart says that CREATE INDEX on t
 // would not make them all as they are, whatever follows it: it would take
 // another for one (plainCopyIndexesQuery), or one is partitioned with storage
-// parameters of its own, or has its columns in another order or with other
-// operator classes, as one made by hand and attached may.
+// parameters of its own, or is a key's, or has its columns in another order or
+// with other operator classes, as one made by hand and attached may.
 func (t *Table) plainCopyIndexes(ctx context.Context, i *Index) (copies []copyIndex, apart bool, err error) {
 	copies, err = t.copyIndexes(ctx, "list the partitions' indexes of "+i.Name+" on "+t.QualifiedName(), plainCopyIndexesQuery, i.OID)
 	if err != nil {
@@ -128,9 +136,16 @@ func (t *Table) plainCopyIndexes(ctx context.Context, i *Index) (copies []copyIn
 	if err := setCopyChanges(ObjectName{Schema: t.Schema, Name: i.Name}, top, copies); err != nil {
 		return nil, false, err
 	}
+	for _, x := range copies {
+		if x.key != nil {
+			if err := withIndexParameters([]*Constraint{x.key}, []*Index{x.index}); err != nil {
+				return nil, false, err
+			}
+		}
+	}
 	keys := indexKeys(i.Definition)
 	return copies, slices.ContainsFunc(copies, func(x copyIndex) bool {
-		return x.taken || x.change.remake || indexKeys(x.index.Definition) != keys
+		return x.taken || x.change.remake || x.key != nil || indexKeys(x.index.Definition) != keys
 	}), nil
 }
 
@@ -236,23 +251,59 @@ func (o ScriptOptions) addKeyApart(path, rel string, c *Constraint, copies []cop
 	return stmts
 }
 
+// dropWithKeys is DROP INDEX for the index name, no constraint's, of the
+// partitioned table rel, some of whose copies are partitions' own keys'. The
+// server drops neither without the other (2BP01) but with CASCADE, which would
+// take a foreign key to such a key too, or a view that needs it: a DO block
+// refuses where there is any, as DROP does. The lock is DROP INDEX's own, taken
+// before the look.
+func (o ScriptOptions) dropWithKeys(rel, name string) string {
+	o.Cascade = true
+	return "DO " + pgsql.QuoteDollar(`
+DECLARE
+    others pg_catalog.text;
+BEGIN
+    LOCK TABLE `+rel+` IN ACCESS EXCLUSIVE MODE;
+    SELECT pg_catalog.string_agg(DISTINCT pg_catalog.pg_describe_object(d.classid, d.objid, d.objsubid), ', ') INTO others
+    FROM pg_catalog.pg_partition_tree(pg_catalog.to_regclass(`+pgsql.QuoteLiteral(name)+`)) t
+    LEFT JOIN pg_catalog.pg_constraint c ON c.conindid = t.relid AND c.contype IN ('p', 'u', 'x')
+    JOIN pg_catalog.pg_depend d ON d.deptype = 'n'
+        AND (d.refclassid = 'pg_catalog.pg_class'::pg_catalog.regclass AND d.refobjid = t.relid
+            OR d.refclassid = 'pg_catalog.pg_constraint'::pg_catalog.regclass AND d.refobjid = c.oid);
+    IF others IS NOT NULL THEN
+        RAISE EXCEPTION USING ERRCODE = 'dependent_objects_still_exist',
+            MESSAGE = pg_catalog.format('cannot drop index %s and the keys attached to it because other objects depend on them', `+pgsql.QuoteLiteral(name)+`),
+            DETAIL = others;
+    END IF;
+    `+o.drop("INDEX", name)+`;
+END
+`)
+}
+
 // createIndexApart creates top, an index no constraint creates, on the
-// partitioned table rel alone, then each of copies on its own table, and
-// attaches them, as pg_dump does. Created on rel and its partitions at once, the
-// server would take for a partition's copy any index like it the partition has
-// of its own (plainCopyIndexesQuery), and the partition would be left with one
-// index of its two. Beside a foreign table, which has no index to attach, top
+// partitioned table rel alone, then each of copies, or the key it is of, on its
+// own table, and attaches them, as pg_dump does. Created on rel and its
+// partitions at once, the server would take for a partition's copy any index
+// like it the partition has of its own (plainCopyIndexesQuery), and the
+// partition would be left with one index of its two. Beside a foreign table, which has no index to attach, top
 // stays marked invalid, as from pg_dump. path is the script's schema.
 func (sc *Scripter) createIndexApart(path, rel string, top *Index, copies []copyIndex) []string {
 	o := sc.opts
 	stmts := sc.indexStatements([]*Index{top}, rel, false)
 	for _, x := range copies {
 		table, name := o.nameIn(path, x.table.Schema, x.table.Name), o.nameIn(path, x.table.Schema, x.index.Name)
-		stmts = append(stmts, sc.indexCreate(x.index, false),
+		create := sc.indexCreate(x.index, false)
+		if x.key != nil {
+			create = "ALTER TABLE ONLY " + table + " ADD CONSTRAINT " + pgsql.QuoteIdent(x.key.Name) + " " + x.key.Definition
+		}
+		stmts = append(stmts, create,
 			"ALTER INDEX "+o.nameIn(path, x.index.Parent.Schema, x.index.Parent.Name)+" ATTACH PARTITION "+name)
 		stmts = append(stmts, indexMarks(x.index, table)...)
 		stmts = append(stmts, columnStatistics(x.index, name)...)
 		stmts = append(stmts, o.comment("INDEX "+name, x.index.Comment))
+		if x.key != nil {
+			stmts = append(stmts, o.comment("CONSTRAINT "+pgsql.QuoteIdent(x.key.Name)+" ON "+table, x.key.Comment))
+		}
 	}
 	return stmts
 }

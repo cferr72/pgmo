@@ -784,8 +784,9 @@ func isIdentByte(c byte) bool {
 // is the table's replica identity, and its comment. DROP and CREATE of a
 // partitioned table's leaves partitions the indexes of their own like it
 // (createIndexApart), and restates what their copies of it have of their own
-// (copyIndexStatements). An index a constraint creates is scripted with the
-// constraint (ScriptConstraint): ErrInvalidRequest here.
+// (copyIndexStatements); it drops with it, and puts back, the keys of theirs
+// attached to it (dropWithKeys). An index a constraint creates is scripted with
+// the constraint (ScriptConstraint): ErrInvalidRequest here.
 func (sc *Scripter) ScriptIndex(ctx context.Context, schema, table, name string) (string, error) {
 	type found struct {
 		index       *Index
@@ -835,7 +836,11 @@ func (sc *Scripter) ScriptIndex(ctx context.Context, schema, table, name string)
 			return "", invalidf("pgmo: %s: the index is attached to %s, created with it; script that one", op, i.Parent.QualifiedName())
 		}
 		iname := o.name(schema, i.Name)
-		return o.script(op, o.drop("INDEX", iname), func(s *scriptText) error {
+		drop := o.drop("INDEX", iname)
+		if !o.Cascade && slices.ContainsFunc(f.copies, func(x copyIndex) bool { return x.key != nil }) {
+			drop = o.dropWithKeys(o.name(schema, table), iname)
+		}
+		return o.script(op, drop, func(s *scriptText) error {
 			if f.apart {
 				s.add(sc.createIndexApart(schema, o.name(schema, table), i, f.copies)...)
 			} else {
