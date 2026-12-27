@@ -40,6 +40,7 @@ package pgmo
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgtype"
@@ -393,9 +394,9 @@ type Subscription struct {
 	// = NONE.
 	SlotName string
 
-	// ConnInfo is the connection string to the publisher, its password
-	// replaced with MaskedPassword (and the string then rewritten in
-	// keyword/value form). ConnInfoHidden reports a role that cannot read
+	// ConnInfo is the connection string to the publisher, its password and
+	// any other secret replaced with MaskedPassword (and the string then
+	// rewritten in keyword/value form). ConnInfoHidden reports a role that cannot read
 	// it (only superusers can); ConnInfo is then "".
 	ConnInfo       string
 	ConnInfoHidden bool
@@ -536,11 +537,16 @@ func scanSubscription(srv *Server, hidden bool, scan func(...any) error) (*Subsc
 	return s, nil
 }
 
-// maskConnInfo is conninfo with its password masked: rewritten in
-// keyword/value form with MaskedPassword for the password, when it holds
-// one; unchanged when it holds none; MaskedPassword whole when it cannot be
-// parsed (the server parsed it once, so this is a form pgmo's parser lacks,
-// and a password in it cannot be told apart).
+// connInfoSecrets are the connection keywords besides IsSecretOption's whose
+// value libpq marks as not to be shown.
+var connInfoSecrets = []string{"oauth_client_secret", "scram_client_key", "scram_server_key"}
+
+// maskConnInfo is conninfo with its secrets masked — the password, a client
+// key's passphrase (sslpassword), connInfoSecrets: rewritten in keyword/value
+// form with MaskedPassword for each, when it holds one; unchanged when it holds
+// none; MaskedPassword whole when it cannot be parsed (the server parsed it
+// once, so this is a form pgmo's parser lacks, and a secret in it cannot be
+// told apart).
 func maskConnInfo(conninfo string) string {
 	if conninfo == "" {
 		return ""
@@ -549,10 +555,16 @@ func maskConnInfo(conninfo string) string {
 	if err != nil {
 		return MaskedPassword
 	}
-	if kv["password"] == "" {
+	masked := false
+	for k, v := range kv {
+		if v != "" && (IsSecretOption(k) || slices.Contains(connInfoSecrets, k)) {
+			kv[k], masked = MaskedPassword, true
+		}
+	}
+	if !masked {
 		return conninfo
 	}
-	return renderKeywordValue(kv, true)
+	return renderKeywordValue(kv, false)
 }
 
 // subscriptionFilterColumns are a subscription listing's ObjectFilter
