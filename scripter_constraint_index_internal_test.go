@@ -72,6 +72,33 @@ func TestAddKeyApart(t *testing.T) {
 	}
 }
 
+// A plain index is created on each table alone, as its own definition has it,
+// and attached to the one right above it, with what the definition leaves out.
+func TestCreateIndexApart(t *testing.T) {
+	sc := &Scripter{opts: ScriptOptions{IncludeComments: true, IfNotExists: true}}
+	copies := []copyIndex{
+		{table: &Table{Schema: "s", Name: "mid"}, index: &Index{Name: "M m", Definition: `CREATE INDEX "M m" ON ONLY mid USING btree (a)`,
+			Parent: ObjectName{"s", "i"}, Comment: "here"}},
+		{table: &Table{Schema: "O o", Name: "t"}, index: &Index{Name: "t_a_idx", Definition: `CREATE INDEX t_a_idx ON "O o".t USING btree (a) WITH (fillfactor='50')`,
+			Parent: ObjectName{"s", "M m"}, Tablespace: "ts", Clustered: true, ColumnStatistics: []IndexColumnStatistics{{Column: 1, Target: 7}}}},
+	}
+	got := slices.DeleteFunc(sc.createIndexApart("s", "p", &Index{Name: "i", Definition: "CREATE INDEX i ON ONLY p USING btree (a)"}, copies),
+		func(s string) bool { return s == "" })
+	want := []string{
+		`CREATE INDEX IF NOT EXISTS i ON ONLY p USING btree (a)`,
+		`CREATE INDEX IF NOT EXISTS "M m" ON ONLY mid USING btree (a)`,
+		`ALTER INDEX i ATTACH PARTITION "M m"`,
+		`COMMENT ON INDEX "M m" IS 'here'`,
+		`CREATE INDEX IF NOT EXISTS t_a_idx ON "O o".t USING btree (a) WITH (fillfactor='50') TABLESPACE ts`,
+		`ALTER INDEX "M m" ATTACH PARTITION "O o".t_a_idx`,
+		`ALTER TABLE "O o".t CLUSTER ON t_a_idx`,
+		`ALTER INDEX "O o".t_a_idx ALTER COLUMN 1 SET STATISTICS 7`,
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
 func TestAttachesExclusions(t *testing.T) {
 	for num, want := range map[ServerVersion]bool{170010: false, 170011: true, 180000: false, 180004: false, 180005: true, 190000: true} {
 		if got := attachesExclusions(num); got != want {
