@@ -1,0 +1,30 @@
+2026-12-27 14:58:36.382 UTC [2349111] u@app ERROR:  deadlock detected
+2026-12-27 14:58:36.382 UTC [2349111] u@app DETAIL:  Process 2349111 waits for ShareLock on transaction 251724; blocked by process 2349114.
+	Process 2349114 waits for ShareLock on transaction 251725; blocked by process 2349115.
+	Process 2349115 waits for ShareLock on transaction 251721; blocked by process 2349111.
+	Process 2349111: begin; update "Acc t" set v=9 where id=4; select pg_sleep(1); update "Acc t" set v=9 where id=5; commit
+	Process 2349114: begin; update "Acc t" set v=9 where id=5; select pg_sleep(1); update "Acc t" set v=9 where id=6; commit
+	Process 2349115: begin; update "Acc t" set v=9 where id=6; select pg_sleep(1); update "Acc t" set v=9 where id=4; commit
+2026-12-27 14:58:36.382 UTC [2349111] u@app HINT:  See server log for query details.
+2026-12-27 14:58:36.382 UTC [2349111] u@app CONTEXT:  while updating tuple (0,5) in relation "Acc t"
+2026-12-27 14:58:36.382 UTC [2349111] u@app STATEMENT:  begin; update "Acc t" set v=9 where id=4; select pg_sleep(1); update "Acc t" set v=9 where id=5; commit
+2026-12-27 14:58:36.388 UTC [2349113] u@app ERROR:  deadlock detected
+2026-12-27 14:58:36.388 UTC [2349113] u@app DETAIL:  Process 2349113 waits for ExclusiveLock on advisory lock [1393446,7,8,2]; blocked by process 2349109.
+	Process 2349109 waits for AccessExclusiveLock on relation 1393452 of database 1393446; blocked by process 2349113.
+	Process 2349113: begin; lock b; select pg_sleep(1); select pg_advisory_xact_lock(7,8); commit
+	Process 2349109: begin; select pg_advisory_xact_lock(7,8); select pg_sleep(1.3); lock b; commit
+2026-12-27 14:58:36.388 UTC [2349113] u@app HINT:  See server log for query details.
+2026-12-27 14:58:36.388 UTC [2349113] u@app STATEMENT:  begin; lock b; select pg_sleep(1); select pg_advisory_xact_lock(7,8); commit
+2026-12-27 14:58:36.388 UTC [2349112] u@app ERROR:  deadlock detected
+2026-12-27 14:58:36.388 UTC [2349112] u@app DETAIL:  Process 2349112 waits for ShareLock on transaction 251720; blocked by process 2349110.
+	Process 2349110 waits for ShareLock on transaction 251722; blocked by process 2349112.
+	Process 2349112: update "Acc t"
+	   set v = 1 -- first
+	 where id=2;
+	Process 2349110: update "Acc t" set v=2
+	 where id=1;
+2026-12-27 14:58:36.388 UTC [2349112] u@app HINT:  See server log for query details.
+2026-12-27 14:58:36.388 UTC [2349112] u@app CONTEXT:  while updating tuple (0,2) in relation "Acc t"
+2026-12-27 14:58:36.388 UTC [2349112] u@app STATEMENT:  update "Acc t"
+	   set v = 1 -- first
+	 where id=2;

@@ -335,6 +335,25 @@ failing `AfterConnect` closes the session; `ErrUnsupported` over a
 `RAISE EXCEPTION` (codes `00000`/`01000`, `DETAIL`, `HINT`, `Where`), the
 pool's notices not reaching the handler — green on pg15–pg18.
 
+**`Server.OpenListener(ctx, database, handler)`** (`listener.go`) is a session
+that only listens. Nothing reads an idle `OpenSession`, so its notifications
+wait for its next statement; a `Listener`'s goroutine owns its session and reads
+it all the time, breaking off to run `Listen` and `Unlisten` (several channels
+in one message, so all or none). It ends with `Close`, with the Server's (unlike
+an `OpenSession`), or when the connection is lost: `Done`, then `Err`.
+
+- **The wait is broken off by a read deadline, not a context.** Under
+  `UseCancelRequests` a context ending sends a cancel request and waits for the
+  statement's answer; an idle session has none, so the wait would last
+  `cancelFallback` and take the session with it. pgconn keeps a session whose
+  read timed out, and what it had read of a message.
+- A channel name is exact, and one over 63 bytes is refused: LISTEN would cut it
+  with a notice and listen to another channel.
+
+Tests: `listener_test.go` (arrival while idle, a change while waiting with no
+cancel request and well under `cancelFallback`, refusals, each way to end);
+`TestLiveListener` on pg15 and pg19.
+
 ### Cancel
 
 Landed P2.2.7 (`cancel.go`). A statement's context ending while the server
@@ -3205,6 +3224,19 @@ file, a plain role refused, a `pg_monitor` member listing and naming the
 current files from 17 only, rotation) — green on pg15 and pg18 scratch
 clusters with the collector on; skipped on the lab clusters, whose collector
 is off (`OPEN-THREADS.md`). `sweepServerLog`.
+
+**Deadlocks** (`server_log_deadlock.go`, gosmo's `deadlock_report.go`).
+PostgreSQL's one record of a deadlock is the log entry of the statement it
+ended. `LogEntry.IsDeadlock` finds it by SQLSTATE 40P01, or by the untranslated
+message where the stderr format has no SQLSTATE; `DecodeDeadlockReport` reads
+its DETAIL: a line per process of the cycle (lock mode, resource, blocker), then
+each one's query, which may run over lines and so ends where the next listed
+process's starts. The resource keeps the server's text, with the relation's and
+database's OIDs taken out of it for `Database.RelationNames`. The victim is the
+entry's PID, or the first process without one. A detail in another
+`lc_messages` or left out (`terse`) is `ErrInvalidRequest`. Tests: over
+`testdata/server_log/deadlock.{log,csv,json}`, three deadlocks pg15 logged in
+all three formats, which read the same.
 
 ### EXPLAIN (`explain.go`, `explain_plan.go`)
 

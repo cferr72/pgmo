@@ -117,6 +117,7 @@ var sweepSkip = map[string]string{
 var sweepNotReads = map[string]string{
 	"Server.InTransaction": "runs the caller's function in a transaction; sends nothing of its own but BEGIN/COMMIT",
 	"Server.OpenSession":   "dials a session for the caller; sends no statement",
+	"Server.OpenListener":  "dials a session for the caller; sends no statement",
 	// database_pools.go: closes the Server's idle pool connections.
 	"Server.ReleaseDatabase": "closes idle pooled connections on a database; sends no statement",
 
