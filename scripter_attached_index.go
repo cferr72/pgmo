@@ -366,15 +366,15 @@ func (p *tableParts) lastKeys() []string {
 
 // remadeKeys are the names of p's own keys like an index that remakeAttached
 // makes anew: ATTACH PARTITION takes the first index that fits, which such a key
-// would be, made before. ALTER TABLE adds them once the others have their names
-// back.
+// would be, made before, one attached to a plain index above too. ALTER TABLE
+// adds them once the others have their names back.
 func (p *tableParts) remadeKeys() []string {
 	if !p.remakes() {
 		return nil
 	}
 	var remade []string
 	for _, x := range p.indexes {
-		if x.Constraint != "" && x.Parent.Name == "" &&
+		if x.Constraint != "" && !p.madeWithParent(x) &&
 			slices.ContainsFunc(p.indexes, func(i *Index) bool { return p.madeWithParent(i) && likeIndexes(x, i) }) {
 			remade = append(remade, x.Constraint)
 		}

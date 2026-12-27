@@ -379,8 +379,8 @@ type dbScript struct {
 	// table's qualified name.
 	foreignKeys map[string][]foreignKeyItem
 	// ownIndexes are partitions' own indexes like one made with their parent's,
-	// attachedKeys those that are keys attached to another index, and
-	// earlyTables the partitions an index above has to follow.
+	// attachedKeys those that are keys made with the table and attached to another
+	// index, and earlyTables the partitions an index above has to follow.
 	ownIndexes, attachedKeys []ownIndex
 	earlyTables              []earlyTable
 	// copyNames are the partitions' indexes an item renames, renames those

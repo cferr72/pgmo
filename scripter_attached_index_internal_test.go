@@ -257,6 +257,58 @@ func TestRemadeKeys(t *testing.T) {
 	}
 }
 
+// A key of the partition's own attached to a plain index above is added after
+// the indexes made anew too, and before the index it is attached to.
+func TestRemadeAttachedKey(t *testing.T) {
+	index := func(oid OID, name, constraint, parent string) *Index {
+		x := &Index{OID: oid, Name: name, Constraint: constraint, Unique: true, Valid: true, KeyColumns: []string{"a"},
+			Definition: "CREATE UNIQUE INDEX " + name + " ON ONLY s.t USING btree (a)"}
+		if parent != "" {
+			x.Parent, x.Root = ObjectName{"s", parent}, ObjectName{"s", parent}
+		}
+		return x
+	}
+	// The copy has the name the server gives it, and so no item of its own.
+	build := func(remake bool) (b *dbScript, table, top int) {
+		p := &tableParts{table: &Table{OID: 30000, Schema: "s", Name: "t", Kind: RelationPartitionedTable, IsPartition: true,
+			Parents: []ObjectName{{"s", "p"}}, PartitionBound: "DEFAULT", PrivilegesDefault: true},
+			attached: map[OID]attachedChange{1: {remake: remake}},
+			indexes:  []*Index{index(1, "copy", "", "first"), index(2, "held", "held", "top")},
+			constraints: []*Constraint{{OID: 102, Name: "held", Kind: ConstraintUnique, Columns: []string{"a"}, IsLocal: true,
+				Validated: true, Definition: "UNIQUE (a)"}}}
+		p.indexes[0].Name = defaultIndexName("t", p.indexes[0])
+		p.setKeys()
+		b = fakeScript()
+		b.sc.db.server = &Server{}
+		b.addTable(p)
+		b.addTable(&tableParts{table: &Table{OID: 30010, Schema: "s", Name: "p", Kind: RelationPartitionedTable, PrivilegesDefault: true},
+			indexes: []*Index{index(3, "first", "", ""), index(4, "top", "", "")}})
+		b.owner[addr("pg_class", 1)], b.owner[addr("pg_class", 2)] = addr("pg_class", 3), addr("pg_class", 4)
+		b.linkAttached()
+		b.linkPartitionIndexes()
+		return b, b.byAddr[addr("pg_class", 30000)], b.byAddr[addr("pg_class", 4)]
+	}
+	b, table, top := build(false)
+	if _, ok := b.byAddr[addr("pg_constraint", 102)]; ok || b.g.needs[top][table] == nil {
+		t.Errorf("nothing made anew: the index above needs %v, the table is %d", b.g.needs[top], table)
+	}
+	b, table, top = build(true)
+	key, ok := b.byAddr[addr("pg_constraint", 102)]
+	if !ok {
+		t.Fatal("the key has no item of its own")
+	}
+	if remake := b.remakes["s.t"].item; b.g.needs[key][remake] == nil || b.g.needs[top][key] == nil || b.g.needs[top][table] != nil {
+		t.Errorf("the key's item %d needs %v, the index above %v; the table is %d, the indexes are made anew by %d",
+			key, b.g.needs[key], b.g.needs[top], table, remake)
+	}
+	if script, err := b.g.items[table].gen(); err != nil || strings.Contains(script, "held") {
+		t.Errorf("the table's item: %v\n%s", err, script)
+	}
+	if script, err := b.g.items[key].gen(); err != nil || !strings.Contains(script, "ADD CONSTRAINT held UNIQUE (a)") {
+		t.Errorf("the key's item: %v\n%s", err, script)
+	}
+}
+
 // A partition's own key is late where the server may give its name to an index
 // made with the parent's, and only there.
 func TestLateKeys(t *testing.T) {
