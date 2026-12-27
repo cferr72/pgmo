@@ -2543,6 +2543,10 @@ func sweepActivity(sw *sweep) {
 		}
 		return err
 	})
+	sw.call("Server.BlockedBackends", func(ctx context.Context) error {
+		_, err := sw.srv.BlockedBackends(ctx, sw.srv.BackendPIDs())
+		return err
+	})
 	sw.call("Server.SessionByPID(current)", func(ctx context.Context) error {
 		if current == 0 {
 			return fmt.Errorf("no current session to read")

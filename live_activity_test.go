@@ -92,6 +92,34 @@ func TestLiveActivity(t *testing.T) {
 			t.Fatalf("waiters %d and %d not both seen blocked", pid1, pid2)
 		}
 	}
+	blocked, err := s.BlockedBackends(ctx, []int{holderPID, pid1, pid2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(blocked) != 2 || blocked[0].WaitTime < blocked[1].WaitTime {
+		t.Errorf("BlockedBackends = %+v, want the two waiters, the longest wait first", blocked)
+	}
+	// One waiter awaits the holder's transaction, holding the row's tuple lock
+	// meanwhile; the other awaits that tuple lock, so the first.
+	blockers := map[int]string{holderPID: "pgmo-activity-holder", pid1: "pgmo-activity-waiter", pid2: "pgmo-activity-waiter"}
+	byHolder := 0
+	for _, b := range blocked {
+		if b.BlockerPID == holderPID {
+			byHolder++
+		}
+		if b.PID == holderPID || b.PID == b.BlockerPID || b.BlockerRole == "" || b.WaitTime > time.Minute ||
+			b.BlockerApplication == "" || b.BlockerApplication != blockers[b.BlockerPID] {
+			t.Errorf("BlockedBackends: %+v, want a waiter and its blocker", b)
+		}
+	}
+	if byHolder != 1 {
+		t.Errorf("BlockedBackends = %+v, want one waiter blocked by the holder %d", blocked, holderPID)
+	}
+	if own := s.BackendPIDs(); !slices.ContainsFunc(sessions, func(ss *Session) bool { return ss.IsCurrent && slices.Contains(own, ss.PID) }) ||
+		slices.Contains(own, holderPID) {
+		t.Errorf("BackendPIDs = %v, want the reading session and not the holder %d", own, holderPID)
+	}
+
 	var current int
 	for _, ss := range sessions {
 		if ss.BackendType != "client backend" {
@@ -166,6 +194,11 @@ func TestLiveActivity(t *testing.T) {
 			return (l.PID == pid1 || l.PID == pid2) && !l.Granted && !l.WaitStart.IsZero()
 		}) {
 			t.Errorf("%s.Locks: no ungranted lock of a waiter", name)
+		}
+		if !slices.ContainsFunc(locks, func(h *Lock) bool {
+			return h.PID == holderPID && slices.ContainsFunc(locks, func(w *Lock) bool { return w.PID != holderPID && h.Blocks(w) })
+		}) {
+			t.Errorf("%s.Locks: no lock of the holder Blocks a waiter's", name)
 		}
 		if !slices.ContainsFunc(locks, func(l *Lock) bool { return l.IsCurrent }) {
 			t.Errorf("%s.Locks: none of the reading session's own", name)

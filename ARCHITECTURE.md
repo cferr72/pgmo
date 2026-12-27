@@ -2933,6 +2933,21 @@ Landed P6.1. gosmo's `ActiveSessions`/`SessionByID`/`KillSession` and
   sessions queued on one lock. A wait cycle (before `deadlock_timeout`)
   nothing outside blocks is rooted at its lowest PID (`blockingRoots`); a
   blocker missing from the sessions given is a node with `Session` nil.
+- **`Lock.Blocks(waiter)`** pairs an awaited lock with the held ones it waits
+  for, within one `Locks` read: `SameObject`, and modes that conflict
+  (`lockConflicts`, the server's table). The waiters queued ahead are not
+  holders; `Session.BlockedBy` names both.
+- **`Server.BackendPIDs()`** (`backends.go`) is the processes of the Server's
+  own open connections — its pool's, the other databases', `OpenSession`'s —
+  and sends nothing: `Backends.Track` chains a `pgconn` `AfterConnect` onto each
+  configuration, and a connection counts until its `CleanupDone` closes. The
+  pool given to `NewServer` is not pgmo's to see: `Track` its configuration
+  before opening it and pass `WithBackends`.
+- **`Server.BlockedBackends(ctx, pids)`** is gosmo's `BlockedRequests` for
+  those processes: each one waiting for a lock, for how long (`waitstart`, the
+  server's clock), and one blocker, the first `pg_blocking_pids` names that
+  waits for no lock itself. gosmo selects by client process id, which
+  PostgreSQL does not know; hence the PIDs.
 - **`CancelBackend(ctx, pid)`** and **`TerminateBackend(ctx, pid, wait)`**
   are `SELECT pg_catalog.pg_cancel_backend($1)` /
   `pg_terminate_backend($1, $2)` (wait in whole ms), through `execScan` —
@@ -2946,7 +2961,8 @@ Landed P6.1. gosmo's `ActiveSessions`/`SessionByID`/`KillSession` and
 Tests: `activity_test.go` (pgmotest: every `Session`/`Lock` field from its
 column, NULLs, the scope's `$1`, `Database.Locks` on its own database,
 `ErrNotFound`, `BlockingTree` chains, two heads, multi-blocker, missing
-blocker, cycles, a queue of 500); `script_activity_write_test.go` (the exact statements,
+blocker, cycles, a queue of 500, the whole lock conflict table);
+`backends_test.go` (which connections count, and until when); `script_activity_write_test.go` (the exact statements,
 refusals sending nothing); `TestLiveActivity` (a holder and two waiters on
 one row: both seen blocked, the tree rooted at the holder, the named
 `RowExclusiveLock`, an ungranted lock with `WaitStart`, hidden details and a

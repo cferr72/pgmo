@@ -260,3 +260,87 @@ func TestWaitEventsRead(t *testing.T) {
 		t.Errorf("rows = %+v", got)
 	}
 }
+
+// Every BlockedBackend field is filled from its own column, the PIDs sent as
+// $1; no PIDs sends nothing.
+func TestBlockedBackends(t *testing.T) {
+	f := pgmotest.New(t)
+	f.On("pg_blocking_pids", func(q pgmotest.Query) pgmotest.Result {
+		if got, _ := q.Arg(0).([]int); !slices.Equal(got, []int{61, 70}) {
+			t.Errorf("$1 = %v, want the PIDs asked for", q.Arg(0))
+		}
+		return pgmotest.Result{
+			Types: []uint32{pgtype.Int4OID, pgtype.Int8OID, pgtype.Int4OID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID},
+			Rows:  [][]any{{int32(61), int64(12400), int32(57), "bob", "psql", "10.0.0.7"}}}
+	})
+	s := f.Server()
+	before := len(f.Queries())
+	if got, err := s.BlockedBackends(t.Context(), nil); err != nil || got != nil || len(f.Queries()) != before {
+		t.Errorf("no PIDs: %v, %v, %d statements", got, err, len(f.Queries())-before)
+	}
+	got, err := s.BlockedBackends(t.Context(), []int{61, 70})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := pgmo.BlockedBackend{PID: 61, WaitTime: 12400 * time.Millisecond, BlockerPID: 57,
+		BlockerRole: "bob", BlockerApplication: "psql", BlockerClient: "10.0.0.7"}
+	if len(got) != 1 || got[0] != want {
+		t.Errorf("BlockedBackends = %+v, want %+v", got, want)
+	}
+}
+
+// A held lock blocks an awaited one on the same object in a conflicting
+// mode: the server's conflict table, which is symmetric.
+func TestLockBlocks(t *testing.T) {
+	modes := []string{"AccessShareLock", "RowShareLock", "RowExclusiveLock", "ShareUpdateExclusiveLock",
+		"ShareLock", "ShareRowExclusiveLock", "ExclusiveLock", "AccessExclusiveLock"}
+	table := []string{ // row: held; column: awaited; X: conflict
+		".......X",
+		"......XX",
+		"....XXXX",
+		"...XXXXX",
+		"..XX.XXX",
+		"..XXXXXX",
+		".XXXXXXX",
+		"XXXXXXXX",
+	}
+	lock := func(vxid, mode string, granted bool) *pgmo.Lock {
+		return &pgmo.Lock{LockType: "relation", DatabaseOID: 5, RelationOID: 16400, Page: -1, Tuple: -1,
+			VirtualTransaction: vxid, Mode: mode, Granted: granted}
+	}
+	for i, held := range modes {
+		for j, awaited := range modes {
+			if got, want := lock("3/7", held, true).Blocks(lock("4/2", awaited, false)), table[i][j] == 'X'; got != want {
+				t.Errorf("held %s, awaited %s: Blocks = %v, want %v", held, awaited, got, want)
+			}
+		}
+	}
+	h, w := lock("3/7", "AccessExclusiveLock", true), lock("4/2", "AccessShareLock", false)
+	if lock("4/2", "AccessExclusiveLock", true).Blocks(w) {
+		t.Error("a lock blocks its own process's")
+	}
+	if w.Blocks(h) || h.Blocks(lock("4/2", "AccessShareLock", true)) || lock("3/7", "AccessExclusiveLock", false).Blocks(w) {
+		t.Error("Blocks holds between other than a held lock and an awaited one")
+	}
+	if lock("3/7", "SIReadLock", true).Blocks(w) {
+		t.Error("a predicate lock blocks")
+	}
+	for name, change := range map[string]func(*pgmo.Lock){
+		"type":     func(l *pgmo.Lock) { l.LockType = "extend" },
+		"database": func(l *pgmo.Lock) { l.DatabaseOID = 6 },
+		"relation": func(l *pgmo.Lock) { l.RelationOID++ },
+		"page":     func(l *pgmo.Lock) { l.Page = 0 },
+		"tuple":    func(l *pgmo.Lock) { l.Tuple = 0 },
+		"vxid":     func(l *pgmo.Lock) { l.VirtualXID = "3/7" },
+		"xid":      func(l *pgmo.Lock) { l.TransactionID = 9 },
+		"class":    func(l *pgmo.Lock) { l.ClassID = 1 },
+		"object":   func(l *pgmo.Lock) { l.ObjID = 1 },
+		"subid":    func(l *pgmo.Lock) { l.ObjSubID = 1 },
+	} {
+		o := *h
+		change(&o)
+		if o.Blocks(w) {
+			t.Errorf("a lock with another %s blocks", name)
+		}
+	}
+}

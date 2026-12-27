@@ -503,10 +503,11 @@ var sweepReaders = map[string]string{
 
 	// Activity (P6.1): the two lock reads share one reader, driven through
 	// each (sweepMustCall lists both).
-	"Server.Sessions":     "Server.Sessions",
-	"Server.SessionByPID": "Server.SessionByPID",
-	"Server.WaitEvents":   "Server.WaitEvents",
-	"readLocks":           "Server.Locks",
+	"Server.Sessions":        "Server.Sessions",
+	"Server.SessionByPID":    "Server.SessionByPID",
+	"Server.BlockedBackends": "Server.BlockedBackends",
+	"Server.WaitEvents":      "Server.WaitEvents",
+	"readLocks":              "Server.Locks",
 	// Naming what a lock or progress read leaves unnamed (P11.4).
 	"Database.RelationNames": "Database.RelationNames",
 
@@ -850,6 +851,7 @@ var sweepMustCall = []string{
 	// the connected database and in the scratch one.
 	"Server.Sessions",
 	"Server.SessionByPID",
+	"Server.BlockedBackends",
 	"Server.Locks",
 	"Server.WaitEvents", // refused on 15 and 16
 	"Database.Locks",

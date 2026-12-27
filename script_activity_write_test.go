@@ -56,6 +56,7 @@ func TestSignalRefusals(t *testing.T) {
 		"terminate -1":     func(ctx context.Context) error { _, err := s.TerminateBackend(ctx, -1, 0); return err },
 		"negative wait":    func(ctx context.Context) error { _, err := s.TerminateBackend(ctx, 1, -time.Second); return err },
 		"session by PID 0": func(ctx context.Context) error { _, err := s.SessionByPID(ctx, 0); return err },
+		"blocked PID 0":    func(ctx context.Context) error { _, err := s.BlockedBackends(ctx, []int{4, 0}); return err },
 		"unknown scope":    func(ctx context.Context) error { _, err := s.Sessions(ctx, pgmo.SessionScope(9)); return err },
 	} {
 		before := len(f.Queries())

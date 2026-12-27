@@ -313,6 +313,41 @@ type Lock struct {
 	IsCurrent bool
 }
 
+// lockConflicts are the modes each lock mode conflicts with (the server's
+// LockConflicts, documented in "Table-Level Locks"). SIReadLock, a
+// serializable transaction's predicate lock, conflicts with none.
+var lockConflicts = map[string][]string{
+	"AccessShareLock":          {"AccessExclusiveLock"},
+	"RowShareLock":             {"ExclusiveLock", "AccessExclusiveLock"},
+	"RowExclusiveLock":         {"ShareLock", "ShareRowExclusiveLock", "ExclusiveLock", "AccessExclusiveLock"},
+	"ShareUpdateExclusiveLock": {"ShareUpdateExclusiveLock", "ShareLock", "ShareRowExclusiveLock", "ExclusiveLock", "AccessExclusiveLock"},
+	"ShareLock":                {"RowExclusiveLock", "ShareUpdateExclusiveLock", "ShareRowExclusiveLock", "ExclusiveLock", "AccessExclusiveLock"},
+	"ShareRowExclusiveLock":    {"RowExclusiveLock", "ShareUpdateExclusiveLock", "ShareLock", "ShareRowExclusiveLock", "ExclusiveLock", "AccessExclusiveLock"},
+	"ExclusiveLock":            {"RowShareLock", "RowExclusiveLock", "ShareUpdateExclusiveLock", "ShareLock", "ShareRowExclusiveLock", "ExclusiveLock", "AccessExclusiveLock"},
+	"AccessExclusiveLock": {"AccessShareLock", "RowShareLock", "RowExclusiveLock", "ShareUpdateExclusiveLock", "ShareLock", "ShareRowExclusiveLock",
+		"ExclusiveLock", "AccessExclusiveLock"},
+}
+
+// SameObject reports whether l and o, of one Locks read, are locks on the
+// same object, whoever holds them and in whatever mode.
+func (l *Lock) SameObject(o *Lock) bool {
+	return l.LockType == o.LockType && l.DatabaseOID == o.DatabaseOID && l.RelationOID == o.RelationOID &&
+		l.Page == o.Page && l.Tuple == o.Tuple && l.VirtualXID == o.VirtualXID && l.TransactionID == o.TransactionID &&
+		l.ClassID == o.ClassID && l.ObjID == o.ObjID && l.ObjSubID == o.ObjSubID
+}
+
+// Blocks reports whether l is a held lock that waiter, an awaited one of the
+// same Locks read, waits for: the same object, in a conflicting mode, held
+// by another process. It pairs a waiter with the holders of its lock, not
+// with the waiters queued ahead of it, which Session.BlockedBy names too.
+//
+// Processes of one parallel query do not block each other, which a Lock
+// cannot tell (Session.LeaderPID can).
+func (l *Lock) Blocks(waiter *Lock) bool {
+	return l.Granted && !waiter.Granted && l.VirtualTransaction != waiter.VirtualTransaction &&
+		l.SameObject(waiter) && slices.Contains(lockConflicts[waiter.Mode], l.Mode)
+}
+
 // locksQuery reads pg_locks with the relation's name where this database's
 // catalog has it: a relation of the current database, or a shared catalog
 // (database 0), which every database's pg_class lists. An OID of another
