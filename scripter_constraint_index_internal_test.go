@@ -34,6 +34,14 @@ func TestCopyIndexStatements(t *testing.T) {
 	if len(got) != 2 || !strings.Contains(got[0], "to_regclass('"+name+"')") || !strings.Contains(got[1], "to_regclass('"+name+"1')") {
 		t.Errorf("names given twice: %q", got)
 	}
+	// The server cuts é's table to the same name, which pgmo does not tell: that
+	// index may take the other's name until it is renamed. Not in another schema.
+	for schema, want := range map[string]int{"s": 2, "o": 1} {
+		got = sc.copyIndexStatements("s", []copyIndex{index(schema, long+"é", "mine"), index("s", long+"1", name)}, false)
+		if len(got) != want || want == 2 && !strings.Contains(got[1], "to_regclass('"+name+"')") {
+			t.Errorf("beside a name not certain in %s: %q", schema, got)
+		}
+	}
 }
 
 // The key is added to each table alone, under the copies' names and with its
