@@ -15,6 +15,9 @@ package pgmo
 // refused before anything is sent (refuseInTx). It needs a superuser or
 // ALTER SYSTEM granted on the parameter (Setting.CanAlterSystem), and from
 // 17 allow_alter_system on.
+//
+// SetLocal is the other way round: one transaction's own value, so it runs
+// only under InTransaction.
 
 import (
 	"context"
@@ -90,6 +93,30 @@ func (s *Server) AlterSystemResetAll(ctx context.Context) error {
 		return err
 	}
 	if _, err := s.exec(ctx, "ALTER SYSTEM RESET ALL"); err != nil {
+		return fmt.Errorf("pgmo: %s: %w", op, err)
+	}
+	return nil
+}
+
+// SetLocal sets the parameter for the rest of the transaction ctx carries:
+// SET LOCAL name = 'value'[, …], values as AlterSystemSet takes them. The
+// session has its own value again when the transaction ends, committed or
+// not, so a pooled session is handed back as it was.
+//
+// Outside InTransaction it is refused with ErrInvalidRequest: the server
+// would only warn, and set nothing. Nothing is mirrored onto the handle.
+func (st *Setting) SetLocal(ctx context.Context, values ...string) error {
+	if st.Name == "" {
+		return invalidf("pgmo: set local: no parameter name")
+	}
+	op := "set local " + pgsql.QuoteIdent(st.Name)
+	if len(values) == 0 {
+		return invalidf("pgmo: %s: no value", op)
+	}
+	if txFrom(ctx, st.server) == nil {
+		return invalidf("pgmo: %s: only inside InTransaction, whose transaction it lasts for", op)
+	}
+	if _, err := st.server.exec(ctx, "SET LOCAL "+parameterAssignment(st.Name, values)); err != nil {
 		return fmt.Errorf("pgmo: %s: %w", op, err)
 	}
 	return nil

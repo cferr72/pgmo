@@ -128,6 +128,8 @@ var sweepNotReads = map[string]string{
 
 	// ALTER SYSTEM SET (setting_write.go, P6.8).
 	"Setting.AlterSystemSet": "ALTER SYSTEM SET",
+	// SET LOCAL (setting_write.go).
+	"Setting.SetLocal": "SET LOCAL",
 	// Its reads are ConfigLoadTime's, swept on its own.
 	"Server.ReloadConfigurationAndWait": "SELECT pg_reload_conf(), then polls pg_conf_load_time()",
 

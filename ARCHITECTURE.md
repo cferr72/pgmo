@@ -3564,6 +3564,10 @@ same columns on 15–18, and `has_parameter_privilege` is 15+.
   `Server.ReloadConfiguration` → `(bool, error)` (`pg_reload_conf()`
   through `signalBackend`, as `RotateLogFile`). Nothing is mirrored onto
   a `Setting`: `ALTER SYSTEM` changes the file, not the value in effect.
+- **`Setting.SetLocal(ctx, values...)`** (`SET LOCAL`) sets a parameter for
+  the transaction `ctx` carries, and is refused with `ErrInvalidRequest`
+  outside `InTransaction`, where the server only warns and sets nothing. For
+  a statement whose text a setting decides, such as a COPY of `money`.
 - **A reload is not applied when `pg_reload_conf()` returns**: it signals
   the postmaster, which reads the files and then signals every session; each
   takes it before its next command. A read right after can still see the old

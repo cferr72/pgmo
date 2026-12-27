@@ -119,6 +119,31 @@ func TestLiveInTransaction(t *testing.T) {
 		}
 	})
 
+	t.Run("set local ends with it", func(t *testing.T) {
+		show := func(ctx context.Context) (pid int32, v string) {
+			if err := queryRowScan(ctx, s.on(ctx), `SELECT pg_catalog.pg_backend_pid(), pg_catalog.current_setting('work_mem')`, nil, &pid, &v); err != nil {
+				t.Fatal(err)
+			}
+			return pid, v
+		}
+		pid, before := show(ctx)
+		err := s.InTransaction(ctx, func(ctx context.Context) error {
+			if err := s.SettingRef("work_mem").SetLocal(ctx, "12345kB"); err != nil {
+				return err
+			}
+			if in, v := show(ctx); v != "12345kB" || in != pid {
+				t.Errorf("inside: %s on session %d, want 12345kB on %d", v, in, pid)
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if after, v := show(ctx); v != before || after != pid {
+			t.Errorf("after: %s on session %d, want %s on %d", v, after, before, pid)
+		}
+	})
+
 	t.Run("close cancels", func(t *testing.T) {
 		start := time.Now()
 		err := s.InTransaction(ctx, func(ctx context.Context) error {

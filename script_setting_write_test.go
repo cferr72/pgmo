@@ -78,3 +78,33 @@ func TestSettingWriteRefusals(t *testing.T) {
 		}
 	}
 }
+
+// SET LOCAL goes to the transaction's session, and nowhere without one.
+func TestSettingSetLocal(t *testing.T) {
+	f := pgmotest.New(t)
+	s := f.Server()
+	err := s.InTransaction(t.Context(), func(ctx context.Context) error {
+		if err := s.SettingRef("search_path").SetLocal(ctx, "$user", "it's"); err != nil {
+			return err
+		}
+		return s.SettingRef("DateStyle").SetLocal(ctx, "ISO")
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"exec@1 begin", "exec@1 SET LOCAL search_path = '$user', 'it''s'", `exec@1 SET LOCAL "DateStyle" = 'ISO'`, "exec@1 commit"}
+	wantSent(t, f, want...)
+
+	if err := s.SettingRef("work_mem").SetLocal(t.Context(), "64MB"); !errors.Is(err, pgmo.ErrInvalidRequest) {
+		t.Errorf("outside a transaction: %v", err)
+	}
+	_ = s.InTransaction(t.Context(), func(ctx context.Context) error {
+		for _, err := range []error{s.SettingRef("work_mem").SetLocal(ctx), s.SettingRef("").SetLocal(ctx, "1")} {
+			if !errors.Is(err, pgmo.ErrInvalidRequest) {
+				t.Errorf("no value or no name: %v", err)
+			}
+		}
+		return nil
+	})
+	wantSent(t, f, append(want, "exec@2 begin", "exec@2 commit")...)
+}
