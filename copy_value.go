@@ -35,6 +35,9 @@ import (
 	"github.com/radix29/pgmo/pgsql"
 )
 
+// moneyOID is money's OID, which pgtype does not name.
+const moneyOID = 790
+
 // CopyColumn is a column COPY loads, as Database.CopyColumns reads it and
 // its Text converts values for it.
 type CopyColumn struct {
@@ -206,7 +209,9 @@ func validFloat(f float64, valid bool) float64 {
 //   - a float bound for an integer column must be whole and finite (pgx
 //     would truncate 3.5 to 3), also behind a pointer, a named type or a
 //     driver.Valuer and in an array or a range; for numeric, its shortest decimal form, NaN
-//     and ±Infinity included; for any other column its shortest form ('g');
+//     and ±Infinity included; for money the same, but NaN and ±Infinity are
+//     refused, as money has neither; for any other column its shortest form
+//     ('g');
 //   - to a string column (text, varchar, char, name), a bool, an integer or
 //     a time.Time as below, the time also behind a pointer or a
 //     driver.Valuer and in an array;
@@ -224,6 +229,10 @@ func validFloat(f float64, valid bool) float64 {
 // so is text holding a NUL byte or invalid UTF-8, which PostgreSQL text
 // cannot hold. The server parses what is sent and refuses, naming the row
 // and column, what its type does not accept.
+//
+// The server reads money text by the session's lc_monetary: where that has a
+// decimal comma, 12.5 is misread, whatever its form. A caller sending floats
+// to a money column sets lc_monetary to C for the load (Setting.SetLocal).
 func (c CopyColumn) Text(v any) (text string, null bool, err error) {
 	refuse := func(format string, args ...any) (string, bool, error) {
 		return "", false, &CopyValueError{Column: c.Name, Reason: fmt.Sprintf(format, args...)}
@@ -370,7 +379,8 @@ func plainText(v any) (string, bool) {
 }
 
 // floatText is f for c: whole and finite for an integer column, its
-// shortest decimal for numeric, its shortest form otherwise.
+// shortest decimal for numeric and money (which takes no exponent, and has
+// no NaN or infinity), its shortest form otherwise.
 func (c CopyColumn) floatText(f float64, bits int) (string, bool, string) {
 	switch oid := uint32(c.BaseTypeOID); oid {
 	case pgtype.Int2OID, pgtype.Int4OID, pgtype.Int8OID, pgtype.OIDOID:
@@ -382,6 +392,11 @@ func (c CopyColumn) floatText(f float64, bits int) (string, bool, string) {
 	case pgtype.NumericOID:
 		if t, ok := specialFloat(f); ok {
 			return t, false, ""
+		}
+		return strconv.FormatFloat(f, 'f', -1, bits), false, ""
+	case moneyOID:
+		if t, ok := specialFloat(f); ok {
+			return "", false, t + " is not finite, which a money column cannot hold"
 		}
 		return strconv.FormatFloat(f, 'f', -1, bits), false, ""
 	}
