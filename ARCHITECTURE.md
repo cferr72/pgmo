@@ -2720,6 +2720,10 @@ only (`ErrInvalidRequest` for another verb, nothing sent).
   an attached index comes last (`tableParts.last`) where nothing makes that
   index before it: ATTACH PARTITION of a partition made apart (`standalone`), or
   CREATE INDEX on the parent, takes the first key that fits for its own.
+  `ScriptTable` of a partition finds all of the parent's indexes there: where a
+  key of its own, attached to a plain one, is like another attached index, a DO
+  block makes every attached index, by the OID of the parent's, before ATTACH
+  PARTITION (`makeFirst`), and none is made anew after it.
   `attachedChanges` reads the settings of the indexes above, to write only what
   differs. The server refuses storage parameters on a partitioned index once
   made, so a partitioned partition with its own gets a DO block first

@@ -38,6 +38,9 @@ type tableParts struct {
 	// remade are the names of the keys to add once the indexes made with the
 	// parent's are made anew (remadeKeys).
 	remade []string
+	// first says that the attached indexes are made before ATTACH PARTITION
+	// (makeFirst), set by standalone alone.
+	first bool
 	// sequences are what its columns own (a serial's), which DROP TABLE drops
 	// and a default may call; partitions are every relation DROP TABLE of a
 	// partitioned one drops with it. ScriptTable reads both; a database script
@@ -191,6 +194,7 @@ func (sc *Scripter) tableScript(p *tableParts) (string, error) {
 			}
 		}
 		if attach {
+			s.add(sc.makeFirst(made, name))
 			s.add("ALTER TABLE " + t.Parents[0].QualifiedName() + " ATTACH PARTITION " + name + " " + t.PartitionBound)
 			for _, k := range made.last {
 				s.add(freeKeyName(name, o.name(t.Schema, k)))
@@ -227,8 +231,12 @@ func wrapScript(op string, err error) error {
 }
 
 // addedKey reports a key of p's table that ALTER TABLE adds after the CREATE,
-// or, one of p.remade, after the indexes made anew.
+// or, one of p.remade, after the indexes made anew. One that makeFirst adds is
+// not among them, nor in the CREATE.
 func (p *tableParts) addedKey(c *Constraint) bool {
+	if p.keyMadeFirst(c.Name) {
+		return false
+	}
 	return p.repeatsKey(c) || inlineConstraint(c) && (slices.Contains(p.late, c.Name) || slices.Contains(p.last, c.Name) || slices.Contains(p.remade, c.Name))
 }
 
@@ -303,6 +311,11 @@ func (p *tableParts) standalone() *tableParts {
 	t := *p.table
 	t.IsPartition, t.Parents, t.PartitionBound, t.parentAccessMethod = false, nil, "", ""
 	alone.table = &t
+	if p.attachedFirst() {
+		alone.first = true
+		alone.last = slices.DeleteFunc(slices.Clone(p.last), alone.keyMadeFirst)
+		alone.remade = slices.DeleteFunc(slices.Clone(p.remade), alone.keyMadeFirst)
+	}
 	alone.columns, alone.constraints = standaloneParts(p.columns, p.constraints)
 	return &alone
 }
@@ -340,7 +353,7 @@ func (sc *Scripter) createTable(p *tableParts, name string) (string, error) {
 		return "", err
 	}
 	for _, c := range p.constraints {
-		if inlineConstraint(c) && !p.addedKey(c) {
+		if inlineConstraint(c) && !p.addedKey(c) && !p.keyMadeFirst(c.Name) {
 			elems = append(elems, "CONSTRAINT "+pgsql.QuoteIdent(c.Name)+" "+c.Definition)
 		}
 	}
