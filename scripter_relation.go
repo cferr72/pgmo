@@ -36,7 +36,8 @@ type tableParts struct {
 	// (lastKeys).
 	last []string
 	// remade are the names of the keys to add once the indexes made with the
-	// parent's are made anew (remadeKeys).
+	// parent's are made anew (remadeKeys), or, in a database's script, by items
+	// of their own (setKeysApart).
 	remade []string
 	// first says that the attached indexes are made before ATTACH PARTITION
 	// (makeFirst), set by standalone alone.

@@ -13,7 +13,7 @@ import "slices"
 // An index of the partition's own follows both; one of a key, written in
 // CREATE TABLE, takes the whole table after them, whose copy is then made with
 // it, before the key; but one like an index of the same table made anew has an
-// item of its own (remadeKeys).
+// item of its own (remadeKeys), and so have those of setKeysApart.
 
 // ownIndex is a partition's own index like copied, one made with its parent's.
 type ownIndex struct {
@@ -26,10 +26,43 @@ type ownIndex struct {
 
 // earlyTable is a partition that the index above index, one of its own, has to
 // follow: index is a key's of its own, attached, and item makes it, the whole
-// table unless the key is one of remadeKeys.
+// table unless the key has an item of its own (tableParts.remade).
 type earlyTable struct {
 	index ObjectAddress
 	item  int
+}
+
+// setKeysApart adds to p.remade, for a database's script, the keys of the
+// partition's own that no place in the table's item suits. There the parent's
+// plain indexes are made after a key attached to one, and each takes the first
+// index that fits, as ATTACH PARTITION does for those made before. A key
+// attached to a plain index comes apart where it is like another attached one,
+// if that is such a key too or the table is made apart and attached; so do the
+// table's other keys like it. An item of its own comes between the indexes above.
+func (p *tableParts) setKeysApart() {
+	reordered := p.reordered()
+	var apart []*Index
+	for _, x := range p.indexes {
+		if p.ownAttachedKey(x) && slices.ContainsFunc(p.indexes, func(i *Index) bool {
+			return i != x && i.Parent.Name != "" && (reordered || p.ownAttachedKey(i)) && likeIndexes(x, i)
+		}) {
+			apart = append(apart, x)
+		}
+	}
+	for _, x := range p.indexes {
+		if x.Constraint != "" && !p.madeWithParent(x) && !slices.Contains(p.remade, x.Constraint) &&
+			slices.ContainsFunc(apart, func(i *Index) bool { return likeIndexes(x, i) }) {
+			p.remade = append(p.remade, x.Constraint)
+		}
+	}
+	remade := func(k string) bool { return slices.Contains(p.remade, k) }
+	p.late, p.last = slices.DeleteFunc(slices.Clone(p.late), remade), slices.DeleteFunc(slices.Clone(p.last), remade)
+}
+
+// ownAttachedKey reports the index of a key of p's own that is attached to a
+// plain index of its parent's.
+func (p *tableParts) ownAttachedKey(i *Index) bool {
+	return i.Parent.Name != "" && !p.madeWithParent(i)
 }
 
 // addPartitionIndexes records what linkPartitionIndexes needs of the indexes of
@@ -57,7 +90,9 @@ func (b *dbScript) addPartitionIndexes(table int, p *tableParts, made, states ma
 			b.earlyTables = append(b.earlyTables, earlyTable{x.Address(), own.item})
 		}
 		for _, c := range p.indexes {
-			if !p.madeWithParent(c) || !likeIndexes(x, c) {
+			// A key attached above and made by an item of its own is taken
+			// before x only if it is there first.
+			if c == x || !p.madeWithParent(c) && (c.Parent.Name == "" || p.remadeKey(c) == nil) || !likeIndexes(x, c) {
 				continue
 			}
 			own.copied, own.state = c.Address(), -1

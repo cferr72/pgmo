@@ -2747,6 +2747,11 @@ only (`ErrInvalidRequest` for another verb, nothing sent).
   (`earlyTables`). A key attached to one index above and like the copy of
   another comes after what makes the other, unless any other order is against it
   (`linkAttachedKeys`).
+  Where the server could still take one key for another — two such keys alike, or
+  one beside a copy like it in a partition made apart and attached — they and the
+  table's other keys like them have items of their own (`setKeysApart`), each
+  before the index above it is attached to; keys and indexes attached to nothing
+  follow those. `ScriptTable` has no such items.
 - **The comment of a constraint taken from a parent**
   (`scripter_inherited_constraint.go`), a CHECK, a NOT NULL (18) or a
   partition's copy of a foreign key, is an item after every table above and the
