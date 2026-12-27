@@ -868,7 +868,7 @@ func (b *dbScript) addTable(p *tableParts) {
 		}
 		cname := pgsql.QuoteIdent(c.Name)
 		b.part(i, addr, kind, rank, t.Schema, t.Name, c.Name, string(kind)+" "+cname+" on "+qrel,
-			statements(addConstraint(t, rel, c), o.comment("CONSTRAINT "+cname+" ON "+rel, c.Comment)))
+			statements(append(sc.addSeparate(p, rel, c), o.comment("CONSTRAINT "+cname+" ON "+rel, c.Comment))...))
 		line.added = append(line.added, addedConstraint{c, len(b.g.items) - 1})
 	}
 	b.addInheritedComments(i, t.Schema, t.Name, rel, comments)

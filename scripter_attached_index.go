@@ -349,10 +349,10 @@ func indexLabel(i *Index) string {
 	return "idx"
 }
 
-// lateKeys are the names of p's own keys that the server may give an index made
-// with its parent's: CREATE TABLE … PARTITION OF makes that one first, and would
-// fail on the key. ALTER TABLE adds them after it, their names freed
-// (freeKeyName).
+// lateKeys are the names of p's own keys and CHECK constraints that the server
+// may give an index made with its parent's: CREATE TABLE … PARTITION OF makes
+// that one first, and would fail on the key. ALTER TABLE adds them after it,
+// their names freed (freeKeyName).
 func (p *tableParts) lateKeys() []string {
 	if !p.table.IsPartition {
 		return nil
@@ -363,7 +363,30 @@ func (p *tableParts) lateKeys() []string {
 			late = append(late, x.Constraint)
 		}
 	}
+	for _, c := range p.constraints {
+		if c.Kind == ConstraintCheck && inlineConstraint(c) && p.takesKeyName(c) {
+			late = append(late, c.Name)
+		}
+	}
 	return late
+}
+
+// takesKeyName reports that the server may give the name of c, a constraint of
+// p's table that is not a key, to a key made with p's parent's. A plain index is
+// no constraint, and shares its name with one.
+func (p *tableParts) takesKeyName(c *Constraint) bool {
+	return p.table.IsPartition && p.givesName(c.Name) && !strings.HasSuffix(strings.TrimRight(c.Name, "0123456789"), "_idx")
+}
+
+// addSeparate are the statements adding c, a constraint that follows the CREATE
+// of p's table, rel in the script, its name freed where the server may have
+// given it to a key made with p's parent's.
+func (sc *Scripter) addSeparate(p *tableParts, rel string, c *Constraint) []string {
+	add := addConstraint(p.table, rel, c)
+	if !p.takesKeyName(c) {
+		return []string{add}
+	}
+	return []string{freeKeyName(rel, sc.opts.name(p.table.Schema, c.Name)), add}
 }
 
 // lastKeys are the names of p's own keys like an index attached to one of its

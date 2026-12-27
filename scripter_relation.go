@@ -564,7 +564,7 @@ func (sc *Scripter) tableTail(p *tableParts, name string) []string {
 	var stmts []string
 	for _, c := range p.constraints {
 		if separateConstraint(c) {
-			stmts = append(stmts, addConstraint(t, name, c))
+			stmts = append(stmts, sc.addSeparate(p, name, c)...)
 		}
 	}
 	seqName := o.identitySequenceName(t.Persistence == PersistenceTemporary)
