@@ -2746,6 +2746,9 @@ only (`ErrInvalidRequest` for another verb, nothing sent).
   view, follows the items renaming that partition's indexes. Such an edge is of
   the order alone (`orderGraph.follow`): the relation is scripted though the
   partition is not.
+  A partition's index that has the server's name, and nothing else of its own,
+  has no item, unless one that is renamed may be given that name first: then an
+  item gives it back (`addDefaultNames`).
 - **A partition's own index like its copy of one above**
   (`scripter_partition_index.go`, `linkPartitionIndexes`) follows what makes the
   copy and gives it its name: CREATE INDEX on the partitioned table would take
