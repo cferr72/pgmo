@@ -85,7 +85,7 @@ func Connect(ctx context.Context, opts ConnectionOptions, sopts ...ServerOption)
 	if err != nil {
 		return nil, fmt.Errorf("pgmo: connect: %w", err)
 	}
-	cfg, err := opts.poolConfig()
+	cfg, err := so.poolConfig(opts)
 	if err != nil {
 		return nil, err
 	}
@@ -94,7 +94,7 @@ func Connect(ctx context.Context, opts ConnectionOptions, sopts ...ServerOption)
 	if pge, ok := errors.AsType[*pgconn.PgError](err); ok && pge.Code == "28P01" {
 		if p := scram.Normalize(password); p != password {
 			opts.Password = p
-			if cfg, err := opts.poolConfig(); err == nil {
+			if cfg, err := so.poolConfig(opts); err == nil {
 				if s, err := connect(ctx, opts, cfg, so); err == nil {
 					return s, nil
 				}
@@ -117,7 +117,7 @@ func connect(ctx context.Context, opts ConnectionOptions, cfg *pgxpool.Config, s
 		if err != nil {
 			return nil, err
 		}
-		if cfg, err = pinned.poolConfig(); err != nil {
+		if cfg, err = so.poolConfig(pinned); err != nil {
 			return nil, err
 		}
 	}
@@ -162,6 +162,9 @@ func NewServer(ctx context.Context, q Querier, opts ...ServerOption) (*Server, e
 	so, err := applyServerOptions(opts)
 	if err != nil {
 		return nil, fmt.Errorf("pgmo: new server: %w", err)
+	}
+	if so.configure != nil {
+		return nil, invalidf("pgmo: new server: WithPoolConfig is Connect's; configure the pool before opening it")
 	}
 	s, err := newServer(ctx, q, so)
 	if err != nil {

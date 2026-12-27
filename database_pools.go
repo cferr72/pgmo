@@ -54,7 +54,8 @@ type serverOptions struct {
 	maxPools    int
 	maxConns    int
 	opener      DatabaseOpener
-	invalidOpts []string // refusals found while applying, reported by the constructor
+	configure   func(*pgxpool.Config) // WithPoolConfig's; nil for none
+	invalidOpts []string              // refusals found while applying, reported by the constructor
 }
 
 // WithMaxDatabasePools sets how many other databases' Queriers the Server
@@ -95,6 +96,38 @@ func WithDatabaseOpener(open DatabaseOpener) ServerOption {
 		}
 		o.opener = open
 	}
+}
+
+// WithPoolConfig has Connect pass every pgxpool.Config it builds from its
+// ConnectionOptions to configure before opening it: the Server's own pool's,
+// each other database's, and OpenSession's (whose ConnConfig, BeforeConnect
+// and AfterConnect are used). It is for what ConnectionOptions has no field
+// for — a DialFunc and LookupFunc through a tunnel, a tracer, a PrepareConn —
+// where a pool given to NewServer would lose what Connect does itself: the
+// second try of a password as SASLprep prepares it, the choice among several
+// hosts, and options resolved again per database.
+//
+// configure is called once per configuration, each a fresh one it may change,
+// and can be called from several goroutines at once. It must leave the host,
+// port, database, user and password as they are; a BeforeConnect may supply
+// a password. NewServer refuses the option, as its pool is already open.
+func WithPoolConfig(configure func(*pgxpool.Config)) ServerOption {
+	return func(o *serverOptions) {
+		if configure == nil {
+			o.invalidOpts = append(o.invalidOpts, "WithPoolConfig(nil)")
+			return
+		}
+		o.configure = configure
+	}
+}
+
+// poolConfig is co's configuration, passed through WithPoolConfig's func.
+func (o serverOptions) poolConfig(co ConnectionOptions) (*pgxpool.Config, error) {
+	cfg, err := co.poolConfig()
+	if err == nil && o.configure != nil {
+		o.configure(cfg)
+	}
+	return cfg, err
 }
 
 // applyServerOptions applies opts over the defaults; its error is a
@@ -347,7 +380,7 @@ func (s *Server) serverConfig(name, op string) (*pgxpool.Config, error) {
 		if err != nil {
 			return nil, err
 		}
-		return o.poolConfig()
+		return s.opts.poolConfig(o)
 	case s.Pool() != nil:
 		cfg := s.Pool().Config() // a copy
 		cfg.ConnConfig.Database = name
