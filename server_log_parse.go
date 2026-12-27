@@ -441,6 +441,7 @@ type linePrefix struct {
 var prefixEscapes = map[byte]string{
 	'a': `(.*?)`, 'u': `(.*?)`, 'd': `(.*?)`, 'b': `(.*?)`, 'i': `(.*?)`,
 	'r': `(.*?)`, 'h': `(.*?)`,
+	'L': `(.*?)`, // the local address (18+), which no field holds
 	'p': `(\d*)`, 'P': `(\d*)`, 'l': `(\d*)`, 'x': `(\d*)`,
 	'v': `([\d/-]*)`, 'Q': `(-?\d*)`, 'e': `([0-9A-Z]{5})`,
 	'c': `([0-9a-f]*\.?[0-9a-f]*)`,

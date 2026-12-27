@@ -212,6 +212,15 @@ func TestParseLinePrefixes(t *testing.T) {
 				Severity: "FATAL", Message: "y"}},
 		{"%m [%p] %q%u@%d ", "2026-11-29 10:00:00.000 UTC [7] LOG:  checkpoint starting: time",
 			pgmo.LogEntry{Time: time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC), PID: 7, Severity: "LOG", Message: "checkpoint starting: time"}},
+		// %L (18+): read past, for a session, a process without one, and
+		// padded; an older server writes nothing for it.
+		{"%m [%p] %L %q%u@%d ", "2026-11-29 10:00:00.000 UTC [7] 172.17.0.7 bob@app ERROR:  division by zero",
+			pgmo.LogEntry{Time: time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC), PID: 7, User: "bob", Database: "app",
+				Severity: "ERROR", Message: "division by zero"}},
+		{"%m [%p] %L %q%u@%d ", "2026-11-29 10:00:00.000 UTC [7] [none] LOG:  checkpoint starting: time",
+			pgmo.LogEntry{Time: time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC), PID: 7, Severity: "LOG", Message: "checkpoint starting: time"}},
+		{"%-10L|%h ", "[local]   |[local] LOG:  padded", pgmo.LogEntry{RemoteHost: "[local]", Severity: "LOG", Message: "padded"}},
+		{"[%p] %L ", "[7]  LOG:  before 18", pgmo.LogEntry{PID: 7, Severity: "LOG", Message: "before 18"}},
 		{"", "PANIC:  no prefix at all", pgmo.LogEntry{Severity: "PANIC", Message: "no prefix at all"}},
 		{"%m ", "sh: 1: archive_command: not found", pgmo.LogEntry{Message: "sh: 1: archive_command: not found"}},
 	} {
