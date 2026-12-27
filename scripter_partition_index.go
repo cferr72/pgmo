@@ -12,7 +12,8 @@ import "slices"
 // So does making anew the indexes of a partitioned partition (remakeAttached).
 // An index of the partition's own follows both; one of a key, written in
 // CREATE TABLE, takes the whole table after them, whose copy is then made with
-// it, before the key.
+// it, before the key; but one like an index of the same table made anew has an
+// item of its own (remadeKeys).
 
 // ownIndex is a partition's own index like copied, one made with its parent's.
 type ownIndex struct {
@@ -32,8 +33,8 @@ type earlyTable struct {
 
 // addPartitionIndexes records what linkPartitionIndexes needs of the indexes of
 // p's table, which is the item table. made is, by OID, the item making each
-// plain index of its own, and states the one restating each made with its
-// parent's.
+// index of its own that the table's does not, and states the one restating each
+// made with its parent's.
 func (b *dbScript) addPartitionIndexes(table int, p *tableParts, made, states map[OID]int) {
 	if !p.table.IsPartition {
 		return
@@ -46,7 +47,7 @@ func (b *dbScript) addPartitionIndexes(table int, p *tableParts, made, states ma
 			continue
 		}
 		own := ownIndex{table: p.table.QualifiedName(), item: table}
-		if x.Constraint == "" {
+		if x.Constraint == "" || p.remadeKey(x) != nil {
 			i, ok := made[x.OID]
 			if !ok {
 				continue
