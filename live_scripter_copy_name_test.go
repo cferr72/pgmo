@@ -97,3 +97,18 @@ func TestLiveScriptCopyNames(t *testing.T) {
 		t.Errorf("got  %q\nwant %q\n%s", got, want, r)
 	}
 }
+
+// TestLiveScriptTableCopyNames: a partition's script gives its index the name it
+// has where the server may give that first to another of the partition's, on an
+// expression.
+func TestLiveScriptTableCopyNames(t *testing.T) {
+	l := newLiveScripter(t)
+	l.exec(l.conn, `CREATE SCHEMA s`,
+		`CREATE TABLE s.k (a integer, expr integer) PARTITION BY LIST (a)`,
+		`CREATE INDEX k1i ON s.k ((a + 1))`,
+		`CREATE INDEX k2i ON s.k (expr)`,
+		`CREATE TABLE s.k1 PARTITION OF s.k FOR VALUES IN (1)`,
+		`ALTER INDEX s.k1_expr_idx RENAME TO ownk`,
+		`ALTER INDEX s.k1_expr_idx1 RENAME TO k1_expr_idx`)
+	l.checkPartitionScripts("k1")
+}

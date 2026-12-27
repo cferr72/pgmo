@@ -2714,7 +2714,8 @@ only (`ErrInvalidRequest` for another verb, nothing sent).
   statistics targets, comments, replica identity, CLUSTER ON — is an item
   (`indexStates`) after what makes the topmost index, and before the partition's
   own indexes, whose names it may have until then; nothing for one as the
-  server makes it, its default name (`defaultIndexName`) included. The item
+  server makes it, its default name (`defaultIndexName`) included, unless
+  another of the partition's may take that first (`hasDefaultName`). The item
   opens with a DO block (`renameAttached`) that finds the index by the topmost
   one's name (`Index.Root`) and gives it its own, swapping with an index the
   server gave that name; plain statements follow. `ScriptTable` writes the same.

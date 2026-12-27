@@ -300,11 +300,18 @@ func (sc *Scripter) attachedIndexStatements(p *tableParts, i *Index, rel string)
 }
 
 // hasDefaultName reports that i has the name the server gives it when it makes
-// it: its default one, which no other index of the table could take first.
+// it: its default one, which no other index of the table could take first, nor
+// one made with its parent's whose own default name is not certain.
 func (p *tableParts) hasDefaultName(i *Index) bool {
-	def := defaultIndexName(p.table.Name, i)
+	t := p.table
+	def := defaultIndexName(t.Name, i)
 	return def == i.Name && !slices.ContainsFunc(p.indexes, func(x *Index) bool {
-		return x != i && defaultIndexName(p.table.Name, x) == def
+		if x == i {
+			return false
+		}
+		other := defaultIndexName(t.Name, x)
+		return other == def ||
+			other == "" && p.madeWithParent(x) && copyName{t.Schema, t.Name, other, indexLabel(x)}.takes(def)
 	})
 }
 
