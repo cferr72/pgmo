@@ -3480,6 +3480,8 @@ is pgx's binary one. pgmotest's fake has no pgx session: the COPY itself is
   bytea hex for bytea, floats checked whole for integer columns (pgx would
   truncate 3.5 to 3), also behind a pointer or a Valuer and in arrays and
   ranges (`wholeCodec`), and NaN/±Infinity spelled for float and numeric,
+  floats for money in plain decimals (it takes no exponent; NaN/±Infinity
+  refused; the text is read by the session's `lc_monetary`),
   pgx's text encoders for the types it knows (arrays, json, uuid, dates
   and times with BC and zones, intervals, range-checked int2/int4), plain
   text (ints, bools, RFC 3339, `driver.Valuer`, `fmt.Stringer`) for the rest;
@@ -3564,6 +3566,10 @@ same columns on 15–18, and `has_parameter_privilege` is 15+.
   `Server.ReloadConfiguration` → `(bool, error)` (`pg_reload_conf()`
   through `signalBackend`, as `RotateLogFile`). Nothing is mirrored onto
   a `Setting`: `ALTER SYSTEM` changes the file, not the value in effect.
+- **`Setting.SetLocal(ctx, values...)`** (`SET LOCAL`) sets a parameter for
+  the transaction `ctx` carries, and is refused with `ErrInvalidRequest`
+  outside `InTransaction`, where the server only warns and sets nothing. For
+  a statement whose text a setting decides, such as a COPY of `money`.
 - **A reload is not applied when `pg_reload_conf()` returns**: it signals
   the postmaster, which reads the files and then signals every session; each
   takes it before its next command. A read right after can still see the old

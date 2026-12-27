@@ -537,7 +537,10 @@ func scriptChanges(s *pgmo.Server) map[string]scriptChange {
 		"Server.AlterSystemResetAll": {nil, func(ctx context.Context) error { return s.AlterSystemResetAll(ctx) }},
 		"Setting.AlterSystemSet":     {setting, func(ctx context.Context) error { return setting.AlterSystemSet(ctx, "64MB") }},
 		"Setting.AlterSystemReset":   {setting, func(ctx context.Context) error { return setting.AlterSystemReset(ctx) }},
-		"Server.ApplyPrivileges":     {nil, func(ctx context.Context) error { return s.ApplyPrivileges(ctx, db.Securable(), grant) }},
+		"Setting.SetLocal": {setting, func(ctx context.Context) error {
+			return s.InTransaction(ctx, func(ctx context.Context) error { return setting.SetLocal(ctx, "64MB") })
+		}},
+		"Server.ApplyPrivileges": {nil, func(ctx context.Context) error { return s.ApplyPrivileges(ctx, db.Securable(), grant) }},
 		"Server.CreateDatabase": {nil, func(ctx context.Context) error {
 			h, err := s.CreateDatabase(ctx, pgmo.CreateDatabaseRequest{Name: "new"})
 			return created(h, err, "new")

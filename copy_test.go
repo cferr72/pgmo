@@ -34,6 +34,7 @@ func TestCopyColumnText(t *testing.T) {
 		integer  = col(pgtype.Int4OID, "integer")
 		smallint = col(pgtype.Int2OID, "smallint")
 		numeric  = col(pgtype.NumericOID, "numeric")
+		money    = col(790, "money")
 		float8   = col(pgtype.Float8OID, "double precision")
 		text     = col(pgtype.TextOID, "text")
 		varchar  = col(pgtype.VarcharOID, "character varying(5)")
@@ -63,6 +64,11 @@ func TestCopyColumnText(t *testing.T) {
 		{numeric, 1e21, "1000000000000000000000"},
 		{numeric, math.NaN(), "NaN"},
 		{numeric, math.Inf(-1), "-Infinity"},
+		{money, 1000000.0, "1000000"},
+		{money, float32(2500000), "2500000"},
+		{money, 0.00001, "0.00001"},
+		{money, -1234.5, "-1234.5"},
+		{money, valuer{1000000.0}, "1000000"},
 		{float8, 1e300, "1e+300"},
 		{float8, math.Inf(1), "Infinity"},
 		{float8, float32(0.1), "0.1"},
@@ -108,6 +114,9 @@ func TestCopyColumnText(t *testing.T) {
 	}{
 		{integer, 3.5, "3.5 has a fraction"},
 		{integer, math.NaN(), "NaN has a fraction or is not finite"},
+		{money, math.NaN(), "NaN is not finite"},
+		{money, math.Inf(1), "Infinity is not finite"},
+		{money, float32(math.Inf(-1)), "-Infinity is not finite"},
 		{smallint, 70000, "greater than maximum value for int2"},
 		{text, "a\x00b", "NUL byte"},
 		{text, "a\xffb", "not valid UTF-8"},
