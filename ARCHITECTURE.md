@@ -2724,7 +2724,9 @@ only (`ErrInvalidRequest` for another verb, nothing sent).
   differs. The server refuses storage parameters on a partitioned index once
   made, so a partitioned partition with its own gets a DO block first
   (`remakeAttached`, `dbScript.remakes`): DETACH, its indexes made anew, ATTACH,
-  before the items of the partitions below (`linkAttached`).
+  before the items of the partitions below (`linkAttached`). A key of its own
+  like one of those (`tableParts.remade`) would be attached in its place: it is
+  added after them, by an item of its own.
 - **A relation named as the server names a partition's index**
   (`scripter_copy_name.go`, `linkCopyNames`), another table's index or key, an
   identity sequence, a table or a view, a materialized view's index with the

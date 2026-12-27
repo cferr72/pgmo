@@ -42,8 +42,9 @@ func (c copyName) takes(name string) bool {
 }
 
 // addNames records what linkCopyNames needs of p's table, which is the item
-// table. states is, by OID, the item renaming each index made with its parent's.
-func (b *dbScript) addNames(table int, p *tableParts, states map[OID]int) {
+// table. made is, by OID, the item making each index of its own that the table's
+// does not, and states the one renaming each made with its parent's.
+func (b *dbScript) addNames(table int, p *tableParts, made, states map[OID]int) {
 	t := p.table
 	var items []int
 	for _, x := range p.indexes {
@@ -51,7 +52,11 @@ func (b *dbScript) addNames(table int, p *tableParts, states map[OID]int) {
 			items = append(items, i)
 			b.copyNames = append(b.copyNames, copyName{t.Schema, t.Name, defaultIndexName(t.Name, x), indexLabel(x)})
 		} else if x.Constraint != "" && !p.madeWithParent(x) {
-			b.named = append(b.named, namedRelation{t.Schema, x.Name, table})
+			maker := table
+			if p.remadeKey(x) != nil {
+				maker = made[x.OID]
+			}
+			b.named = append(b.named, namedRelation{t.Schema, x.Name, maker})
 		}
 	}
 	if len(items) > 0 {

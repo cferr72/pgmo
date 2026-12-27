@@ -825,7 +825,13 @@ func (b *dbScript) addTable(p *tableParts) {
 	made, _ := ti.own().made()
 	comments := inheritedComments(made.columns, made.constraints)
 	bare := *p
-	bare.constraints = withoutComments(p.constraints, comments)
+	elsewhere := slices.Clone(comments)
+	for _, x := range p.indexes {
+		if c := p.remadeKey(x); c != nil {
+			elsewhere = append(elsewhere, c) // its item's to write
+		}
+	}
+	bare.constraints = withoutComments(p.constraints, elsewhere)
 	ti.parts = &bare
 	it := item(ScriptedTable, rankTable, t.Schema, t.Name, t.Name, "table "+qrel, func() (string, error) {
 		return sc.tableScript(ti.own())
@@ -888,7 +894,13 @@ func (b *dbScript) addTable(p *tableParts) {
 				})
 			continue
 		}
-		stmts := sc.indexStatements([]*Index{x}, rel, t.Kind == RelationPartitionedTable)
+		at := x.Address()
+		var stmts []string
+		if c := p.remadeKey(x); c != nil {
+			at = c.Address()
+			stmts = append(stmts, addConstraint(t, rel, c), o.comment("CONSTRAINT "+pgsql.QuoteIdent(c.Name)+" ON "+rel, c.Comment))
+		}
+		stmts = append(stmts, sc.indexStatements([]*Index{x}, rel, t.Kind == RelationPartitionedTable)...)
 		stmts = append(stmts, indexStatistics(x, o.name(t.Schema, x.Name))...)
 		if c := o.comment("INDEX "+o.name(t.Schema, x.Name), x.Comment); c != "" {
 			stmts = append(stmts, c)
@@ -896,12 +908,12 @@ func (b *dbScript) addTable(p *tableParts) {
 		if len(stmts) == 0 { // a constraint's, with nothing to add to it
 			continue
 		}
-		b.part(i, x.Address(), ScriptedIndex, rankIndex, t.Schema, t.Name, x.Name,
+		b.part(i, at, ScriptedIndex, rankIndex, t.Schema, t.Name, x.Name,
 			"index "+pgsql.QualifiedName(t.Schema, x.Name), statements(stmts...))
 		makers[x.OID] = len(b.g.items) - 1
 	}
 	b.addPartitionIndexes(i, p, makers, states)
-	b.addNames(i, p, states)
+	b.addNames(i, p, makers, states)
 	b.addStatistics(i, t.Schema, t.Name, p.statistics)
 	for _, r := range p.rules {
 		rname := pgsql.QuoteIdent(r.Name)
