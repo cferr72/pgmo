@@ -2732,7 +2732,9 @@ only (`ErrInvalidRequest` for another verb, nothing sent).
   differs. The server refuses storage parameters on a partitioned index once
   made, so a partitioned partition with its own gets a DO block first
   (`remakeAttached`, `dbScript.remakes`): DETACH, its indexes made anew, ATTACH,
-  before the items of the partitions below (`linkAttached`). A key of its own
+  before the items of the partitions below (`linkAttached`). An exclusion
+  constraint is only dropped there where the server attaches none
+  (`attachesExclusions`) and makes its own. A key of its own
   like one of those (`tableParts.remade`) would be attached in its place: it is
   added after them, by an item of its own, which a plain index above that the key
   is attached to follows.

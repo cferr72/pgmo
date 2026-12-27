@@ -107,6 +107,48 @@ func TestLiveScriptRemadePartitionAttachedKeys(t *testing.T) {
 	}
 }
 
+// TestLiveScriptRemadePartitionExclusions: so does such a partition with
+// exclusion constraints, which a server before 17.11 and 18.5 attaches none of:
+// it makes the parent's again, beside one made anew.
+func TestLiveScriptRemadePartitionExclusions(t *testing.T) {
+	l := newLiveScripter(t)
+	if !atLeast(int(l.s.Version()), PostgreSQL17) {
+		t.Skip("exclusion constraints on partitioned tables need PostgreSQL 17")
+	}
+	l.exec(l.conn,
+		`CREATE SCHEMA s`,
+		`CREATE TABLE s.y (a integer NOT NULL, CONSTRAINT yk UNIQUE (a), CONSTRAINT ye EXCLUDE USING btree (a WITH =),
+			CONSTRAINT ye2 EXCLUDE USING btree (a WITH =) DEFERRABLE) PARTITION BY LIST (a)`,
+		`CREATE TABLE s.y1 (a integer NOT NULL, CONSTRAINT y1c UNIQUE (a) WITH (fillfactor = 50)) PARTITION BY LIST (a)`,
+		`ALTER TABLE s.y ATTACH PARTITION s.y1 FOR VALUES IN (1, 2)`,
+		`ALTER TABLE s.y1 RENAME CONSTRAINT y1_a_excl TO copied`,
+		`COMMENT ON CONSTRAINT copied ON s.y1 IS 'the copy'`,
+		// One of its own, under the server's name for the copy.
+		`ALTER TABLE s.y1 ADD CONSTRAINT y1_a_excl EXCLUDE USING btree (a WITH =)`)
+	want := l.keyState()
+	o := DefaultScriptOptions()
+	o.Verb = ScriptDropAndCreate
+	script, err := NewScripter(l.s.DatabaseRef(l.db), o).ScriptTable(l.ctx, "s", "y1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	l.exec(l.conn, script)
+	if got := l.keyState(); !slices.Equal(got, want) {
+		t.Errorf("table:\ngot  %q\nwant %q\n%s", got, want, script)
+	}
+	l.exec(l.conn, `CREATE TABLE s.y11 PARTITION OF s.y1 FOR VALUES IN (1)`)
+	want = l.keyState()
+	r := l.scriptDatabase(DefaultScriptOptions(), ObjectScriptOptions{})
+	if len(r.Warnings) > 0 {
+		t.Errorf("warnings %q", r.Warnings)
+	}
+	l.recreate()
+	l.exec(l.conn, r.String())
+	if got := l.keyState(); !slices.Equal(got, want) {
+		t.Errorf("database:\ngot  %q\nwant %q\n%s", got, want, r)
+	}
+}
+
 // keyState describes the indexes and columns of the tables in the schema s.
 func (l *liveScripter) keyState() []string {
 	l.t.Helper()
@@ -117,7 +159,7 @@ func (l *liveScripter) keyState() []string {
 		FROM pg_catalog.pg_index i
 		JOIN pg_catalog.pg_class r ON r.oid = i.indrelid
 		LEFT JOIN pg_catalog.pg_inherits h ON h.inhrelid = i.indexrelid
-		LEFT JOIN pg_catalog.pg_constraint c ON c.conindid = i.indexrelid AND c.contype IN ('p', 'u')
+		LEFT JOIN pg_catalog.pg_constraint c ON c.conindid = i.indexrelid AND c.contype IN ('p', 'u', 'x')
 		WHERE r.relnamespace = 's'::pg_catalog.regnamespace
 		UNION ALL
 		SELECT pg_catalog.format('%s.%s %s %s', a.attrelid::pg_catalog.regclass, a.attname, a.attnum, a.attnotnull) COLLATE "C"
