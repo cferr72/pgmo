@@ -34,6 +34,9 @@ type fakeServer struct {
 	// sends everything up to ReadyForQuery and reports true, or reports
 	// false to leave the query to the default.
 	respond func(be *pgproto3.Backend, query string) bool
+	// responded, when set, runs once respond's answer has been flushed: be is
+	// then free to write to from elsewhere until the session's next query.
+	responded func(be *pgproto3.Backend, query string)
 
 	// The query "sleep" runs until a cancel request names its session
 	// (each session has its own process ID and key), then fails with
@@ -141,7 +144,7 @@ func (f *fakeServer) serve(c net.Conn) {
 		case *pgproto3.Query:
 			f.mu.Lock()
 			f.queries = append(f.queries, m.String)
-			respond := f.respond
+			respond, responded := f.respond, f.responded
 			f.mu.Unlock()
 			if m.String == "sleep" {
 				if !f.sleep(be, pid) {
@@ -153,6 +156,9 @@ func (f *fakeServer) serve(c net.Conn) {
 				be.Send(&pgproto3.ReadyForQuery{TxStatus: 'I'})
 				if be.Flush() != nil {
 					return
+				}
+				if responded != nil {
+					responded(be, m.String)
 				}
 				continue
 			}

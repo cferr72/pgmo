@@ -485,23 +485,21 @@ scripter (P5.1) writes a note for a member, never the member's DDL;
 - **Statistics objects** have no family of their own and publications and subscriptions no writes
   yet; extension members of those kinds are named by `Extension.Members`
   alone.
-- **Writes:** tablespaces only (P4.13.3); collations, text search
-  objects, languages, casts and operators are scripted by P5 from these
-  reads and not written.
+- **Writes (P4.13.5)** leave out `ALTER OPERATOR … SET` of `COMMUTATOR`,
+  `NEGATOR`, `HASHES`, `MERGES` (17+), `ALTER TEXT SEARCH CONFIGURATION … ALTER
+  MAPPING FOR … REPLACE` and `ADD MAPPING … IF NOT EXISTS`. `CreateCast` and
+  `CreateOperator` return the handle, not the read object: their by-name reads
+  take type OIDs, which the type names as written do not give.
 
 ## Foreign data: what P4.12 left
 
-- **Few writes.** A wrapper's and a server's DROP and RENAME, a user
-  mapping's DROP, and a foreign table's DROP, RENAME and SET SCHEMA are
-  written (`foreign_data_write.go`, for pgMS's Delete/Rename/Move, P8.7a);
-  CREATE/ALTER of wrappers, servers, user mappings and foreign tables, and
-  `IMPORT FOREIGN SCHEMA`, are not yet — add them when pgMS's dialogs need
-  them.
-  A foreign table's columns and constraints are altered through
-  `TableRef` (ALTER TABLE takes a foreign table for them). A user mapping's
-  `OPTIONS (password …)` is a secret written in the mapping's database
-  (§ Script mode: `execInSecret`), and sent as cleartext — say so in that
-  write's doc.
+- **A user mapping's password goes in the clear** (`execInSecret`): the
+  wrapper presents it, so there is no verifier to send. `IsSecretOption` goes
+  by the option's name (ending `password`), as PostgreSQL does not say which
+  are secret: a wrapper keeping a token under another name shows it in a
+  script.
+- **Not written:** `ALTER FOREIGN TABLE … INHERIT`/`NO INHERIT` and a foreign
+  partition's `ATTACH`/`DETACH` (as § Object writes'), `IF NOT EXISTS`.
 - **`OptionsHidden` restates `pg_user_mappings`' condition** (identical on
   15–18). A release changing the view must change the restatement;
   `TestLiveForeignData` fails on the difference for the four roles it
@@ -566,8 +564,8 @@ scripter (P5.1) writes a note for a member, never the member's DDL;
     (…)`, base and shell types (an extension's).
   - sequences: `SET LOGGED/UNLOGGED`, `NO MINVALUE`/`NO MAXVALUE` (nil leaves
     a value as it is; there is no way to ask for the type's bound again).
-  - the families with reads and no writes: collations, text search
-    objects, languages, casts, operators, foreign data (P4.12).
+  - the families with reads and no writes: operator classes and families,
+    conversions, transforms, access methods.
 - **An overloaded routine's create returns its handle**, not the read
   object (`unlessAmbiguous`): matching the request's type text to
   `ArgumentTypeNames` would need the server's resolution of each type name

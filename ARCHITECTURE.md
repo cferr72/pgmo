@@ -335,6 +335,25 @@ failing `AfterConnect` closes the session; `ErrUnsupported` over a
 `RAISE EXCEPTION` (codes `00000`/`01000`, `DETAIL`, `HINT`, `Where`), the
 pool's notices not reaching the handler — green on pg15–pg18.
 
+**`Server.OpenListener(ctx, database, handler)`** (`listener.go`) is a session
+that only listens. Nothing reads an idle `OpenSession`, so its notifications
+wait for its next statement; a `Listener`'s goroutine owns its session and reads
+it all the time, breaking off to run `Listen` and `Unlisten` (several channels
+in one message, so all or none). It ends with `Close`, with the Server's (unlike
+an `OpenSession`), or when the connection is lost: `Done`, then `Err`.
+
+- **The wait is broken off by a read deadline, not a context.** Under
+  `UseCancelRequests` a context ending sends a cancel request and waits for the
+  statement's answer; an idle session has none, so the wait would last
+  `cancelFallback` and take the session with it. pgconn keeps a session whose
+  read timed out, and what it had read of a message.
+- A channel name is exact, and one over 63 bytes is refused: LISTEN would cut it
+  with a notice and listen to another channel.
+
+Tests: `listener_test.go` (arrival while idle, a change while waiting with no
+cancel request and well under `cancelFallback`, refusals, each way to end);
+`TestLiveListener` on pg15 and pg19.
+
 ### Cancel
 
 Landed P2.2.7 (`cancel.go`). A statement's context ending while the server
@@ -1404,6 +1423,30 @@ handle, so it works on a `…Ref` as on a read object.
 | Extension | `Database.CreateExtension(CreateExtensionRequest{Name, Schema, Version, Cascade})` | `Update(version)`, `SetSchema`, `Drop`, `SetComment` |
 | Tablespace | `Server.CreateTablespace(CreateTablespaceRequest{Name, Owner, Location, Options})` | `Drop`, `Rename`, `SetOwner`, `SetOptions`, `ResetOptions`, `SetComment` |
 | Database, role | — | `Database.SetComment`, `Role.SetComment` |
+| Foreign data wrapper | `Database.CreateForeignDataWrapper` | `Alter(ForeignDataWrapperChanges)`, `Drop`, `Rename`, `SetOwner`, `SetComment` |
+| Foreign server | `Database.CreateForeignServer` | `Alter(ForeignServerChanges)`, `ImportSchema` (IMPORT FOREIGN SCHEMA), `Drop`, `Rename`, `SetOwner`, `SetComment` |
+| User mapping | `Database.CreateUserMapping` | `AlterOptions`, `Drop` |
+| Foreign table | `Database.CreateForeignTable` (`ColumnSpec.FDWOptions` per column) | `AlterOptions`, `AlterColumnOptions`, `Drop`, `Rename`, `SetSchema`, `SetOwner`, `SetComment` |
+| Collation | `Database.CreateCollation` (a locale, or `From`) | `RefreshVersion`, `Drop`, `Rename`, `SetSchema`, `SetOwner`, `SetComment` |
+| Language | `Database.CreateLanguage` | `Drop`, `Rename`, `SetOwner`, `SetComment` |
+| Cast | `Database.CreateCast` | `Drop`, `SetComment` |
+| Operator | `Database.CreateOperator` | `Alter(OperatorChanges)`, `Drop`, `SetSchema`, `SetOwner`, `SetComment` |
+| Text search | `Database.CreateTextSearchParser`, `…Template`, `…Dictionary`, `…Configuration` | `Drop`, `Rename`, `SetSchema`, `SetComment`; `SetOwner` on the last two; a dictionary's `AlterOptions`; a configuration's `AddMapping`, `AlterMapping`, `ReplaceDictionary`, `DropMapping` |
+
+The rows from foreign data wrapper on landed as P4.13.5 (`foreign_data_write.go`,
+`collation_write.go`, `language_write.go`, `cast_write.go`,
+`operator_write.go`, `text_search_write.go`):
+
+- **`OptionChanges{Add, Set, Drop}`** is ALTER … OPTIONS, one statement: the
+  server refuses an ADD of an option there is (42710) and a SET or DROP of one
+  there is not (42704), so the caller says which. An option named twice or
+  holding `=` is refused here.
+- **A user mapping's secret** (`IsSecretOption`) goes through `execInSecret`:
+  sent as it is, captured and observed as `PasswordPlaceholder`.
+- **An operator's name is written unquoted**, so `checkOperatorName` refuses
+  any but operator characters.
+- Tests: `script_catalog_write_test.go` (statements), `catalog_write_test.go`
+  (refusals, mirroring, secrets), `TestLiveCatalogWrites` on pg15–pg19.
 
 - **Where each runs.** A schema-scoped object's statement goes through
   `Database.exec` → `execIn(d.Name)`: the database's own pool, or inside
@@ -2130,8 +2173,8 @@ fixture gave two neighbours one comment), 1 equivalent (an empty
 
 ### Tablespaces, collations, text search, languages, casts, operators
 
-Landed P4.11 (reads only: of these, P4.13.3 writes tablespaces alone; the
-rest are scripted by P5 from what is read here). Six families, nine types,
+Landed P4.11 (reads; P4.13.3 writes tablespaces, P4.13.5 the rest: § Object
+writes). Six families, nine types,
 each as the earlier families: a listing taking an `ObjectFilter` pushed
 into its query, an exact by-name read (`ErrNotFound`), a lookup-free
 `Ref`, `Origin` on every type, every row the same for every role (none of
@@ -2251,7 +2294,7 @@ schema. 32 mutations, all caught offline.
 
 ### Foreign data: wrappers, servers, user mappings, foreign tables (`foreign_data.go`, `foreign_table.go`)
 
-Landed P4.12 (reads; writes are P4.13, scripting P5). SQL/MED objects are
+Landed P4.12 (reads; the writes are P4.13.5, § Object writes; scripting P5). SQL/MED objects are
 a database's, read through its own pool; wrappers, servers and user
 mappings have no schema. Four families, each as the earlier ones: a
 listing taking an `ObjectFilter` pushed into its query, an exact by-name
@@ -2941,6 +2984,21 @@ Landed P6.1. gosmo's `ActiveSessions`/`SessionByID`/`KillSession` and
   sessions queued on one lock. A wait cycle (before `deadlock_timeout`)
   nothing outside blocks is rooted at its lowest PID (`blockingRoots`); a
   blocker missing from the sessions given is a node with `Session` nil.
+- **`Lock.Blocks(waiter)`** pairs an awaited lock with the held ones it waits
+  for, within one `Locks` read: `SameObject`, and modes that conflict
+  (`lockConflicts`, the server's table). The waiters queued ahead are not
+  holders; `Session.BlockedBy` names both.
+- **`Server.BackendPIDs()`** (`backends.go`) is the processes of the Server's
+  own open connections — its pool's, the other databases', `OpenSession`'s —
+  and sends nothing: `Backends.Track` chains a `pgconn` `AfterConnect` onto each
+  configuration, and a connection counts until its `CleanupDone` closes. The
+  pool given to `NewServer` is not pgmo's to see: `Track` its configuration
+  before opening it and pass `WithBackends`.
+- **`Server.BlockedBackends(ctx, pids)`** is gosmo's `BlockedRequests` for
+  those processes: each one waiting for a lock, for how long (`waitstart`, the
+  server's clock), and one blocker, the first `pg_blocking_pids` names that
+  waits for no lock itself. gosmo selects by client process id, which
+  PostgreSQL does not know; hence the PIDs.
 - **`CancelBackend(ctx, pid)`** and **`TerminateBackend(ctx, pid, wait)`**
   are `SELECT pg_catalog.pg_cancel_backend($1)` /
   `pg_terminate_backend($1, $2)` (wait in whole ms), through `execScan` —
@@ -2954,7 +3012,8 @@ Landed P6.1. gosmo's `ActiveSessions`/`SessionByID`/`KillSession` and
 Tests: `activity_test.go` (pgmotest: every `Session`/`Lock` field from its
 column, NULLs, the scope's `$1`, `Database.Locks` on its own database,
 `ErrNotFound`, `BlockingTree` chains, two heads, multi-blocker, missing
-blocker, cycles, a queue of 500); `script_activity_write_test.go` (the exact statements,
+blocker, cycles, a queue of 500, the whole lock conflict table);
+`backends_test.go` (which connections count, and until when); `script_activity_write_test.go` (the exact statements,
 refusals sending nothing); `TestLiveActivity` (a holder and two waiters on
 one row: both seen blocked, the tree rooted at the holder, the named
 `RowExclusiveLock`, an ungranted lock with `WaitStart`, hidden details and a
@@ -3173,6 +3232,19 @@ file, a plain role refused, a `pg_monitor` member listing and naming the
 current files from 17 only, rotation) — green on pg15 and pg18 scratch
 clusters with the collector on; skipped on the lab clusters, whose collector
 is off (`OPEN-THREADS.md`). `sweepServerLog`.
+
+**Deadlocks** (`server_log_deadlock.go`, gosmo's `deadlock_report.go`).
+PostgreSQL's one record of a deadlock is the log entry of the statement it
+ended. `LogEntry.IsDeadlock` finds it by SQLSTATE 40P01, or by the untranslated
+message where the stderr format has no SQLSTATE; `DecodeDeadlockReport` reads
+its DETAIL: a line per process of the cycle (lock mode, resource, blocker), then
+each one's query, which may run over lines and so ends where the next listed
+process's starts. The resource keeps the server's text, with the relation's and
+database's OIDs taken out of it for `Database.RelationNames`. The victim is the
+entry's PID, or the first process without one. A detail in another
+`lc_messages` or left out (`terse`) is `ErrInvalidRequest`. Tests: over
+`testdata/server_log/deadlock.{log,csv,json}`, three deadlocks pg15 logged in
+all three formats, which read the same.
 
 ### EXPLAIN (`explain.go`, `explain_plan.go`)
 

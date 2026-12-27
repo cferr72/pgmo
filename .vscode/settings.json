@@ -1,0 +1,12 @@
+{
+    "gopls": {
+        // Load the live tests (//go:build livedb) too.
+        "build.buildFlags": ["-tags=livedb"],
+        "ui.diagnostic.analyses": {
+            // False positive here: every object reaches an error through its
+            // unexported back-pointer (Database > Server > databasePool.err),
+            // which the tests clear before comparing.
+            "deepequalerrors": false
+        }
+    }
+}

@@ -55,6 +55,7 @@ type serverOptions struct {
 	maxConns    int
 	opener      DatabaseOpener
 	configure   func(*pgxpool.Config) // WithPoolConfig's; nil for none
+	backends    *Backends             // the connections opened, WithBackends' or the Server's own
 	invalidOpts []string              // refusals found while applying, reported by the constructor
 }
 
@@ -121,13 +122,20 @@ func WithPoolConfig(configure func(*pgxpool.Config)) ServerOption {
 	}
 }
 
-// poolConfig is co's configuration, passed through WithPoolConfig's func.
+// poolConfig is co's configuration, passed through WithPoolConfig's func, its
+// connections recorded in the Server's Backends.
 func (o serverOptions) poolConfig(co ConnectionOptions) (*pgxpool.Config, error) {
 	cfg, err := co.poolConfig()
-	if err == nil && o.configure != nil {
+	if err != nil {
+		return nil, err
+	}
+	if o.configure != nil {
 		o.configure(cfg)
 	}
-	return cfg, err
+	if o.backends != nil {
+		o.backends.Track(&cfg.ConnConfig.Config)
+	}
+	return cfg, nil
 }
 
 // applyServerOptions applies opts over the defaults; its error is a
@@ -143,6 +151,9 @@ func applyServerOptions(opts []ServerOption) (serverOptions, error) {
 	}
 	if len(o.invalidOpts) > 0 {
 		return o, invalidf("%s", o.invalidOpts[0])
+	}
+	if o.backends == nil {
+		o.backends = &Backends{}
 	}
 	return o, nil
 }
@@ -384,6 +395,9 @@ func (s *Server) serverConfig(name, op string) (*pgxpool.Config, error) {
 	case s.Pool() != nil:
 		cfg := s.Pool().Config() // a copy
 		cfg.ConnConfig.Database = name
+		if s.opts.backends != nil {
+			s.opts.backends.Track(&cfg.ConnConfig.Config)
+		}
 		return cfg, nil
 	}
 	return nil, unsupportedf("pgmo: %s: a Server over a %T has no connection configuration to open from; build it with Connect, or NewServer over a *pgxpool.Pool (or, for DatabaseQuerier, give WithDatabaseOpener)", op, s.q)

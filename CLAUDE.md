@@ -9,8 +9,8 @@ counterpart of **gosmo** (`~/go/gosmo`, SQL Server's SMO in Go), over
 `github.com/jackc/pgx/v5` used natively (not through `database/sql`). Go 1.27.
 Module `github.com/radix29/pgmo`, MIT.
 
-- **Status: P1–P6 and P14 are in place; no release yet.** Open: writes for the
-  remaining families (P4.13.5; `OPEN-THREADS.md`) and the shared P16. Planned
+- **Status: P1–P6 and P14 are in place; no release yet.** Open: the
+  shared P16, and what `OPEN-THREADS.md` lists as not written. Planned
   work for pgmo *and* pgMS is `~/go/pgms/docs/open-threads.md` § Open work.
 - `ARCHITECTURE.md`: what each file holds and why — API map, feature map,
   errors, connection internals. A new family or mechanism gets its section
@@ -19,17 +19,17 @@ Module `github.com/radix29/pgmo`, MIT.
 
 ## Upstream baseline
 
-pgmo is modelled on gosmo at **`76f425cba04506b88115d1c268fae02fdebb5539`**
-(2026-12-25 11:13:30 +01:00, `v0.6.2-67-g76f425c`). Related baselines (the
+pgmo is modelled on gosmo at **`0428b8c20cdd267d0eb7ec72636ccc6c5dfcfad3`**
+(2026-12-26 12:34:52 +01:00, `v0.6.2-71-g0428b8c`). Related baselines (the
 full table is `~/go/pgms/docs/upstream.md` § Upstream baseline): gossms
-`9f3f133d91ab3e580d5c3f7e79ad0c124b3589ef` (2026-12-26), tuikit
-`a02af6ea7c634698dc2024c0e648ae1ad7127297` (2026-12-26).
+`02f19014eeae8f18da361741df7087dfbfc2ff1c` (2026-12-27), tuikit
+`b5f05886569af4e2513ee933c81189079bc46019` (2026-12-26).
 
 To find gosmo fixes or conventions worth porting:
 
 ```bash
 git -C ~/go/gosmo fetch -q
-git -C ~/go/gosmo log --oneline --no-merges 76f425cba045..origin/main
+git -C ~/go/gosmo log --oneline --no-merges 0428b8c20cdd..origin/main
 git -C ~/go/gosmo show --stat <sha>
 ```
 

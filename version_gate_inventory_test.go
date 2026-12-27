@@ -271,6 +271,10 @@ var statementGates = []statementGate{
 	{"NOT ENFORCED constraint", PostgreSQL18, nil,
 		`CREATE TEMP TABLE pgmo_gate_not_enforced (a int, CONSTRAINT c CHECK (a > 0) NOT ENFORCED)`,
 		"42601"},
+	// CreateCollation's ICURules.
+	{"collation RULES", PostgreSQL16, nil,
+		`CREATE COLLATION pg_temp.pgmo_gate_rules (provider = icu, locale = 'und', rules = '&a < b')`,
+		"42601"},
 	// PrivilegeMaintain in ApplyPrivileges and AlterDefaultPrivileges.
 	{"MAINTAIN privilege", PostgreSQL17,
 		[]string{`CREATE TEMP TABLE pgmo_gate_maintain (a int)`},
