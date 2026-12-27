@@ -651,6 +651,48 @@ func TestScriptConstraintCopyComments(t *testing.T) {
 	}
 }
 
+// A partitioned table's foreign key follows its copies that have a name of
+// their own, whose comments are written once.
+func TestScriptConstraintForeignKeyCopies(t *testing.T) {
+	row := func(oid int, name, schema, table, comment string) []any {
+		return []any{uint32(oid), name, "f", schema, table, "DEF", []string{"id"},
+			false, false, true, true, oid == 40001, int32(0), false, "", "app", "r", []string{"id"}, "a", "a", "s", comment}
+	}
+	parent := slices.Clone(rowTable)
+	parent[6] = "p"
+	const (
+		drop   = "ALTER TABLE kid DROP CONSTRAINT fk;\n"
+		copies = "ALTER TABLE \"O o\".leaf ADD CONSTRAINT \"C c\" DEF;\n\nALTER TABLE mid ADD CONSTRAINT midk DEF;\n\n"
+		create = "ALTER TABLE kid ADD CONSTRAINT fk DEF;\n"
+		notes  = "\nCOMMENT ON CONSTRAINT \"C c\" ON \"O o\".leaf IS 'leaf';\n\nCOMMENT ON CONSTRAINT fk ON other IS 'other';\n"
+	)
+	for _, tc := range []struct {
+		name string
+		o    pgmo.ScriptOptions
+		want string
+	}{
+		{"create", pgmo.ScriptOptions{IncludeComments: true}, copies + create + notes},
+		{"drop and create", pgmo.ScriptOptions{Verb: pgmo.ScriptDropAndCreate}, drop + "\n" + copies + create},
+		{"drop", pgmo.ScriptOptions{Verb: pgmo.ScriptDrop}, drop},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := pgmotest.New(t)
+			other := f.Database("appdb")
+			other.On("WITH RECURSIVE copies", rowsOf(constraintTypes, row(40002, "C c", "O o", "leaf", "leaf"), row(40003, "midk", "app", "mid", "")))
+			other.On("WITH RECURSIVE up", rowsOf([]uint32{pgtype.OIDOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID},
+				[]any{uint32(40002), "O o", "leaf", "leaf"}, []any{uint32(40004), "app", "other", "other"}))
+			other.On("WHERE co.contype = 'f' AND co.conparentid = 0", rowsOf(constraintTypes))
+			other.On("FROM pg_catalog.pg_class c\nJOIN", rowsOf(tableTypes, parent))
+			other.On("WHERE co.conrelid = $1", rowsOf(constraintTypes, row(40001, "fk", "app", "kid", "")))
+			other.On("FROM pg_catalog.pg_index i", rowsOf(indexTypes))
+			got, err := pgmo.NewScripter(f.Server().DatabaseRef("appdb"), tc.o).ScriptConstraint(t.Context(), "app", "kid", "fk")
+			if err != nil || got != tc.want {
+				t.Errorf("err %v, script\n%s\nwant\n%s", err, got, tc.want)
+			}
+		})
+	}
+}
+
 // ScriptConstraint restates what the definition of a key does not say of the
 // key's index, and nothing of the table's other indexes.
 func TestScriptConstraintIndex(t *testing.T) {
@@ -735,6 +777,7 @@ func TestScriptConstraintPartitionForeignKeys(t *testing.T) {
 			table[6] = tc.table
 			other.On("FROM pg_catalog.pg_class c\nJOIN", rowsOf(tableTypes, table))
 			other.On("WHERE co.conrelid = $1", rowsOf(constraintTypes, row(40001, "app", "kid", "fk", tc.kind, "a", tc.deferrable, tc.deferred, true)))
+			other.On("WITH RECURSIVE copies", rowsOf(constraintTypes))
 			other.On(ownMatch, rowsOf(constraintTypes,
 				row(40002, "O o", "a", "Z z", "f", "a", tc.deferrable, tc.deferred, true),
 				row(40003, "app", "b", "cascade", "f", "c", tc.deferrable, tc.deferred, true),
