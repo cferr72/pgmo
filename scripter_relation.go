@@ -783,13 +783,15 @@ func isIdentByte(c byte) bool {
 // when the relation is clustered on it, REPLICA IDENTITY USING INDEX when it
 // is the table's replica identity, and its comment. DROP and CREATE of a
 // partitioned table's leaves partitions the indexes of their own like it
-// (createIndexApart). An index a constraint creates is scripted with the
+// (createIndexApart), and restates what their copies of it have of their own
+// (copyIndexStatements). An index a constraint creates is scripted with the
 // constraint (ScriptConstraint): ErrInvalidRequest here.
 func (sc *Scripter) ScriptIndex(ctx context.Context, schema, table, name string) (string, error) {
 	type found struct {
 		index       *Index
 		partitioned bool
-		apart       []copyIndex // the partitions', nil unless one has an index of its own like it
+		copies      []copyIndex // the partitions'
+		apart       bool        // CREATE INDEX would not make them as they are
 	}
 	op := "script index " + pgsql.QualifiedName(schema, name) + " on " + pgsql.QualifiedName(schema, table)
 	return scriptRestoring(ctx, sc, schema, false, func(ctx context.Context) (found, error) {
@@ -815,12 +817,8 @@ func (sc *Scripter) ScriptIndex(ctx context.Context, schema, table, name string)
 			}
 			f := found{index: i, partitioned: partitioned}
 			if partitioned && i.Constraint == "" && i.Parent.Name == "" && sc.opts.Verb == ScriptDropAndCreate {
-				copies, err := t.copyIndexes(ctx, "list the partitions' indexes of "+i.Name+" on "+t.QualifiedName(), plainCopyIndexesQuery, i.OID)
-				if err != nil {
+				if f.copies, f.apart, err = t.plainCopyIndexes(ctx, i); err != nil {
 					return found{}, err
-				}
-				if slices.ContainsFunc(copies, func(x copyIndex) bool { return x.taken }) {
-					f.apart = copies
 				}
 			}
 			return f, nil
@@ -838,13 +836,16 @@ func (sc *Scripter) ScriptIndex(ctx context.Context, schema, table, name string)
 		}
 		iname := o.name(schema, i.Name)
 		return o.script(op, o.drop("INDEX", iname), func(s *scriptText) error {
-			if f.apart != nil {
-				s.add(sc.createIndexApart(schema, o.name(schema, table), i, f.apart)...)
+			if f.apart {
+				s.add(sc.createIndexApart(schema, o.name(schema, table), i, f.copies)...)
 			} else {
 				s.add(sc.indexStatements([]*Index{i}, o.name(schema, table), f.partitioned)...)
 			}
 			s.add(indexStatistics(i, iname)...)
 			s.add(o.comment("INDEX "+iname, i.Comment))
+			if !f.apart {
+				s.add(sc.copyIndexStatements(schema, f.copies, false)...)
+			}
 			return nil
 		})
 	})
