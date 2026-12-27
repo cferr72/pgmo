@@ -99,6 +99,9 @@ writes only with options or providers the lab lacks (security labels). Known gap
   `IN SCHEMA`) are in no single-object script: P5.3's whole-database
   script writes them (`ScriptedDefaultPrivileges`),
   the schemas' own among them, which `ScriptSchema` writes too.
+- **Default privileges under DROP and CREATE** are taken as those of the role
+  that made the script (`Scripter.remaking`): run by another role, whose own
+  differ, the object made again starts with others than the script expects.
 - **Not DDL**: role passwords (a note), a user mapping's `password` option
   (`PasswordPlaceholder`), a sequence's current value, extension
   configuration tables' rows.

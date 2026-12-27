@@ -431,7 +431,7 @@ var sweepReaders = map[string]string{
 	"Database.Schemas":                "Database.Schemas",
 	"Database.SchemaSizes":            "Database.SchemaSizes",
 	"Database.SchemaByName":           "Database.SchemaByName",
-	"Database.DefaultPrivileges":      "Database.DefaultPrivileges",
+	"Database.readDefaultPrivileges":  "Database.DefaultPrivileges",
 	"Database.Tables":                 "Database.Tables",
 	"Database.TableByName":            "Database.TableByName",
 	"Table.Columns":                   "Table.Columns",

@@ -2666,6 +2666,9 @@ operator's operand types, a table's part by table and name.
   `pg_dump`: REVOKE ALL from PUBLIC or the owner when a default privilege
   is gone, then GRANTs of the rest, `WITH GRANT OPTION` apart; nothing for
   an ACL never set. Column ACLs are GRANTs. Grantors are not restated.
+  Under DROP and CREATE, where the connected role's default privileges give the
+  new object others (`Scripter.remaking`), the statements turn those into the
+  object's ACL instead.
 - **Not DDL, never written**: an extension member (a `-- … is a member of
   extension …` note whatever the verb), an identity sequence and a
   multirange (a note naming their owner), a role's password (a note), a

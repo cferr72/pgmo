@@ -27,6 +27,10 @@ func (sc *Scripter) ScriptSchema(ctx context.Context, name string) (string, erro
 // database script writes them once every object is created, or they would
 // add to those objects' own.
 func (sc *Scripter) scriptSchema(ctx context.Context, name string, defaults bool) (string, error) {
+	sc, err := sc.remaking(ctx, "")
+	if err != nil {
+		return "", err
+	}
 	op := "script schema " + pgsql.QuoteIdent(name)
 	return scriptOf(ctx, sc.in(""), func(ctx context.Context) (*Schema, error) {
 		return sc.db.SchemaByName(ctx, name)
@@ -47,7 +51,7 @@ func (sc *Scripter) scriptSchema(ctx context.Context, name string, defaults bool
 				// other schema starts with.
 				t.add("REVOKE ALL ON SCHEMA " + sname + " FROM " + roleSpec(""))
 			}
-			t.add(o.privileges("SCHEMA "+sname, SecurableSchema, s.Owner, s.Privileges, s.PrivilegesDefault, sc.db.server.version)...)
+			t.add(sc.privileges("SCHEMA "+sname, SecurableSchema, s.Owner, s.Privileges, s.PrivilegesDefault)...)
 			if o.IncludePrivileges && defaults {
 				stmts, err := defaultPrivilegeStatements(s.DefaultPrivileges, sc.db.server.version)
 				if err != nil {
@@ -341,7 +345,7 @@ func (sc *Scripter) ScriptLanguage(ctx context.Context, name string) (string, er
 			s.add(stmt)
 			s.add(o.owner("LANGUAGE", lname, l.Owner))
 			s.add(o.comment("LANGUAGE "+lname, l.Comment))
-			s.add(o.privileges("LANGUAGE "+lname, SecurableLanguage, l.Owner, l.Privileges, l.PrivilegesDefault, sc.db.server.version)...)
+			s.add(sc.privileges("LANGUAGE "+lname, SecurableLanguage, l.Owner, l.Privileges, l.PrivilegesDefault)...)
 			return nil
 		})
 	})
@@ -496,7 +500,7 @@ func (sc *Scripter) ScriptForeignDataWrapper(ctx context.Context, name string) (
 			s.add(stmt)
 			s.add(o.owner("FOREIGN DATA WRAPPER", wname, w.Owner))
 			s.add(o.comment("FOREIGN DATA WRAPPER "+wname, w.Comment))
-			s.add(o.privileges("FOREIGN DATA WRAPPER "+wname, SecurableForeignDataWrapper, w.Owner, w.Privileges, w.PrivilegesDefault, sc.db.server.version)...)
+			s.add(sc.privileges("FOREIGN DATA WRAPPER "+wname, SecurableForeignDataWrapper, w.Owner, w.Privileges, w.PrivilegesDefault)...)
 			return nil
 		})
 	})
@@ -530,7 +534,7 @@ func (sc *Scripter) ScriptForeignServer(ctx context.Context, name string) (strin
 			s.add(stmt)
 			s.add(o.owner("SERVER", fname, f.Owner))
 			s.add(o.comment("SERVER "+fname, f.Comment))
-			s.add(o.privileges("FOREIGN SERVER "+fname, SecurableForeignServer, f.Owner, f.Privileges, f.PrivilegesDefault, sc.db.server.version)...)
+			s.add(sc.privileges("FOREIGN SERVER "+fname, SecurableForeignServer, f.Owner, f.Privileges, f.PrivilegesDefault)...)
 			return nil
 		})
 	})

@@ -67,6 +67,10 @@ type routineParts struct {
 // keyword too; label is what comments and errors call it.
 func (sc *Scripter) scriptRoutine(ctx context.Context, kind SecurableKind, label, schema, name string,
 	read func(context.Context) (*routineParts, error)) (string, error) {
+	sc, err := sc.remaking(ctx, schema)
+	if err != nil {
+		return "", err
+	}
 	keyword := string(kind)
 	op := "script " + label + " " + pgsql.QualifiedName(schema, name)
 	addr := func(r *routineParts) ObjectAddress {
@@ -90,7 +94,7 @@ func (sc *Scripter) scriptRoutine(ctx context.Context, kind SecurableKind, label
 			s.add(o.routineCreate(r.definition, keyword, &r.RoutineIdentity))
 			s.add(o.owner(keyword, sig, r.owner))
 			s.add(o.comment(keyword+" "+sig, r.comment))
-			s.add(o.privileges(keyword+" "+sig, kind, r.owner, r.privileges, r.privilegesDefault, sc.db.server.version)...)
+			s.add(sc.privileges(keyword+" "+sig, kind, r.owner, r.privileges, r.privilegesDefault)...)
 			return nil
 		})
 	})
@@ -143,6 +147,10 @@ func (sc *Scripter) ScriptProcedure(ctx context.Context, schema, name string, ar
 // REPLACE under ScriptAlter) built from its fields, owner, comment and
 // privileges.
 func (sc *Scripter) ScriptAggregate(ctx context.Context, schema, name string, args []OID) (string, error) {
+	sc, err := sc.remaking(ctx, schema)
+	if err != nil {
+		return "", err
+	}
 	op := "script aggregate " + pgsql.QualifiedName(schema, name)
 	return scriptOf(ctx, sc.in(schema), func(ctx context.Context) (*Aggregate, error) {
 		return sc.db.AggregateByName(ctx, schema, name, args)
@@ -158,7 +166,7 @@ func (sc *Scripter) ScriptAggregate(ctx context.Context, schema, name string, ar
 			s.add(o.comment("AGGREGATE "+sig, a.Comment))
 			// GRANT takes an aggregate under FUNCTION, whose form of a
 			// zero-argument one is ag(), not ag(*).
-			s.add(o.privileges("FUNCTION "+o.signature(&a.RoutineIdentity), SecurableFunction, a.Owner, a.Privileges, a.PrivilegesDefault, sc.db.server.version)...)
+			s.add(sc.privileges("FUNCTION "+o.signature(&a.RoutineIdentity), SecurableFunction, a.Owner, a.Privileges, a.PrivilegesDefault)...)
 			return nil
 		})
 	})

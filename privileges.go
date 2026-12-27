@@ -285,18 +285,29 @@ func defaultPrivilegeColumns(alias string) string {
 	return alias + ".roles, " + alias + ".types, " + aclColumns(alias)
 }
 
-// defaultPrivilegesQuery is every pg_default_acl entry of the database, one
-// row each: role, schema (empty for none), object type, and its ACL. Ordered by
+// defaultPrivilegesSelect is the pg_default_acl entries where holds, one row
+// each: role, schema (empty for none), object type, and its ACL. Ordered by
 // role name, the database-wide entry first, then schema name and type — each
 // the catalog's own column (name, "char"), so the order is byte order
 // whatever the database's collation, as defaultPrivilegeLateral's.
-var defaultPrivilegesQuery = `SELECT pg_catalog.pg_get_userbyid(d.defaclrole)::pg_catalog.text,
+func defaultPrivilegesSelect(where string) string {
+	return `SELECT pg_catalog.pg_get_userbyid(d.defaclrole)::pg_catalog.text,
 	COALESCE(n.nspname::pg_catalog.text, ''), d.defaclobjtype::pg_catalog.text,
 	` + aclColumns("p") + `
 FROM pg_catalog.pg_default_acl d
 LEFT JOIN pg_catalog.pg_namespace n ON n.oid = d.defaclnamespace
-` + aclLateral("d.defaclacl", "p") + `
+` + aclLateral("d.defaclacl", "p") + where + `
 ORDER BY pg_catalog.pg_get_userbyid(d.defaclrole), n.nspname NULLS FIRST, d.defaclobjtype`
+}
+
+// defaultPrivilegesQuery is every entry of the database.
+var defaultPrivilegesQuery = defaultPrivilegesSelect("")
+
+// ownDefaultPrivilegesQuery is the entries that apply to what the connected
+// role creates in the schema $1: the database-wide ones and the schema's.
+var ownDefaultPrivilegesQuery = defaultPrivilegesSelect(`
+WHERE d.defaclrole = (SELECT r.oid FROM pg_catalog.pg_roles r WHERE r.rolname = CURRENT_USER)
+	AND (d.defaclnamespace = 0 OR n.nspname = $1::pg_catalog.text)`)
 
 // DefaultPrivileges reads every ALTER DEFAULT PRIVILEGES entry of the
 // database: the database-wide ones (Schema empty) and those IN SCHEMA, by
@@ -307,6 +318,16 @@ ORDER BY pg_catalog.pg_get_userbyid(d.defaclrole), n.nspname NULLS FIRST, d.defa
 // pool; any role may read it. It keys on the name, so it works on a
 // DatabaseRef.
 func (d *Database) DefaultPrivileges(ctx context.Context) ([]DefaultPrivileges, error) {
+	return d.readDefaultPrivileges(ctx, defaultPrivilegesQuery)
+}
+
+// ownDefaultPrivileges reads the default privileges an object the connected
+// role creates in schema starts with (ownDefaultPrivilegesQuery).
+func (d *Database) ownDefaultPrivileges(ctx context.Context, schema string) ([]DefaultPrivileges, error) {
+	return d.readDefaultPrivileges(ctx, ownDefaultPrivilegesQuery, schema)
+}
+
+func (d *Database) readDefaultPrivileges(ctx context.Context, sql string, args ...any) ([]DefaultPrivileges, error) {
 	what := fmt.Sprintf("read default privileges of database %q", d.Name)
 	q, err := d.server.onDatabase(ctx, d.Name)
 	if err != nil {
@@ -323,7 +344,7 @@ func (d *Database) DefaultPrivileges(ctx context.Context) ([]DefaultPrivileges, 
 		var err error
 		e.Grants, err = acl.all()
 		return e, err
-	}, defaultPrivilegesQuery)
+	}, sql, args...)
 }
 
 // RolePrivilege is one privilege an ACL records with a role at one end:

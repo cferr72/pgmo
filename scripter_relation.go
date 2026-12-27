@@ -117,6 +117,10 @@ func (p *tableParts) setKeys() {
 // table back in the publications that name it. A table an extension owns
 // is a note saying so.
 func (sc *Scripter) ScriptTable(ctx context.Context, schema, name string) (string, error) {
+	sc, err := sc.remaking(ctx, schema)
+	if err != nil {
+		return "", err
+	}
 	return scriptRestoring(ctx, sc, schema, false, func(ctx context.Context) (*tableParts, error) {
 		p, err := sc.readTable(ctx, schema, name)
 		if err != nil {
@@ -628,7 +632,7 @@ func (sc *Scripter) tableTail(p *tableParts, name string) []string {
 		stmts = append(stmts, o.comment("RULE "+pgsql.QuoteIdent(r.Name)+" ON "+name, r.Comment))
 	}
 	stmts = append(stmts, o.relationStatisticsTail(p.statistics, t.Schema)...)
-	stmts = append(stmts, o.privileges("TABLE "+name, SecurableTable, t.Owner, t.Privileges, t.PrivilegesDefault, sc.db.server.version)...)
+	stmts = append(stmts, sc.privileges("TABLE "+name, SecurableTable, t.Owner, t.Privileges, t.PrivilegesDefault)...)
 	if o.IncludePrivileges {
 		stmts = append(stmts, columnACLStatements(name, p.columns)...)
 	}
@@ -1139,6 +1143,10 @@ type viewParts struct {
 // server's rendering of its query, column defaults, triggers, rules, owner,
 // comments and privileges.
 func (sc *Scripter) ScriptView(ctx context.Context, schema, name string) (string, error) {
+	sc, err := sc.remaking(ctx, schema)
+	if err != nil {
+		return "", err
+	}
 	return scriptRestoring(ctx, sc, schema, true, func(ctx context.Context) (*viewParts, error) {
 		return sc.readView(ctx, schema, name)
 	}, func(p *viewParts) ObjectAddress {
@@ -1209,7 +1217,7 @@ func (sc *Scripter) viewScript(p *viewParts) (string, error) {
 		for _, r := range p.rules {
 			s.add(o.comment("RULE "+pgsql.QuoteIdent(r.Name)+" ON "+vname, r.Comment))
 		}
-		s.add(o.privileges("TABLE "+vname, SecurableTable, v.Owner, v.Privileges, v.PrivilegesDefault, sc.db.server.version)...)
+		s.add(sc.privileges("TABLE "+vname, SecurableTable, v.Owner, v.Privileges, v.PrivilegesDefault)...)
 		if o.IncludePrivileges {
 			s.add(columnACLStatements(vname, p.columns)...)
 		}
@@ -1261,6 +1269,10 @@ type materializedViewParts struct {
 // statistics objects, owner, comments and privileges. ScriptAlter falls back to CREATE: PostgreSQL has no CREATE
 // OR REPLACE MATERIALIZED VIEW.
 func (sc *Scripter) ScriptMaterializedView(ctx context.Context, schema, name string) (string, error) {
+	sc, err := sc.remaking(ctx, schema)
+	if err != nil {
+		return "", err
+	}
 	return scriptRestoring(ctx, sc, schema, false, func(ctx context.Context) (*materializedViewParts, error) {
 		m, err := sc.db.MaterializedViewByName(ctx, schema, name)
 		if err != nil {
@@ -1341,7 +1353,7 @@ func (sc *Scripter) materializedViewScript(p *materializedViewParts) (string, er
 			s.add(o.comment("INDEX "+o.name(m.Schema, i.Name), i.Comment))
 		}
 		s.add(o.relationStatisticsTail(p.statistics, m.Schema)...)
-		s.add(o.privileges("TABLE "+mname, SecurableTable, m.Owner, m.Privileges, m.PrivilegesDefault, sc.db.server.version)...)
+		s.add(sc.privileges("TABLE "+mname, SecurableTable, m.Owner, m.Privileges, m.PrivilegesDefault)...)
 		if o.IncludePrivileges {
 			s.add(columnACLStatements(mname, p.columns)...)
 		}
@@ -1378,6 +1390,10 @@ type foreignTableParts struct {
 // triggers, owner, comments and privileges; and the sequences its columns own,
 // as ScriptTable.
 func (sc *Scripter) ScriptForeignTable(ctx context.Context, schema, name string) (string, error) {
+	sc, err := sc.remaking(ctx, schema)
+	if err != nil {
+		return "", err
+	}
 	return scriptRestoring(ctx, sc, schema, false, func(ctx context.Context) (*foreignTableParts, error) {
 		p, err := sc.readForeignTable(ctx, schema, name)
 		if err == nil && sc.opts.Verb != ScriptDrop {
@@ -1516,7 +1532,7 @@ func (sc *Scripter) foreignTableScript(p *foreignTableParts) (string, error) {
 			s.add(o.comment("TRIGGER "+pgsql.QuoteIdent(t.Name)+" ON "+fname, t.Comment))
 		}
 		s.add(o.relationStatisticsTail(p.statistics, f.Schema)...)
-		s.add(o.privileges("TABLE "+fname, SecurableTable, f.Owner, f.Privileges, f.PrivilegesDefault, sc.db.server.version)...)
+		s.add(sc.privileges("TABLE "+fname, SecurableTable, f.Owner, f.Privileges, f.PrivilegesDefault)...)
 		if o.IncludePrivileges {
 			s.add(columnACLStatements(fname, columns)...)
 		}

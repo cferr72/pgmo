@@ -94,7 +94,8 @@ type ScriptOptions struct {
 
 	// IncludePrivileges writes the GRANT and REVOKE statements turning the
 	// kind's default access into the object's ACL, as pg_dump does; nothing
-	// when the ACL was never set. A schema's default privileges
+	// when the ACL was never set. Under DROP and CREATE they start from the
+	// default privileges the connected role's new objects get. A schema's default privileges
 	// (ALTER DEFAULT PRIVILEGES … IN SCHEMA) are written with it.
 	IncludePrivileges bool
 
@@ -135,6 +136,10 @@ func DefaultScriptOptions() ScriptOptions {
 type Scripter struct {
 	db   *Database
 	opts ScriptOptions
+
+	// defaults are the default privileges the object a script makes again
+	// starts with (remaking); nil for none.
+	defaults []DefaultPrivileges
 }
 
 // NewScripter returns a Scripter for the objects of database db (a handle

@@ -188,7 +188,7 @@ func (sc *Scripter) identityStatements(columns []*Column, table Persistence, own
 			comments = append(comments, "ALTER "+on+" SET UNLOGGED")
 		}
 		comments = append(comments, sc.opts.comment(on, q.Comment))
-		privileges = append(privileges, sc.opts.privileges(on, SecurableSequence, owner, q.Privileges, q.PrivilegesDefault, sc.db.server.version)...)
+		privileges = append(privileges, sc.privileges(on, SecurableSequence, owner, q.Privileges, q.PrivilegesDefault)...)
 	}
 	return comments, privileges
 }

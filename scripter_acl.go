@@ -1,6 +1,7 @@
 package pgmo
 
 import (
+	"context"
 	"slices"
 	"strings"
 
@@ -198,6 +199,83 @@ var defaultPrivilegeSecurables = map[DefaultPrivilegeObjectType]SecurableKind{
 	DefaultPrivilegeTypes:        SecurableType,
 	DefaultPrivilegeSchemas:      SecurableSchema,
 	DefaultPrivilegeLargeObjects: SecurableLargeObject,
+}
+
+// privileges is ScriptOptions.privileges, but where default privileges apply
+// to the object made again (remaking): the statements turning what it starts
+// with into grants.
+func (sc *Scripter) privileges(on string, kind SecurableKind, owner string, grants []PrivilegeGrant, isDefault bool) []string {
+	v := sc.db.server.version
+	if sc.opts.IncludePrivileges {
+		if was, ok := sc.startingGrants(kind, owner, v); ok {
+			return (&startingACL{on: on, was: was, is: grants}).statements()
+		}
+	}
+	return sc.opts.privileges(on, kind, owner, grants, isDefault, v)
+}
+
+// remaking is sc for a script of an object in schema: under DROP AND CREATE
+// with privileges, it knows the default privileges the server gives what the
+// connected role creates there. The object had its ACL whatever they are, or
+// from before they were set, so without them the script would grant again what
+// was revoked from a role, or leave out what they no longer grant PUBLIC. The
+// script is taken to run as the role that made it.
+func (sc *Scripter) remaking(ctx context.Context, schema string) (*Scripter, error) {
+	if sc.opts.Verb != ScriptDropAndCreate || !sc.opts.IncludePrivileges {
+		return sc, nil
+	}
+	defaults, err := sc.db.ownDefaultPrivileges(ctx, schema)
+	if err != nil || len(defaults) == 0 {
+		return sc, err
+	}
+	return &Scripter{db: sc.db, opts: sc.opts, defaults: defaults}, nil
+}
+
+// startingGrants are the privileges on a new object of kind, given to owner
+// once made, under sc.defaults; false when none are for the kind. A
+// database-wide entry replaces the hard-wired default, a schema's adds to it.
+func (sc *Scripter) startingGrants(kind SecurableKind, owner string, v ServerVersion) ([]PrivilegeGrant, bool) {
+	objType, ok := securableDefaults[kind]
+	if !ok || owner == "" {
+		return nil, false
+	}
+	var grants []PrivilegeGrant
+	found, replaced := false, false
+	for _, e := range sc.defaults {
+		if e.ObjectType != objType {
+			continue
+		}
+		found = true
+		replaced = replaced || e.Schema == ""
+		for _, g := range e.Grants {
+			if g.Grantee == e.Role { // ALTER … OWNER TO hands its creator's privileges on
+				g.Grantee = owner
+			}
+			grants = append(grants, g)
+		}
+	}
+	if found && !replaced {
+		def := aclDefaultOf(kind, v)
+		for _, p := range def.owner {
+			grants = append(grants, PrivilegeGrant{Grantee: owner, Privilege: p})
+		}
+		for _, p := range def.public {
+			grants = append(grants, PrivilegeGrant{Privilege: p})
+		}
+	}
+	return grants, found
+}
+
+// securableDefaults are the default-privilege object types the kinds' new
+// objects take theirs from; the other kinds have none.
+var securableDefaults = map[SecurableKind]DefaultPrivilegeObjectType{
+	SecurableTable:     DefaultPrivilegeTables,
+	SecurableSequence:  DefaultPrivilegeSequences,
+	SecurableFunction:  DefaultPrivilegeFunctions,
+	SecurableProcedure: DefaultPrivilegeFunctions,
+	SecurableType:      DefaultPrivilegeTypes,
+	SecurableDomain:    DefaultPrivilegeTypes,
+	SecurableSchema:    DefaultPrivilegeSchemas,
 }
 
 // defaultPrivilegeStatements restate entries as ALTER DEFAULT PRIVILEGES
