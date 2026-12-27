@@ -53,6 +53,7 @@ func TestMatchName(t *testing.T) {
 var caseFoldingAllowed = map[string]string{
 	"client_encoding.go:UseUTF8":                 "the runtime parameter client_encoding, case-insensitive to the server; not a catalog name",
 	"connection_string.go:ParseConnectionString": "a connection keyword's name, checked against the keyword list as validateParams checks it; not a catalog name",
+	"connection_string.go:IsConnectionKeyword":   "a connection keyword's name, checked against the keyword list as validateParams checks it; not a catalog name",
 	"connection_dsn.go:validateParams":           "runtime parameter (GUC) and connection keyword names are case-insensitive to the server; they are not catalog names",
 	"object_write.go:keywordLabel":               "a statement's object-type keyword (TABLE, MATERIALIZED VIEW) lowered for an error message; SQL grammar, not a name",
 	"scripter_relation.go:topLevelKeyword":       "finds a SQL keyword (WHERE, ON ONLY) in the code of server-rendered DDL, outside quoted names; SQL grammar, not a name",

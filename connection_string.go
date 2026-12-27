@@ -33,7 +33,10 @@ const MaskedPassword = "********"
 // sslmode=require, the last of a repeated keyword winning), and the result
 // is checked as Connect checks it. ConnectionString is the reverse.
 //
-// The error wraps ErrInvalidRequest and never quotes a password.
+// The error wraps ErrInvalidRequest and never quotes a password, nor text
+// that may be a piece of one written without its quotes or percent-encoding:
+// it says where such text stands instead. Only the name and value of a
+// keyword a field controls are quoted.
 func ParseConnectionString(s string) (ConnectionOptions, error) {
 	kv, err := parseConnString(s)
 	if err != nil {
@@ -41,6 +44,7 @@ func ParseConnectionString(s string) (ConnectionOptions, error) {
 	}
 	var o ConnectionOptions
 	rest := map[string]string{}
+	folded := map[string]bool{}
 	if err := o.takePort(kv, rest); err != nil {
 		return ConnectionOptions{}, err
 	}
@@ -76,6 +80,12 @@ func ParseConnectionString(s string) (ConnectionOptions, error) {
 			o.ConnectTimeout = time.Duration(n) * time.Second
 		default:
 			if isSettingName(k) && !slices.Contains(connectionKeywords, strings.ToLower(k)) {
+				// validate would name both spellings.
+				if lk := strings.ToLower(k); folded[lk] {
+					return ConnectionOptions{}, invalidf("pgmo: connection string: two keywords differ only in case")
+				} else {
+					folded[lk] = true
+				}
 				if o.Params == nil {
 					o.Params = map[string]string{}
 				}
@@ -122,7 +132,7 @@ func (o *ConnectionOptions) takePort(kv, rest map[string]string) error {
 	}
 	n, err := strconv.Atoi(single)
 	if err != nil || n < 1 || n > 65535 {
-		return invalidf("pgmo: connection string: port %q is not a number from 1 to 65535", single)
+		return invalidf("pgmo: connection string: the port is not a number from 1 to 65535 (percent-encode a password in a URI)")
 	}
 	o.Port = n
 	return nil
@@ -154,6 +164,27 @@ func (o ConnectionOptions) ConnectionString(maskPassword bool) (string, error) {
 		kv["password"] = o.Password
 	}
 	return renderKeywordValue(kv, maskPassword), nil
+}
+
+// ConnStringKeywords is the keywords o.ConnString sets, sorted, "dbname"
+// spelled as libpq spells it. One IsConnectionKeyword does not know may be a
+// piece of a password written without its quotes: do not show it. The error
+// wraps ErrInvalidRequest and quotes no password.
+func (o ConnectionOptions) ConnStringKeywords() ([]string, error) {
+	kv, err := parseConnString(o.ConnString)
+	if err != nil {
+		return nil, err
+	}
+	return slices.Sorted(maps.Keys(kv)), nil
+}
+
+// IsConnectionKeyword reports whether k, in any case, is a connection
+// string keyword that says how to connect: one a ConnectionOptions field
+// controls, or one only ConnString holds ("passfile"). A server setting's
+// name ("search_path") is not one.
+func IsConnectionKeyword(k string) bool {
+	k = strings.ToLower(k)
+	return fieldKeywords[k] != "" || slices.Contains(connectionKeywords, k)
 }
 
 // keywordOrder is the order ConnectionString writes the field keywords in;
@@ -238,14 +269,14 @@ func parseKeywordValueConnString(s string) (map[string]string, error) {
 		return nil, invalidf("pgmo: connection string: forbidden NUL byte in connection string")
 	}
 	s = strings.TrimLeft(s, asciiSpaces)
-	for len(s) > 0 {
+	for n := 1; len(s) > 0; n++ {
 		eq := strings.IndexByte(s, '=')
 		if eq < 0 {
-			return nil, invalidf("pgmo: connection string: invalid keyword/value: a keyword has no \"=\"")
+			return nil, invalidf("pgmo: connection string: keyword %d has no \"=\" (a value holding a space needs single quotes)", n)
 		}
 		key := strings.Trim(s[:eq], asciiSpaces)
-		if i := strings.IndexAny(key, asciiSpaces); i >= 0 {
-			return nil, invalidf("pgmo: connection string: missing \"=\" after %q", key[:i])
+		if strings.ContainsAny(key, asciiSpaces) {
+			return nil, invalidf("pgmo: connection string: keyword %d has no \"=\" (a value holding a space needs single quotes)", n)
 		}
 		s = strings.TrimLeft(s[eq+1:], asciiSpaces)
 		var val string
@@ -335,14 +366,14 @@ func parseURIConnString(s string) (map[string]string, error) {
 		user, password, hasPassword := strings.Cut(p[:i], ":")
 		p = p[i+1:]
 		if user != "" {
-			v, err := uriDecode(user, "")
+			v, err := uriDecode(user, "the user")
 			if err != nil {
 				return nil, err
 			}
 			kv["user"] = v
 		}
 		if hasPassword && password != "" {
-			v, err := uriDecode(password, "password")
+			v, err := uriDecode(password, "the password")
 			if err != nil {
 				return nil, err
 			}
@@ -362,7 +393,7 @@ func parseURIConnString(s string) (map[string]string, error) {
 			hosts.WriteString(p[1:end])
 			p = p[end+1:]
 			if p != "" && strings.IndexByte(":/?,", p[0]) < 0 {
-				return nil, invalidf("pgmo: connection string: unexpected %q after an IPv6 host address", p[0])
+				return nil, invalidf("pgmo: connection string: unexpected text after an IPv6 host address")
 			}
 		} else {
 			i := strings.IndexAny(p, ":/?,")
@@ -389,14 +420,14 @@ func parseURIConnString(s string) (map[string]string, error) {
 		ports.WriteByte(',')
 	}
 	if hosts.Len() > 0 {
-		v, err := uriDecode(hosts.String(), "")
+		v, err := uriDecode(hosts.String(), "the host")
 		if err != nil {
 			return nil, err
 		}
 		kv["host"] = v
 	}
 	if ports.Len() > 0 {
-		v, err := uriDecode(ports.String(), "")
+		v, err := uriDecode(ports.String(), "the port")
 		if err != nil {
 			return nil, err
 		}
@@ -409,7 +440,7 @@ func parseURIConnString(s string) (map[string]string, error) {
 			db, p = db[:i], db[i:]
 		}
 		if db != "" {
-			v, err := uriDecode(db, "")
+			v, err := uriDecode(db, "the database")
 			if err != nil {
 				return nil, err
 			}
@@ -431,7 +462,7 @@ func parseURIConnString(s string) (map[string]string, error) {
 func parseURIQuery(q string, kv map[string]string) error {
 	sslLast := false
 	query := map[string]string{}
-	for q != "" {
+	for n := 1; q != ""; n++ {
 		pair := q
 		if i := strings.IndexByte(q, '&'); i >= 0 {
 			pair, q = q[:i], q[i+1:]
@@ -440,23 +471,20 @@ func parseURIQuery(q string, kv map[string]string) error {
 		}
 		rawKey, rawValue, found := strings.Cut(pair, "=")
 		if !found {
-			return invalidf("pgmo: connection string: query parameter %q has no \"=\"", rawKey)
+			return invalidf("pgmo: connection string: query parameter %d has no \"=\" (write a \"&\" inside a value as %%26)", n)
 		}
 		if strings.IndexByte(rawValue, '=') >= 0 {
-			return invalidf("pgmo: connection string: query parameter %q has a second \"=\"", rawKey)
+			return invalidf("pgmo: connection string: query parameter %d has a second \"=\" (write one inside a value as %%3D)", n)
 		}
-		key, err := uriDecode(rawKey, "")
+		where := "query parameter " + strconv.Itoa(n)
+		key, err := uriDecode(rawKey, where)
 		if err != nil {
 			return err
 		}
 		if key == "dbname" {
 			key = "database"
 		}
-		secret := ""
-		if key == "password" || key == "sslpassword" {
-			secret = key
-		}
-		v, err := uriDecode(rawValue, secret)
+		v, err := uriDecode(rawValue, where)
 		if err != nil {
 			return err
 		}
@@ -480,14 +508,11 @@ func parseURIQuery(q string, kv map[string]string) error {
 
 // uriDecode percent-decodes one URI component as libpq does: '%' and two
 // hex digits, %00 refused, leading and trailing spaces skipped, an interior
-// space refused. With secret set, an error names the component instead of
-// quoting it.
-func uriDecode(raw, secret string) (string, error) {
+// space refused. An error names the component as where and never quotes it:
+// any of them can hold a piece of a password that was not percent-encoded.
+func uriDecode(raw, where string) (string, error) {
 	fail := func(what string) (string, error) {
-		if secret != "" {
-			return "", invalidf("pgmo: connection string: %s in %s", what, secret)
-		}
-		return "", invalidf("pgmo: connection string: %s in %q", what, raw)
+		return "", invalidf("pgmo: connection string: %s in %s", what, where)
 	}
 	var b strings.Builder
 	i := 0

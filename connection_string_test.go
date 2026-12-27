@@ -4,6 +4,7 @@ import (
 	"errors"
 	"maps"
 	"reflect"
+	"slices"
 	"strconv"
 	"strings"
 	"testing"
@@ -52,29 +53,87 @@ func TestParseConnectionStringFields(t *testing.T) {
 }
 
 // TestParseConnectionStringRefusals holds malformed text, and options
-// Connect would refuse, to ErrInvalidRequest — without the password in the
-// message.
+// Connect would refuse, to ErrInvalidRequest and to a message that says where
+// the fault is. Each piece of a password in the text is spelled "s3cret…",
+// so none may appear, however the text was split.
 func TestParseConnectionStringRefusals(t *testing.T) {
-	for _, in := range []string{
-		"host",
-		"host=db1 password='s3cret",
-		"ho st=db1",
-		"port=99999",
-		"port=abc",
-		"sslmode=sometimes",
-		"connect_timeout=soon",
-		"sslcert=/a.crt",
-		"postgres://alice:s3cret%zz@db1/app",
-		"postgres://db1/app?a=b=c",
-		"host=db1\x00",
+	for _, tc := range []struct{ in, want string }{
+		{"host", `keyword 1 has no "="`},
+		{"host=db1 password='s3cret", "unterminated quoted string"},
+		{"host=db1 password='s3cret\\", "unterminated quoted string"},
+		{"ho st=db1", `keyword 1 has no "="`},
+		{"=s3cret", "an empty keyword"},
+		{"port=99999", "the port is not a number"},
+		{"port=abc", "the port is not a number"},
+		{"sslmode=sometimes", `SSLMode "sometimes"`},
+		{"target_session_attrs=sometimes", `TargetSessionAttrs "sometimes"`},
+		{"connect_timeout=soon", `connect_timeout "soon"`},
+		{"sslcert=/a.crt", "SSLCert and SSLKey"},
+		{"Host=db1", `"Host"`},
+		{"host=db1\x00", "NUL"},
+		{"postgres://db1\x00", "NUL"},
+		{"postgres://db1/app?a=b=c", `query parameter 1 has a second "="`},
+
+		// An unquoted password with a space.
+		{"password=s3cretA s3cretB dbname=x", `keyword 2 has no "="`},
+		{"password=s3cretA s3cretB", `keyword 2 has no "="`},
+		{"host=db1 password=s3cretA s3cretB s3cretC user=x", `keyword 3 has no "="`},
+		{"password=a s3cretA=b S3CRETa=c", "differ only in case"},
+
+		// A password not percent-encoded in a URI's authority.
+		{"postgres://alice:s3cret%zz@db1/app", "percent-encoded token in the password"},
+		{"postgres://alice:s3cret%00@db1/app", "%00 in the password"},
+		{"postgres://alice:s3cretA s3cretB@db1/app", "a space (write it %20) in the password"},
+		{"postgres://s3cret%zz@db1/app", "in the user"},
+		{"postgres://alice:s3cretA/s3cretB@db1/app", "the port is not a number"},
+		{"postgres://alice:s3cretA%zz/s3cretB@db1/app", "in the port"},
+		{"postgres://alice:1/s3cretB%zz@db1/app", "in the database"},
+		{"postgres://alice:1?s3cretB/c@db1/app", `query parameter 1 has no "="`},
+		{"postgres://alice:x@s3cret%zz@db1/app", "in the host"},
+		{"postgres://alice:x@[s3cretA]s3cretB@db1/app", "after an IPv6 host address"},
+		{"postgres://alice:x@[s3cret@db1/app", `no "]"`},
+
+		// One not percent-encoded in a URI's query.
+		{"postgres://db1/app?password=s3cretA&s3cretB", `query parameter 2 has no "="`},
+		{"postgres://db1/app?password=s3cretA&s3cretB=s3cretC=s3cretD", `query parameter 2 has a second "="`},
+		{"postgres://db1/app?password=s3cretA=s3cretB", `query parameter 1 has a second "="`},
+		{"postgres://db1/app?password=s3cret%zz", "in query parameter 1"},
+		{"postgres://db1/app?password=a&s3cret%zz=b", "in query parameter 2"},
+		{"postgres://db1/app?password=a&b=s3cret%zz", "in query parameter 2"},
 	} {
-		_, err := ParseConnectionString(in)
+		_, err := ParseConnectionString(tc.in)
 		if !errors.Is(err, ErrInvalidRequest) {
-			t.Errorf("%q: err = %v, want ErrInvalidRequest", in, err)
+			t.Errorf("%q: err = %v, want ErrInvalidRequest", tc.in, err)
 			continue
 		}
-		if strings.Contains(err.Error(), "s3cret") {
-			t.Errorf("%q: the error quotes the password: %v", in, err)
+		if !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("%q: err = %v, want it to say %q", tc.in, err, tc.want)
+		}
+		if strings.Contains(strings.ToLower(err.Error()), "s3cret") {
+			t.Errorf("%q: the error quotes part of the password: %v", tc.in, err)
+		}
+	}
+}
+
+// TestConnStringKeywords: both forms give their keywords, never a piece of a
+// quoted value, and only connection keywords are known ones.
+func TestConnStringKeywords(t *testing.T) {
+	for in, want := range map[string][]string{
+		"":                                       nil,
+		"sslpassword='a b=x c' passfile=/p b!=c": {"b!", "passfile", "sslpassword"},
+		"postgres://u:p@h:1/db?passfile=/p":      {"dbname", "host", "passfile", "password", "port", "user"},
+	} {
+		got, err := ConnectionOptions{ConnString: in}.ConnStringKeywords()
+		if err != nil || !slices.Equal(got, want) {
+			t.Errorf("%q: %q, %v; want %q", in, got, err, want)
+		}
+	}
+	if _, err := (ConnectionOptions{ConnString: "host"}).ConnStringKeywords(); !errors.Is(err, ErrInvalidRequest) {
+		t.Errorf("malformed: %v", err)
+	}
+	for k, want := range map[string]bool{"host": true, "Passfile": true, "sslpassword": true, "search_path": false, "b!": false, "": false} {
+		if got := IsConnectionKeyword(k); got != want {
+			t.Errorf("IsConnectionKeyword(%q) = %v", k, got)
 		}
 	}
 }
