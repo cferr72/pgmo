@@ -2647,7 +2647,9 @@ operator's operand types, a table's part by table and name.
   server's `t_c_not_null`; one `NOT VALID` as `ADD CONSTRAINT`, an item of
   its own in a database script. One a partition only inherits, under
   another name than its parent's, has the partition made apart (`madeApart`):
-  written in `PARTITION OF` it would be the partition's own too.
+  written in `PARTITION OF` it would be the partition's own too. So has one
+  under a name the server may give the copy of the parent's key
+  (`notNullTakesKeyName`), which `PARTITION OF` makes first.
 - **`ScriptOptions`**: `SchemaQualify`, `IncludeOwner`, `IncludeComments`,
   `IncludePrivileges`, `IfExists` (DROP), `IfNotExists` (only where
   PostgreSQL's CREATE has it; no DO-block guard), `Cascade` (not on a
