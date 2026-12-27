@@ -551,7 +551,7 @@ var sweepReaders = map[string]string{
 	"Database.ownedSequences":            "Scripter.ScriptTable",
 	"Table.attachedChanges":              "Scripter.ScriptTable",
 	"Scripter.markTakenNames":            "Scripter.ScriptTable",
-	"Table.dropRenamedKeyComments":       "Scripter.ScriptTable",
+	"Table.partitionKeyCopies":           "Scripter.ScriptTable",
 	"Table.publications":                 "Scripter.ScriptTable",
 	"Table.constraintCopyComments":       "Scripter.ScriptConstraint",
 	"Table.partitionForeignKeys":         "Scripter.ScriptConstraint",

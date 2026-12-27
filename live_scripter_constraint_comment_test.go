@@ -54,6 +54,7 @@ func TestLiveScriptInheritedConstraintComments(t *testing.T) {
 		`COMMENT ON CONSTRAINT fk ON "A a"."L l" IS 'key'`,
 		`COMMENT ON CONSTRAINT "L l_pkey" ON "A a"."L l" IS 'primary key'`,
 		`COMMENT ON CONSTRAINT "C c" ON public.renamed IS 'beside a renamed key'`,
+		`COMMENT ON CONSTRAINT other ON public.renamed IS 'renamed'`,
 		`COMMENT ON CONSTRAINT "C c" ON public.moved IS 'attached'`,
 		`COMMENT ON CONSTRAINT fk ON public.moved IS 'attached key'`,
 		`COMMENT ON CONSTRAINT "C c" ON public.keyed IS 'with a key'`,
@@ -116,9 +117,6 @@ func TestLiveScriptInheritedConstraintComments(t *testing.T) {
 		o.Verb, o.IncludeComments = verb, comments
 		return NewScripter(l.s.DatabaseRef(l.db), o)
 	}
-	// A key's copy with a name of its own gets its parent's: a comment under
-	// its own name would fail the script.
-	l.exec(l.conn, `COMMENT ON CONSTRAINT other ON public.renamed IS 'renamed'`)
 	again := scripter(ScriptDropAndCreate, true)
 	s, err := again.ScriptTable(l.ctx, "public", "renamed")
 	check("renamed key", s, err)
@@ -139,8 +137,6 @@ func TestLiveScriptInheritedConstraintComments(t *testing.T) {
 			t.Errorf("%s: %v\n%s", name, err, s)
 		}
 	}
-
-	l.exec(l.conn, `ALTER TABLE public.renamed RENAME CONSTRAINT fk TO other`, `COMMENT ON CONSTRAINT other ON public.renamed IS 'renamed'`)
 
 	r := l.scriptDatabase(DefaultScriptOptions(), ObjectScriptOptions{})
 	if len(r.Warnings) > 0 {

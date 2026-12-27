@@ -42,6 +42,9 @@ type tableParts struct {
 	// first says that the attached indexes are made before ATTACH PARTITION
 	// (makeFirst), set by standalone alone.
 	first bool
+	// keyCopies are the copies of its parent's foreign keys to add before what
+	// makes them, for each to keep its name (partitionKeyCopies).
+	keyCopies []*Constraint
 	// sequences are what its columns own (a serial's), which DROP TABLE drops
 	// and a default may call; partitions are every relation DROP TABLE of a
 	// partitioned one drops with it. ScriptTable reads both; a database script
@@ -80,10 +83,8 @@ func (sc *Scripter) readTable(ctx context.Context, schema, name string) (*tableP
 	if err := withIndexParameters(p.constraints, p.indexes); err != nil {
 		return nil, err
 	}
-	if sc.opts.IncludeComments {
-		if err := t.dropRenamedKeyComments(ctx, p.constraints); err != nil {
-			return nil, err
-		}
+	if p.keyCopies, err = t.partitionKeyCopies(ctx, p.constraints); err != nil {
+		return nil, err
 	}
 	if p.triggers, err = t.Triggers(ctx); err != nil {
 		return nil, err
@@ -203,6 +204,9 @@ func (sc *Scripter) tableScript(p *tableParts) (string, error) {
 		}
 		if attach {
 			s.add(sc.makeFirst(made, name))
+			for _, c := range made.keyCopies {
+				s.add(addConstraint(t, name, c))
+			}
 			s.add("ALTER TABLE " + t.Parents[0].QualifiedName() + " ATTACH PARTITION " + name + " " + t.PartitionBound)
 			for _, k := range made.last {
 				s.add(freeKeyName(name, o.name(t.Schema, k)))
@@ -303,7 +307,7 @@ func reorderedColumns(columns []*Column) bool {
 
 // made is p as its CREATE TABLE writes it, and whether ATTACH PARTITION follows.
 func (p *tableParts) made() (*tableParts, bool) {
-	if p.reordered() || p.keyAttached() {
+	if p.reordered() || p.keyAttached() || len(p.keyCopies) > 0 {
 		return p.standalone(), true
 	}
 	return p, false
