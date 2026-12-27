@@ -12,7 +12,8 @@ import "slices"
 // So does making anew the indexes of a partitioned partition (remakeAttached).
 // An index of the partition's own follows both; one of a key, written in
 // CREATE TABLE, takes the whole table after them, whose copy is then made with
-// it, before the key.
+// it, before the key. A key attached to one index above and like the copy of
+// another comes between the two.
 
 // ownIndex is a partition's own index like copied, one made with its parent's.
 type ownIndex struct {
@@ -40,10 +41,10 @@ func (b *dbScript) addPartitionIndexes(table int, p *tableParts, made, states ma
 	}
 	for _, x := range p.indexes {
 		if x.Parent.Name != "" {
-			if !p.madeWithParent(x) {
-				b.earlyTables = append(b.earlyTables, earlyTable{x.Address(), table})
+			if p.madeWithParent(x) {
+				continue
 			}
-			continue
+			b.earlyTables = append(b.earlyTables, earlyTable{x.Address(), table})
 		}
 		own := ownIndex{table: p.table.QualifiedName(), item: table}
 		if x.Constraint == "" {
@@ -61,7 +62,11 @@ func (b *dbScript) addPartitionIndexes(table int, p *tableParts, made, states ma
 			if i, ok := states[c.OID]; ok {
 				own.state = i
 			}
-			b.ownIndexes = append(b.ownIndexes, own)
+			if x.Parent.Name != "" {
+				b.attachedKeys = append(b.attachedKeys, own)
+			} else {
+				b.ownIndexes = append(b.ownIndexes, own)
+			}
 		}
 	}
 }
@@ -79,27 +84,41 @@ func likeIndexes(a, b *Index) bool {
 // or one below, may have to come before the same index (earlyTable); and a key's
 // table is made before its copy is given its name.
 func (b *dbScript) linkPartitionIndexes() {
-	after := func(i, need int) {
-		if !b.g.reaches(need, i) {
-			b.g.add(i, need, nil)
-		}
-	}
 	for _, e := range b.earlyTables {
 		if maker, _, ok := b.node(e.index); ok {
-			after(maker, e.table)
+			b.afterUnlessLoop(maker, e.table)
 		}
 	}
-	for _, x := range b.ownIndexes {
+	b.linkOwnIndexes(b.ownIndexes)
+}
+
+// linkAttachedKeys orders the partitions with attachedKeys as
+// linkPartitionIndexes does those with other keys. It comes after every other
+// order: one of these takes the place of none of those, where both would close
+// a loop.
+func (b *dbScript) linkAttachedKeys() { b.linkOwnIndexes(b.attachedKeys) }
+
+// linkOwnIndexes orders each of own after what makes and names the index like
+// it, and after what makes anew those of its table and of the tables above.
+func (b *dbScript) linkOwnIndexes(own []ownIndex) {
+	for _, x := range own {
 		if maker, _, ok := b.node(x.copied); ok {
-			after(x.item, maker)
+			b.afterUnlessLoop(x.item, maker)
 		}
 		if x.state >= 0 {
-			after(x.item, x.state) // the copy may have had this one's name until then
+			b.afterUnlessLoop(x.item, x.state) // the copy may have had this one's name until then
 		}
 		for table := x.table; table != ""; table = b.partitionOf[table] {
 			if r, ok := b.remakes[table]; ok {
-				after(x.item, r.item)
+				b.afterUnlessLoop(x.item, r.item)
 			}
 		}
+	}
+}
+
+// afterUnlessLoop orders item i after need, unless need already follows i.
+func (b *dbScript) afterUnlessLoop(i, need int) {
+	if !b.g.reaches(need, i) {
+		b.g.add(i, need, nil)
 	}
 }

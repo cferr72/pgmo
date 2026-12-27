@@ -379,9 +379,10 @@ type dbScript struct {
 	// table's qualified name.
 	foreignKeys map[string][]foreignKeyItem
 	// ownIndexes are partitions' own indexes like one made with their parent's,
-	// and earlyTables the partitions an index above has to follow.
-	ownIndexes  []ownIndex
-	earlyTables []earlyTable
+	// attachedKeys those that are keys attached to another index, and
+	// earlyTables the partitions an index above has to follow.
+	ownIndexes, attachedKeys []ownIndex
+	earlyTables              []earlyTable
 	// copyNames are the partitions' indexes an item renames, renames those
 	// items by the partition's schema and name, and named the relations made
 	// as part of a table (linkCopyNames).
@@ -1448,6 +1449,7 @@ func (b *dbScript) link(edges []orderEdgeRow) error {
 	b.linkPartitionKeys()
 	b.linkPartitionIndexes()
 	b.linkCopyNames()
+	b.linkAttachedKeys()
 	return nil
 }
 
