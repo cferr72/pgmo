@@ -35,6 +35,9 @@ type tableParts struct {
 	// last are the names of the keys to add after all else that makes an index
 	// (lastKeys).
 	last []string
+	// remade are the names of the keys to add once the indexes made with the
+	// parent's are made anew (remadeKeys).
+	remade []string
 	// sequences are what its columns own (a serial's), which DROP TABLE drops
 	// and a default may call; partitions are every relation DROP TABLE of a
 	// partitioned one drops with it. ScriptTable reads both; a database script
@@ -66,7 +69,7 @@ func (sc *Scripter) readTable(ctx context.Context, schema, name string) (*tableP
 	if p.attached, err = t.attachedChanges(ctx, p.indexes); err != nil {
 		return nil, err
 	}
-	p.late, p.last = p.lateKeys(), p.lastKeys()
+	p.setKeys()
 	if err := withIndexParameters(p.constraints, p.indexes); err != nil {
 		return nil, err
 	}
@@ -88,6 +91,14 @@ func (sc *Scripter) readTable(ctx context.Context, schema, name string) (*tableP
 		return nil, err
 	}
 	return p, nil
+}
+
+// setKeys sets which of p's own keys are added after its CREATE, and when: one
+// of p.remade is in neither of the others.
+func (p *tableParts) setKeys() {
+	p.remade = p.remadeKeys()
+	remade := func(k string) bool { return slices.Contains(p.remade, k) }
+	p.late, p.last = slices.DeleteFunc(p.lateKeys(), remade), slices.DeleteFunc(p.lastKeys(), remade)
 }
 
 // ScriptTable scripts the table schema.name (ordinary or partitioned, a
@@ -175,7 +186,7 @@ func (sc *Scripter) tableScript(p *tableParts) (string, error) {
 			s.add(freeKeyName(name, o.name(t.Schema, k)))
 		}
 		for _, c := range made.constraints {
-			if made.addedKey(c) && !slices.Contains(made.last, c.Name) {
+			if made.addedKey(c) && !slices.Contains(made.last, c.Name) && !slices.Contains(made.remade, c.Name) {
 				s.add(addConstraint(t, name, c))
 			}
 		}
@@ -215,9 +226,10 @@ func wrapScript(op string, err error) error {
 	return fmt.Errorf("pgmo: %s: %w", op, err)
 }
 
-// addedKey reports a key of p's table that ALTER TABLE adds after the CREATE.
+// addedKey reports a key of p's table that ALTER TABLE adds after the CREATE,
+// or, one of p.remade, after the indexes made anew.
 func (p *tableParts) addedKey(c *Constraint) bool {
-	return p.repeatsKey(c) || inlineConstraint(c) && (slices.Contains(p.late, c.Name) || slices.Contains(p.last, c.Name))
+	return p.repeatsKey(c) || inlineConstraint(c) && (slices.Contains(p.late, c.Name) || slices.Contains(p.last, c.Name) || slices.Contains(p.remade, c.Name))
 }
 
 // repeatsKey reports a key of p's table over the columns of another before it.
@@ -546,6 +558,11 @@ func (sc *Scripter) tableTail(p *tableParts, name string) []string {
 			stmts = append(stmts, sc.attachedIndexStatements(p, i, name)...)
 		} else {
 			own = append(own, i)
+		}
+	}
+	for _, i := range own {
+		if c := p.remadeKey(i); c != nil {
+			stmts = append(stmts, addConstraint(t, name, c))
 		}
 	}
 	stmts = append(stmts, sc.indexStatements(own, name, t.Kind == RelationPartitionedTable)...)

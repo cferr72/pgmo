@@ -186,6 +186,77 @@ func TestLastKeys(t *testing.T) {
 	}
 }
 
+// Where a partition's indexes are made anew, its own keys like one of them are
+// added after that, under names free by then; in a database's script by an item
+// of their own, with all that the key has.
+func TestRemadeKeys(t *testing.T) {
+	up := ObjectName{Schema: "s", Name: "up"}
+	parts := func(remake bool) *tableParts {
+		p := &tableParts{table: &Table{OID: 30000, Schema: "s", Name: "t", Kind: RelationPartitionedTable, IsPartition: true,
+			Parents: []ObjectName{{"s", "p"}}, PartitionBound: "DEFAULT", PrivilegesDefault: true},
+			attached: map[OID]attachedChange{1: {remake: remake}}}
+		for k, x := range []struct {
+			name, column string
+			parent       ObjectName
+		}{{"copy", "a", up}, {"plain copy", "b", up}, {"t_a_key", "a", ObjectName{}}, {"b_own", "b", ObjectName{}}, {"other", "c", ObjectName{}}} {
+			oid := OID(k + 1)
+			p.indexes = append(p.indexes, &Index{OID: oid, Name: x.name, Constraint: x.name, Unique: true, Valid: true, KeyColumns: []string{x.column},
+				Parent: x.parent, Root: x.parent, ReplicaIdentity: x.name == "b_own", Comment: map[string]string{"b_own": "ix"}[x.name]})
+			p.constraints = append(p.constraints, &Constraint{OID: 100 + oid, Name: x.name, Kind: ConstraintUnique, Columns: []string{x.column},
+				IsLocal: x.parent.Name == "", Validated: true, Definition: "UNIQUE (" + x.column + ")", Comment: map[string]string{"b_own": "co"}[x.name]})
+		}
+		p.setKeys()
+		return p
+	}
+	if p := parts(false); p.remade != nil || !slices.Equal(p.late, []string{"t_a_key"}) {
+		t.Errorf("nothing made anew: remade %q, late %q", p.remade, p.late)
+	}
+	p := parts(true)
+	if want := []string{"t_a_key", "b_own"}; !slices.Equal(p.remade, want) || len(p.late) != 0 {
+		t.Fatalf("remade %q, late %q, want %q and none", p.remade, p.late, want)
+	}
+	sc := &Scripter{opts: DefaultScriptOptions(), db: &Database{server: &Server{}}}
+	inOrder := func(script string, order ...string) {
+		t.Helper()
+		last := -1
+		for _, w := range order {
+			at := strings.Index(script, w)
+			if at <= last || strings.Count(script, w) != 1 {
+				t.Errorf("%s: missing, repeated or out of order in\n%s", w, script)
+			}
+			last = at
+		}
+	}
+	script, err := sc.tableScript(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	inOrder(script, "CONSTRAINT other", "DETACH PARTITION", "made, 'plain copy')", "ADD CONSTRAINT t_a_key", "ADD CONSTRAINT b_own",
+		"REPLICA IDENTITY USING INDEX b_own", "COMMENT ON CONSTRAINT b_own", "COMMENT ON INDEX s.b_own")
+
+	b := fakeScript()
+	b.sc.db.server = &Server{}
+	b.addTable(p)
+	b.linkAttached()
+	b.linkPartitionIndexes()
+	table, key, remake := b.byAddr[addr("pg_class", 30000)], b.byAddr[addr("pg_constraint", 104)], b.remakes["s.t"].item
+	if key == table || b.g.needs[key][remake] == nil || b.g.needs[key][b.indexStates[addr("pg_class", 2)]] == nil {
+		t.Fatalf("the key's item %d needs %v; the table is %d, the indexes are made anew by %d", key, b.g.needs[key], table, remake)
+	}
+	if script, err = b.g.items[table].gen(); err != nil || strings.Contains(script, "b_own") || strings.Contains(script, "t_a_key") {
+		t.Errorf("the table's item: %v\n%s", err, script)
+	}
+	if script, err = b.g.items[key].gen(); err != nil {
+		t.Fatal(err)
+	}
+	inOrder(script, "ADD CONSTRAINT b_own", "COMMENT ON CONSTRAINT b_own", "REPLICA IDENTITY USING INDEX b_own", "COMMENT ON INDEX s.b_own")
+	for _, n := range b.named {
+		if want := map[string]int{"other": table, "b_own": key, "t_a_key": b.byAddr[addr("pg_constraint", 103)]}[n.name]; n.item != want {
+			t.Errorf("%s is made by item %d, want %d", n.name, n.item, want)
+		}
+	}
+}
+
 // A partition's own key is late where the server may give its name to an index
 // made with the parent's, and only there.
 func TestLateKeys(t *testing.T) {

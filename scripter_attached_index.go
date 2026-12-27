@@ -145,9 +145,12 @@ func sameSettings(a, b []ParameterSetting) bool {
 // names are the server's again, for attachedIndexStatements to set. Where that
 // would take something else along — a view needing the primary key, a
 // partition's own constraint — the block warns and leaves them.
+//
+// A key of the table's own like one of them would be attached in its place, and
+// is added after it (remadeKeys).
 func (sc *Scripter) remakeAttached(p *tableParts, rel string) string {
 	t := p.table
-	if len(t.Parents) != 1 || !slices.ContainsFunc(p.indexes, func(i *Index) bool { return p.madeWithParent(i) && p.attached[i.OID].remake }) {
+	if !p.remakes() {
 		return ""
 	}
 	lit := pgsql.QuoteLiteral
@@ -196,6 +199,12 @@ EXCEPTION WHEN dependent_objects_still_exist THEN
     RAISE WARNING USING MESSAGE = pg_catalog.format('the storage parameters of the indexes of %s are not restored: %s', part, SQLERRM);
 END
 `)
+}
+
+// remakes reports that remakeAttached makes p's indexes anew.
+func (p *tableParts) remakes() bool {
+	return len(p.table.Parents) == 1 &&
+		slices.ContainsFunc(p.indexes, func(i *Index) bool { return p.madeWithParent(i) && p.attached[i.OID].remake })
 }
 
 // makeUnnamed is the statement making p's index i, or the constraint it is of,
@@ -353,6 +362,38 @@ func (p *tableParts) lastKeys() []string {
 		}
 	}
 	return last
+}
+
+// remadeKeys are the names of p's own keys like an index that remakeAttached
+// makes anew: ATTACH PARTITION takes the first index that fits, which such a key
+// would be, made before. ALTER TABLE adds them once the others have their names
+// back.
+func (p *tableParts) remadeKeys() []string {
+	if !p.remakes() {
+		return nil
+	}
+	var remade []string
+	for _, x := range p.indexes {
+		if x.Constraint != "" && x.Parent.Name == "" &&
+			slices.ContainsFunc(p.indexes, func(i *Index) bool { return p.madeWithParent(i) && likeIndexes(x, i) }) {
+			remade = append(remade, x.Constraint)
+		}
+	}
+	return remade
+}
+
+// remadeKey is the constraint of p's index i where it is one of p.remade, else
+// nil.
+func (p *tableParts) remadeKey(i *Index) *Constraint {
+	if i.Constraint == "" || !slices.Contains(p.remade, i.Constraint) {
+		return nil
+	}
+	for _, c := range p.constraints {
+		if c.Name == i.Constraint {
+			return c
+		}
+	}
+	return nil
 }
 
 // givesName reports that the server may give name to an index made with p's
