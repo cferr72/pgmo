@@ -403,8 +403,9 @@ func TestTableConstraints(t *testing.T) {
 			t.Errorf("%s: no %q, or constraint triggers or a key's copies read:\n%s", c.version, c.want, last.Text)
 		}
 	}
-	if n := reflect.TypeFor[pgmo.Constraint]().NumField(); n != 20 {
-		t.Errorf("Constraint has %d fields; this test checks 20 — add the new one", n)
+	// 20, and nameTaken, which the Scripter sets.
+	if n := reflect.TypeFor[pgmo.Constraint]().NumField(); n != 21 {
+		t.Errorf("Constraint has %d fields; this test checks 21 — add the new one", n)
 	}
 }
 

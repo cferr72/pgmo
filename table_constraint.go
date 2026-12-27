@@ -168,6 +168,9 @@ type Constraint struct {
 
 	// Comment is COMMENT ON CONSTRAINT's text, empty for none.
 	Comment string
+
+	// nameTaken is set by the Scripter alone (markTakenNames).
+	nameTaken bool
 }
 
 // constraintColumns is the names of the attnums in the int2[] expression

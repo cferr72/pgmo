@@ -1,7 +1,9 @@
 package pgmo
 
 import (
+	"context"
 	"math"
+	"slices"
 	"strconv"
 
 	"github.com/radix29/pgmo/pgsql"
@@ -194,7 +196,7 @@ func (sc *Scripter) identityStatements(columns []*Column, table Persistence, own
 }
 
 // notNull is how a script writes a column's NOT NULL: name is "" for the
-// server's own choice.
+// server's own choice, where that is the name it has.
 type notNull struct {
 	write     bool
 	name      string
@@ -218,12 +220,61 @@ func columnNotNull(c *Column, constraints []*Constraint, table string) notNull {
 			return notNull{}
 		}
 		nn := notNull{write: true, name: k.Name, noInherit: k.NoInherit}
-		if k.Name == table+"_"+c.Name+"_not_null" {
+		if !k.nameTaken && defaultNotNullName(table, k) {
 			nn.name = ""
 		}
 		return nn
 	}
 	return notNull{write: c.Inherited == nil || !c.Inherited.NotNull}
+}
+
+// defaultNotNullName reports that the NOT NULL constraint k of the relation
+// named table has the name the server gives it where that is free. A name the
+// server had to cut is not told, and so written.
+func defaultNotNullName(table string, k *Constraint) bool {
+	return k.Kind == ConstraintNotNull && len(k.Columns) == 1 && k.Name == table+"_"+k.Columns[0]+"_not_null"
+}
+
+// takenNamesQuery reads which of the constraints $1 have the name of another
+// constraint of their schema. Not of one that is inherited: it is made with or
+// after its parent's, whose name it has.
+const takenNamesQuery = `SELECT co.oid
+FROM pg_catalog.pg_constraint co
+WHERE co.oid = ANY($1::pg_catalog.oid[])
+	AND EXISTS (SELECT FROM pg_catalog.pg_constraint o
+		WHERE o.conname = co.conname AND o.connamespace = co.connamespace AND o.oid <> co.oid AND o.coninhcount = 0)`
+
+// markTakenNames sets nameTaken on the NOT NULL constraints of the relation
+// named table that have their default name and share it with another table's:
+// CREATE TABLE … (LIKE …) copies the names (18+), and a CREATE that leaves the
+// name to the server then gets another, with a number. shown is the relation
+// in an error.
+func (sc *Scripter) markTakenNames(ctx context.Context, shown, table string, constraints []*Constraint) error {
+	var oids []uint32
+	for _, k := range constraints {
+		if defaultNotNullName(table, k) {
+			oids = append(oids, uint32(k.OID))
+		}
+	}
+	if len(oids) == 0 {
+		return nil
+	}
+	q, err := sc.db.server.onDatabase(ctx, sc.db.Name)
+	if err != nil {
+		return err
+	}
+	taken, err := scanRows(ctx, q, "read the constraint names taken beside table "+shown, func(scan func(...any) error) (OID, error) {
+		var o OID
+		err := scan(&o)
+		return o, err
+	}, takenNamesQuery, oids)
+	if err != nil {
+		return err
+	}
+	for _, k := range constraints {
+		k.nameTaken = slices.Contains(taken, k.OID)
+	}
+	return nil
 }
 
 // differsFromInherited reports that the NOT NULL constraint k, which the column
