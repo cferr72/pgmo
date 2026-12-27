@@ -377,7 +377,8 @@ ORDER BY n.nspname, c.relname, k.conname, k.oid`, args...)
 }
 
 // SequenceColumn is a column a sequence fills: its owner's (serial,
-// identity) or one whose default names the sequence.
+// identity) or one whose default names the sequence. For a column a partition
+// or an inheritance child inherits it is the parent's.
 type SequenceColumn struct {
 	Schema, Table, Column string
 
@@ -455,7 +456,28 @@ func (s *SequenceUsage) Used() float64 {
 	return min(max((float64(*s.LastValue)-float64(from))/way, 0), 1)
 }
 
-const sequenceUsageSelect = `SELECT c.oid, n.nspname::pg_catalog.text, c.relname::pg_catalog.text,
+// An inherited column, whose type only its parent can change, is followed up to
+// the table it comes from.
+const sequenceUsageSelect = `WITH RECURSIVE f (seq, rel, att, inherited) AS (
+	SELECT d.seq, d.rel, a.attname, a.attinhcount > 0
+	FROM (SELECT o.objid AS seq, o.refobjid AS rel, o.refobjsubid::pg_catalog.int2 AS att
+		FROM pg_catalog.pg_depend o
+		WHERE o.classid = 'pg_catalog.pg_class'::pg_catalog.regclass AND o.refclassid = 'pg_catalog.pg_class'::pg_catalog.regclass
+			AND o.refobjsubid > 0 AND o.deptype IN ('a', 'i')
+		UNION
+		SELECT u.refobjid, ad.adrelid, ad.adnum
+		FROM pg_catalog.pg_depend u
+		JOIN pg_catalog.pg_attrdef ad ON ad.oid = u.objid
+		WHERE u.classid = 'pg_catalog.pg_attrdef'::pg_catalog.regclass
+			AND u.refclassid = 'pg_catalog.pg_class'::pg_catalog.regclass) d
+	JOIN pg_catalog.pg_attribute a ON a.attrelid = d.rel AND a.attnum = d.att
+	UNION
+	SELECT f.seq, a.attrelid, a.attname, a.attinhcount > 0
+	FROM f
+	JOIN pg_catalog.pg_inherits i ON i.inhrelid = f.rel
+	JOIN pg_catalog.pg_attribute a ON a.attrelid = i.inhparent AND a.attname = f.att AND NOT a.attisdropped
+	WHERE f.inherited)
+SELECT c.oid, n.nspname::pg_catalog.text, c.relname::pg_catalog.text,
 	pg_catalog.format_type(s.seqtypid, NULL), s.seqmin, s.seqmax, s.seqincrement, s.seqcycle,
 	v.hidden, CASE WHEN NOT v.hidden THEN pg_catalog.pg_sequence_last_value(c.oid::pg_catalog.regclass) END,
 	COALESCE(fn.nspname::pg_catalog.text, ''), COALESCE(fc.relname::pg_catalog.text, ''), COALESCE(a.attname::pg_catalog.text, ''),
@@ -465,19 +487,10 @@ JOIN pg_catalog.pg_class c ON c.oid = s.seqrelid
 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
 CROSS JOIN LATERAL (SELECT NOT pg_catalog.has_sequence_privilege(c.oid, 'SELECT, USAGE')
 	OR c.relpersistence = 'u' AND pg_catalog.pg_is_in_recovery() AS hidden) v
-LEFT JOIN (SELECT o.objid AS seq, o.refobjid AS rel, o.refobjsubid::pg_catalog.int2 AS att
-	FROM pg_catalog.pg_depend o
-	WHERE o.classid = 'pg_catalog.pg_class'::pg_catalog.regclass AND o.refclassid = 'pg_catalog.pg_class'::pg_catalog.regclass
-		AND o.refobjsubid > 0 AND o.deptype IN ('a', 'i')
-	UNION
-	SELECT u.refobjid, ad.adrelid, ad.adnum
-	FROM pg_catalog.pg_depend u
-	JOIN pg_catalog.pg_attrdef ad ON ad.oid = u.objid
-	WHERE u.classid = 'pg_catalog.pg_attrdef'::pg_catalog.regclass
-		AND u.refclassid = 'pg_catalog.pg_class'::pg_catalog.regclass) f ON f.seq = c.oid
+LEFT JOIN f ON f.seq = c.oid AND NOT f.inherited
 LEFT JOIN pg_catalog.pg_class fc ON fc.oid = f.rel
 LEFT JOIN pg_catalog.pg_namespace fn ON fn.oid = fc.relnamespace
-LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid = f.rel AND a.attnum = f.att
+LEFT JOIN pg_catalog.pg_attribute a ON a.attrelid = f.rel AND a.attname = f.att
 WHERE c.relkind = 'S' AND c.relpersistence <> 't'`
 
 // SequenceUsage returns the usage of the sequences f keeps, temporary ones
