@@ -229,9 +229,9 @@ func buildFunctionCallScript(fn string, f *Function) string {
 	if f.Kind == RoutineWindow {
 		return "SELECT " + call + " OVER (<Window Definition,,>)\nFROM   <Table Name,,>;\n"
 	}
-	outs := false
+	outs := false // a record of INOUT arguments alone has its columns from them too
 	for _, a := range f.Arguments {
-		if !a.Mode.IsInput() {
+		if !a.Mode.IsInput() || a.Mode == ArgumentInOut && f.ReturnType == "record" {
 			outs = true
 			break
 		}
