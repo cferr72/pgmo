@@ -3,6 +3,8 @@ package pgmo
 import (
 	"slices"
 	"strings"
+
+	"github.com/radix29/pgmo/pgsql"
 )
 
 // ============================================================
@@ -12,7 +14,8 @@ import (
 // An index made with its parent's has the name the server gives it until the
 // item restating what it has of its own renames it. Another table's index, a
 // table or a view may have that name in the source, and its CREATE would fail
-// in between: it follows those items.
+// in between: it follows those items. Or another partition's index has it, which
+// the server then gives another: that one needs an item too.
 
 // copyName is what the server names a partition's index by, made with its
 // parent's and renamed by an item.
@@ -27,6 +30,15 @@ type copyName struct {
 type namedRelation struct {
 	schema, name string
 	item         int
+}
+
+// defaultName is a partition's index made with its parent's that has the name the
+// server gives it and nothing else of its own, and so no item; table is its
+// table's.
+type defaultName struct {
+	table int
+	on    *Table
+	index *Index
 }
 
 // takes reports that the server may give name to the index: its default one,
@@ -51,7 +63,9 @@ func (b *dbScript) addNames(table int, p *tableParts, made, states map[OID]int) 
 		if i, ok := states[x.OID]; ok {
 			items = append(items, i)
 			b.copyNames = append(b.copyNames, copyName{t.Schema, t.Name, defaultIndexName(t.Name, x), indexLabel(x)})
-		} else if x.Constraint != "" && !p.madeWithParent(x) {
+		} else if p.madeWithParent(x) {
+			b.defaultNames = append(b.defaultNames, defaultName{table, t, x})
+		} else if x.Constraint != "" {
 			maker := table
 			if p.remadeKey(x) != nil {
 				maker = made[x.OID]
@@ -69,6 +83,42 @@ func (b *dbScript) addNames(table int, p *tableParts, made, states map[OID]int) 
 		if q := c.IdentitySequence; q != nil {
 			b.named = append(b.named, namedRelation{q.Schema, q.Name, table})
 		}
+	}
+}
+
+// addDefaultNames adds an item giving its name back to each of defaultNames that
+// the server may give to an index an item renames: which of the two gets it
+// depends on the order they are made in. Two of defaultNames never have one
+// name.
+func (b *dbScript) addDefaultNames() {
+	taken := map[[2]string]bool{} // by schema and name
+	var uncertain []copyName
+	for _, c := range b.copyNames {
+		if c.def == "" {
+			uncertain = append(uncertain, c)
+		} else {
+			taken[[2]string{c.schema, c.def}] = true
+		}
+	}
+	for _, d := range b.defaultNames {
+		t, x := d.on, d.index
+		if !taken[[2]string{t.Schema, x.Name}] && !slices.ContainsFunc(uncertain, func(c copyName) bool {
+			return c.schema == t.Schema && c.takes(x.Name)
+		}) {
+			continue
+		}
+		o := b.sc.opts
+		b.part(d.table, ObjectAddress{}, ScriptedIndex, rankIndex, t.Schema, t.Name, x.Name,
+			"index "+pgsql.QualifiedName(t.Schema, x.Name),
+			statements(renameAttached(x, o.name(t.Schema, t.Name), o.name(t.Schema, x.Name))))
+		state := len(b.g.items) - 1
+		b.setIndexState(x.Address(), state)
+		b.copyNames = append(b.copyNames, copyName{t.Schema, t.Name, x.Name, indexLabel(x)})
+		if b.renames == nil {
+			b.renames = map[[2]string][]int{}
+		}
+		on := [2]string{t.Schema, t.Name}
+		b.renames[on] = append(b.renames[on], state)
 	}
 }
 

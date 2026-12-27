@@ -49,7 +49,23 @@ func TestLiveScriptCopyNames(t *testing.T) {
 		`CREATE INDEX ei ON s.e ((a + b))`,
 		`CREATE TABLE s.e1 PARTITION OF s.e FOR VALUES IN (1)`,
 		`ALTER INDEX s.e1_expr_idx RENAME TO owne`,
-		`CREATE VIEW s.e1_expr_idx AS SELECT 1 AS x`)
+		`CREATE VIEW s.e1_expr_idx AS SELECT 1 AS x`,
+		// Two partitions' copies with one default name: the second has it, the
+		// first another, and a table the one the server gave the second.
+		`CREATE TABLE s.g (a_b integer UNIQUE) PARTITION BY LIST (a_b)`,
+		`CREATE TABLE s.h (b integer UNIQUE) PARTITION BY LIST (b)`,
+		`CREATE TABLE s.g1 PARTITION OF s.g FOR VALUES IN (1)`,
+		`CREATE TABLE s.g1_a PARTITION OF s.h FOR VALUES IN (1)`,
+		`ALTER INDEX s.g1_a_b_key RENAME TO owng`,
+		`ALTER INDEX s.g1_a_b_key1 RENAME TO g1_a_b_key`,
+		`CREATE TABLE s.g1_a_b_key1 (b integer)`,
+		// One partition's, on an expression and on a column of that name.
+		`CREATE TABLE s.k (a integer, expr integer) PARTITION BY LIST (a)`,
+		`CREATE INDEX k1i ON s.k ((a + 1))`,
+		`CREATE INDEX k2i ON s.k (expr)`,
+		`CREATE TABLE s.k1 PARTITION OF s.k FOR VALUES IN (1)`,
+		`ALTER INDEX s.k1_expr_idx RENAME TO ownk`,
+		`ALTER INDEX s.k1_expr_idx1 RENAME TO k1_expr_idx`)
 	state := func() []string {
 		t.Helper()
 		l.exec(l.conn, `SET search_path = pg_catalog`) // as the script leaves it

@@ -117,3 +117,41 @@ func TestFollowIsNotNeed(t *testing.T) {
 		}
 	}
 }
+
+// addDefaultNames gives an item to a partition's index with the server's name for
+// it only where an index that is renamed may get that name first.
+func TestAddDefaultNames(t *testing.T) {
+	for _, c := range []struct {
+		what    string
+		renamed copyName
+		want    bool
+	}{
+		{"one default name", copyName{"s", "p1", "p1_a_b_key", "key"}, true},
+		{"other schema", copyName{"r", "p1", "p1_a_b_key", "key"}, false},
+		{"other name", copyName{"s", "p1", "p1_b_key", "key"}, false},
+		{"uncertain name", copyName{"s", "p1", "", "key"}, true},
+		{"uncertain name, other kind", copyName{"s", "p1", "", "idx"}, false},
+		{"uncertain name, other schema", copyName{"r", "p1", "", "key"}, false},
+	} {
+		b := fakeScript()
+		table := b.put(addr("pg_class", 20000), item(ScriptedTable, rankTable, "s", "p1_a", "p1_a", "p1_a", nil))
+		x := &Index{OID: 20001, Name: "p1_a_b_key", Constraint: "p1_a_b_key", KeyColumns: []string{"b"},
+			Parent: ObjectName{"s", "w_b_key"}, Root: ObjectName{"s", "w_b_key"}}
+		b.copyNames = []copyName{c.renamed}
+		b.addNames(table, &tableParts{table: &Table{Schema: "s", Name: "p1_a"}, indexes: []*Index{x}}, nil, nil)
+		b.addDefaultNames()
+		state, ok := b.indexStates[x.Address()]
+		if ok != c.want {
+			t.Errorf("%s: item %v, want %v", c.what, ok, c.want)
+		}
+		if !ok {
+			continue
+		}
+		if b.g.needs[state][table] == nil {
+			t.Errorf("%s: the item does not need the table", c.what)
+		}
+		if got := b.renames[[2]string{"s", "p1_a"}]; len(got) != 1 || got[0] != state || len(b.copyNames) != 2 {
+			t.Errorf("%s: renames %v of %v, want item %d", c.what, got, b.copyNames, state)
+		}
+	}
+}
