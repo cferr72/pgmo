@@ -70,6 +70,21 @@ func TestAttachedIndexStatements(t *testing.T) {
 	if got := sc.attachedIndexStatements(p, plain, "s.t"); len(got) != 1 || !strings.HasPrefix(got[0], "DO $$\nDECLARE") {
 		t.Errorf("a name that may be taken: %q", got)
 	}
+	// So may one whose name is not certain, on an expression, but not one of
+	// the table's own, made under its name, nor a key's, which ends otherwise.
+	expr := &Index{Name: "mine", KeyColumns: []string{"lower(b)"}, Parent: root, Root: root}
+	p.indexes[1] = expr
+	if got := sc.attachedIndexStatements(p, plain, "s.t"); len(got) != 1 || !strings.HasPrefix(got[0], "DO $$\nDECLARE") {
+		t.Errorf("a name that an index on an expression may take: %q", got)
+	}
+	expr.Exclusion, expr.Constraint = true, "mine"
+	if got := sc.attachedIndexStatements(p, plain, "s.t"); got != nil {
+		t.Errorf("beside an exclusion constraint's: %q", got)
+	}
+	p.indexes[1] = &Index{Name: "mine", KeyColumns: []string{"lower(b)"}}
+	if got := sc.attachedIndexStatements(p, plain, "s.t"); got != nil {
+		t.Errorf("beside an index of the table's own: %q", got)
+	}
 	full := &Index{OID: 2, Name: "I i", Constraint: "I i", Tablespace: "f s", Comment: "ix", Clustered: true, ReplicaIdentity: true,
 		ColumnStatistics: []IndexColumnStatistics{{2, 7}}, Parent: ObjectName{"s", "mid"}, Root: root}
 	p.constraints = []*Constraint{{Name: "I i", Comment: "co"}}
