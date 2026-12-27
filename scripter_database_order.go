@@ -417,7 +417,9 @@ func (g *orderGraph) sort(detach detacher) ([]int, []string) {
 	var out []int
 	var warnings []string
 	for len(out) < len(g.items) {
-		if h.Len() == 0 {
+		// Default privileges and event triggers act on what is created after
+		// them: with nothing else ready, the loops left are broken first.
+		if h.Len() == 0 || g.items[h.idx[0]].rank >= rankDefaultPrivileges && g.waiting() {
 			warnings = append(warnings, g.repair(detach, push)...)
 			continue
 		}
@@ -434,6 +436,17 @@ func (g *orderGraph) sort(detach detacher) ([]int, []string) {
 		}
 	}
 	return out, warnings
+}
+
+// waiting reports whether an item of those before the default privileges
+// still needs another. None needs one of the later items.
+func (g *orderGraph) waiting() bool {
+	for i, it := range g.items {
+		if !g.queued[i] && it.rank < rankDefaultPrivileges {
+			return true
+		}
+	}
+	return false
 }
 
 // lowestNeed is the lowest-ordered item i still needs.

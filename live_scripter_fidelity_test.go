@@ -298,6 +298,9 @@ func TestLiveScriptFidelity(t *testing.T) {
 	l.fixture()
 	l.loopFixture()
 	l.fidelityFixture()
+	// Set once the objects exist, for the role replaying the script: none of
+	// them may be given it, one of a repaired loop included.
+	l.exec(l.conn, `ALTER DEFAULT PRIVILEGES IN SCHEMA "S s" GRANT INSERT ON TABLES TO `+pgsql.QuoteIdent(l.own2))
 	// pg_dump writes a language whose handler is a system function as a bare
 	// CREATE LANGUAGE, which only a template or an extension can restore: the
 	// fixture's plx is pg_dump's gap, not pgmo's.
