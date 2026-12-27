@@ -26,6 +26,31 @@ func writtenNotNull(columns []*Column, c *Constraint) bool {
 	})
 }
 
+// attachedNotNull reports a NOT NULL constraint that the partition of columns
+// only inherits and PARTITION OF cannot give it (differsFromInherited): written
+// there it is the partition's own too, and stays when the parent's is dropped.
+// ATTACH PARTITION leaves it inherited alone.
+func attachedNotNull(columns []*Column, constraints []*Constraint) bool {
+	return slices.ContainsFunc(constraints, func(c *Constraint) bool {
+		return !c.IsLocal && writtenNotNull(columns, c)
+	})
+}
+
+// localNotNulls are the NOT NULL constraints that the partition of columns both
+// inherits and has as its own. ATTACH PARTITION leaves them inherited alone;
+// ADD CONSTRAINT under the same name makes them its own again.
+func localNotNulls(columns []*Column, constraints []*Constraint) []*Constraint {
+	var out []*Constraint
+	for _, c := range constraints {
+		if c.Kind == ConstraintNotNull && c.IsLocal && c.Validated && slices.ContainsFunc(columns, func(x *Column) bool {
+			return len(c.Columns) == 1 && x.Name == c.Columns[0] && x.Inherited != nil && x.Inherited.NotNullName != ""
+		}) {
+			out = append(out, c)
+		}
+	}
+	return out
+}
+
 // inheritedComment reports a comment on c, a constraint the table of columns
 // takes from a parent and no statement of its script writes, under the name it
 // gets there.

@@ -1248,7 +1248,7 @@ func (b *dbScript) collectForeignData() error {
 		own := *p
 		own.triggers, own.statistics = nil, nil
 		columns, constraints := p.columns, p.constraints
-		if f.IsPartition && len(f.Parents) == 1 && reorderedColumns(columns) { // as foreignTableScript's
+		if f.IsPartition && len(f.Parents) == 1 && foreignMadeApart(columns, constraints) { // as foreignTableScript's
 			columns, constraints = standaloneParts(columns, constraints)
 		}
 		comments := inheritedComments(columns, constraints)
