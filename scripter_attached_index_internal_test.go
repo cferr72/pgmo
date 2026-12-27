@@ -100,7 +100,8 @@ func TestAttachedIndexStatements(t *testing.T) {
 // A partitioned partition's indexes are made anew, all of them and unnamed,
 // when one has storage parameters of its own.
 func TestRemakeAttached(t *testing.T) {
-	sc := &Scripter{opts: ScriptOptions{SchemaQualify: true, IfNotExists: true}}
+	server := &Server{version: PostgreSQL18 + 5}
+	sc := &Scripter{opts: ScriptOptions{SchemaQualify: true, IfNotExists: true}, db: &Database{server: server}}
 	root := func(n string) ObjectName { return ObjectName{"s", n} }
 	p := &tableParts{table: &Table{Schema: "s", Name: "m", Parents: []ObjectName{{"s", "p"}}, PartitionBound: "FOR VALUES IN ('a')", Kind: RelationPartitionedTable},
 		indexes: []*Index{
@@ -125,6 +126,11 @@ func TestRemakeAttached(t *testing.T) {
 		if !strings.Contains(got, w) {
 			t.Errorf("no %s in\n%s", w, got)
 		}
+	}
+	// One that attaches no exclusion constraint makes its own.
+	server.version = PostgreSQL18 + 4
+	if got, w := sc.remakeAttached(p, "s.m"), `ADD PRIMARY KEY (k)'),`+"\n        ('s.c', NULL)\n    )"; !strings.Contains(got, w) {
+		t.Errorf("no %s in\n%s", w, got)
 	}
 }
 

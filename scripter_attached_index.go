@@ -141,7 +141,9 @@ func sameSettings(a, b []ParameterSetting) bool {
 // attaches it.
 //
 // All are made anew, in the order of the parent's: the server attaches the
-// first that fits to each of the parent's in that order, and two may fit. The
+// first that fits to each of the parent's in that order, and two may fit. An
+// exclusion constraint is only dropped where the server attaches none
+// (attachesExclusions): it makes one of its own, beside any that is there. The
 // names are the server's again, for attachedIndexStatements to set. Where that
 // would take something else along — a view needing the primary key, a
 // partition's own constraint — the block warns and leaves them.
@@ -156,9 +158,14 @@ func (sc *Scripter) remakeAttached(p *tableParts, rel string) string {
 	lit := pgsql.QuoteLiteral
 	var makes []string
 	for _, i := range p.indexes {
-		if p.madeWithParent(i) {
-			makes = append(makes, "("+lit(i.Root.QualifiedName())+", "+lit(sc.makeUnnamed(p, i, rel))+")")
+		if !p.madeWithParent(i) {
+			continue
 		}
+		stmt := "NULL"
+		if !i.Exclusion || attachesExclusions(sc.db.server.version) {
+			stmt = lit(sc.makeUnnamed(p, i, rel))
+		}
+		makes = append(makes, "("+lit(i.Root.QualifiedName())+", "+stmt+")")
 	}
 	parent := t.Parents[0].QualifiedName()
 	return "DO " + pgsql.QuoteDollar(`
@@ -172,7 +179,7 @@ BEGIN
     SELECT pg_catalog.array_agg(i.indexrelid),
         pg_catalog.array_agg(CASE WHEN c.oid IS NULL THEN pg_catalog.format('DROP INDEX %s', i.indexrelid::pg_catalog.regclass)
             ELSE pg_catalog.format('ALTER TABLE %s DROP CONSTRAINT %I', part, c.conname) END),
-        pg_catalog.array_agg(v.make ORDER BY h.inhparent)
+        pg_catalog.array_agg(v.make ORDER BY h.inhparent) FILTER (WHERE v.make IS NOT NULL)
     INTO attached, drops, makes
     FROM (VALUES
         `+strings.Join(makes, ",\n        ")+`
