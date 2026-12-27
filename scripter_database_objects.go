@@ -818,6 +818,7 @@ func (b *dbScript) part(rel int, addr ObjectAddress, kind ScriptedKind, rank int
 // addTable adds a table's item and its parts' (see
 // ScriptDatabaseObjectList).
 func (b *dbScript) addTable(p *tableParts) {
+	p.setKeysApart()
 	sc, o, t := b.sc, b.sc.opts, p.table
 	rel := o.name(t.Schema, t.Name)
 	qrel := pgsql.QualifiedName(t.Schema, t.Name)
