@@ -3,6 +3,7 @@ package pgmo
 import (
 	"context"
 	"slices"
+	"strings"
 
 	"github.com/radix29/pgmo/pgsql"
 )
@@ -101,33 +102,80 @@ func (t *Table) constraintCopyIndexes(ctx context.Context, c *Constraint, indexe
 	if err != nil {
 		return nil, err
 	}
-	top := indexSettings{tablespace: indexes[k].Tablespace, options: indexes[k].Options}
+	top := indexSettings{parent: true, tablespace: indexes[k].Tablespace, options: indexes[k].Options}
 	if c.Kind == ConstraintExclusion {
 		top.tablespace = "" // its definition leaves it out
 	}
 	apart := c.Kind != ConstraintExclusion || attachesExclusions(t.db.server.version)
-	above := map[ObjectName][]indexSettings{{Schema: t.Schema, Name: indexes[k].Name}: {top}}
-	var out []copyIndex
-	for _, r := range rows {
-		over := above[r.index.Parent]
-		if r.partitioned {
-			above[ObjectName{Schema: r.table.Schema, Name: r.index.Name}] = append(slices.Clone(over),
-				indexSettings{tablespace: r.index.Tablespace, options: r.index.Options})
-		}
-		r.taken = r.taken && apart
-		if r.change, err = attachedDifference(r.index, over, r.partitioned); err != nil {
-			return nil, err
-		}
-		out = append(out, r)
+	for k := range rows {
+		rows[k].taken = rows[k].taken && apart
 	}
-	return out, nil
+	return rows, setCopyChanges(ObjectName{Schema: t.Schema, Name: indexes[k].Name}, top, rows)
 }
 
-// copyIndexStatements restate what each of copies, made with a key of a table
-// in schema, has of its own. Nothing for one with only the name the server
-// gives it, unless it gives another of them the same, or may where that is not
-// certain (copyName.takes): which one gets it then depends on the order they
-// are made in. named says that they were made under their names (addKeyApart).
+// plainCopyIndexes reads the indexes t's partitions have for i, an index of t's
+// no constraint creates and attached to none. apart says that CREATE INDEX on t
+// would not make them all as they are, whatever follows it: it would take
+// another for one (plainCopyIndexesQuery), or one is partitioned with storage
+// parameters of its own, or has its columns in another order or with other
+// operator classes, as one made by hand and attached may.
+func (t *Table) plainCopyIndexes(ctx context.Context, i *Index) (copies []copyIndex, apart bool, err error) {
+	copies, err = t.copyIndexes(ctx, "list the partitions' indexes of "+i.Name+" on "+t.QualifiedName(), plainCopyIndexesQuery, i.OID)
+	if err != nil {
+		return nil, false, err
+	}
+	top := indexSettings{parent: true, tablespace: i.Tablespace, options: i.Options}
+	if err := setCopyChanges(ObjectName{Schema: t.Schema, Name: i.Name}, top, copies); err != nil {
+		return nil, false, err
+	}
+	keys := indexKeys(i.Definition)
+	return copies, slices.ContainsFunc(copies, func(x copyIndex) bool {
+		return x.taken || x.change.remake || indexKeys(x.index.Definition) != keys
+	}), nil
+}
+
+// indexKeys is the part of an index's definition naming its method and columns.
+func indexKeys(def string) string {
+	if at := topLevelKeyword(def, "USING"); at >= 0 {
+		def = def[at:]
+	}
+	for _, kw := range []string{"WITH", "WHERE"} {
+		if at := topLevelKeyword(def, kw); at >= 0 {
+			def = def[:at]
+		}
+	}
+	return strings.TrimSpace(def)
+}
+
+// setCopyChanges sets the change of each of copies, the indexes made with the
+// one named name, whose settings are top, each after those above it.
+func setCopyChanges(name ObjectName, top indexSettings, copies []copyIndex) error {
+	above := map[ObjectName][]indexSettings{name: {top}}
+	for k := range copies {
+		x := &copies[k]
+		over := above[x.index.Parent]
+		if x.partitioned {
+			under := slices.Clone(over)
+			for j := range under {
+				under[j].parent = false
+			}
+			above[ObjectName{Schema: x.table.Schema, Name: x.index.Name}] = append(under,
+				indexSettings{parent: true, tablespace: x.index.Tablespace, options: x.index.Options})
+		}
+		var err error
+		if x.change, err = attachedDifference(x.index, over, x.partitioned); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// copyIndexStatements restate what each of copies, made with a key or an index
+// of a table in schema, has of its own. Nothing for one with only the name the
+// server gives it, unless it gives another of them the same, or may where that
+// is not certain (copyName.takes): which one gets it then depends on the order
+// they are made in. named says that they were made under their names
+// (addKeyApart).
 func (sc *Scripter) copyIndexStatements(schema string, copies []copyIndex, named bool) []string {
 	defaults := map[ObjectName]int{}
 	var uncertain []copyName

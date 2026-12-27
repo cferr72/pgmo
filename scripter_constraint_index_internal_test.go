@@ -106,3 +106,36 @@ func TestAttachesExclusions(t *testing.T) {
 		}
 	}
 }
+
+func TestIndexKeys(t *testing.T) {
+	for def, want := range map[string]string{
+		`CREATE INDEX i ON ONLY s.p USING btree (a, b)`:                                         `USING btree (a, b)`,
+		`CREATE INDEX "USING x" ON p1 USING btree (a DESC) WITH (fillfactor='50')`:              `USING btree (a DESC)`,
+		`CREATE INDEX i ON p USING btree (a) INCLUDE (b) NULLS NOT DISTINCT WHERE (b > 0)`:      `USING btree (a) INCLUDE (b) NULLS NOT DISTINCT`,
+		`CREATE INDEX i ON p USING gin (a gin_x) WITH (fastupdate='off') WHERE (a IS NOT NULL)`: `USING gin (a gin_x)`,
+	} {
+		if got := indexKeys(def); got != want {
+			t.Errorf("%s: got %q, want %q", def, got, want)
+		}
+	}
+}
+
+func TestSetCopyChanges(t *testing.T) {
+	fill := func(v string) []ParameterSetting { return []ParameterSetting{{Name: "fillfactor", Value: v}} }
+	copies := []copyIndex{
+		{table: &Table{Schema: "s", Name: "mid"}, partitioned: true, index: &Index{Name: "m", Parent: ObjectName{"s", "i"}, Options: fill("60")}},
+		{table: &Table{Schema: "s", Name: "t1"}, index: &Index{Name: "t1i", Parent: ObjectName{"s", "i"}, Options: fill("80")}},
+		{table: &Table{Schema: "s", Name: "low"}, partitioned: true, index: &Index{Name: "l", Parent: ObjectName{"s", "m"}, Options: fill("60")}},
+		{table: &Table{Schema: "s", Name: "t2"}, index: &Index{Name: "t2i", Parent: ObjectName{"s", "l"}, Options: fill("60"), Tablespace: "ts"}},
+		{table: &Table{Schema: "s", Name: "own"}, partitioned: true, index: &Index{Name: "o", Parent: ObjectName{"s", "m"}, Options: fill("80")}},
+	}
+	if err := setCopyChanges(ObjectName{"s", "i"}, indexSettings{parent: true, options: fill("80")}, copies); err != nil {
+		t.Fatal(err)
+	}
+	want := []attachedChange{{remake: true}, {}, {}, {tablespace: true, set: "(fillfactor = '60')"}, {remake: true}}
+	for k, x := range copies {
+		if x.change != want[k] {
+			t.Errorf("%s: got %+v, want %+v", x.index.Name, x.change, want[k])
+		}
+	}
+}
