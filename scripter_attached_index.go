@@ -373,7 +373,7 @@ func (p *tableParts) lateKeys() []string {
 // that one. ALTER TABLE adds these keys after it and after ATTACH PARTITION,
 // which may give their names to the copies it makes (freeKeyName).
 func (p *tableParts) lastKeys() []string {
-	if !p.reordered() && !p.keyAttached() {
+	if !p.madeApart() {
 		return nil
 	}
 	var last []string

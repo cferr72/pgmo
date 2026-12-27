@@ -179,6 +179,12 @@ func TestLastKeys(t *testing.T) {
 		if !slices.Equal(p.last, tc.want) {
 			t.Errorf("%+v: got %q", tc, p.last)
 		}
+		if !tc.reordered && !tc.local { // made apart for a foreign key's name
+			p.keyCopies = []*Constraint{{Name: "fk", Kind: ConstraintForeignKey}}
+			if got := p.lastKeys(); !slices.Equal(got, []string{"a_own"}) {
+				t.Errorf("beside a renamed copy of a foreign key: got %q", got)
+			}
+		}
 		if !tc.local {
 			continue
 		}
