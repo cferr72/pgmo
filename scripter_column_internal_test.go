@@ -32,6 +32,8 @@ func TestColumnNotNull(t *testing.T) {
 			{Name: "ck", Kind: ConstraintCheck, Columns: []string{"a"}, IsLocal: true, Validated: true},
 			{Name: name, Kind: ConstraintNotNull, Columns: []string{"a"}, IsLocal: local, Validated: validated, NoInherit: noInherit}}
 	}
+	taken := nn("t_a_not_null", true, true, false)
+	taken[2].nameTaken = true
 	for what, tc := range map[string]struct {
 		c    *Column
 		cons []*Constraint
@@ -42,6 +44,7 @@ func TestColumnNotNull(t *testing.T) {
 		"before 18, inherited": {&Column{Name: "a", NotNull: true, Inherited: &InheritedColumn{NotNull: true}}, nil, notNull{}},
 		"before 18, beyond":    {&Column{Name: "a", NotNull: true, Inherited: &InheritedColumn{}}, nil, notNull{write: true}},
 		"the server's name":    {c, nn("t_a_not_null", true, true, false), notNull{write: true}},
+		"the server's, taken":  {c, taken, notNull{write: true, name: "t_a_not_null"}},
 		"a name":               {c, nn("n", true, true, true), notNull{write: true, name: "n", noInherit: true}},
 		"inherited":            {c, nn("n", false, true, false), notNull{}},
 		"inherited alike":      {&Column{Name: "a", NotNull: true, Inherited: &InheritedColumn{NotNull: true, NotNullName: "n"}}, nn("n", false, true, false), notNull{}},

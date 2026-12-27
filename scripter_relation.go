@@ -67,6 +67,9 @@ func (sc *Scripter) readTable(ctx context.Context, schema, name string) (*tableP
 	if p.constraints, err = t.Constraints(ctx); err != nil {
 		return nil, err
 	}
+	if err := sc.markTakenNames(ctx, t.QualifiedName(), t.Name, p.constraints); err != nil {
+		return nil, err
+	}
 	if p.indexes, err = t.Indexes(ctx); err != nil {
 		return nil, err
 	}
@@ -1415,6 +1418,9 @@ func (sc *Scripter) readForeignTable(ctx context.Context, schema, name string) (
 		return nil, err
 	}
 	if p.constraints, err = f.Constraints(ctx); err != nil {
+		return nil, err
+	}
+	if err := sc.markTakenNames(ctx, f.QualifiedName(), f.Name, p.constraints); err != nil {
 		return nil, err
 	}
 	if p.triggers, err = f.Triggers(ctx); err != nil {
