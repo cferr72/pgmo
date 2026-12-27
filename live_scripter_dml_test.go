@@ -76,6 +76,7 @@ func TestLiveScripterDML(t *testing.T) {
 		`CREATE FUNCTION app.f(a integer, text) RETURNS integer LANGUAGE sql AS 'SELECT $1'`,
 		`CREATE FUNCTION app.s(VARIADIC v text[]) RETURNS SETOF text LANGUAGE sql AS 'SELECT unnest($1)'`,
 		`CREATE FUNCTION app.o(a integer, OUT x integer, OUT y text) LANGUAGE sql AS 'SELECT $1, ''y'''`,
+		`CREATE FUNCTION app.io(INOUT a integer, INOUT b text) LANGUAGE sql AS 'SELECT $1, $2'`,
 		`CREATE FUNCTION app.r() RETURNS SETOF record LANGUAGE sql AS 'SELECT 1, ''a''::text'`,
 		`CREATE FUNCTION app.tf() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RETURN NEW; END'`,
 		`CREATE PROCEDURE app.p(a integer, INOUT b text, OUT c integer) LANGUAGE plpgsql AS 'BEGIN c := a; END'`,
@@ -113,6 +114,7 @@ func TestLiveScripterDML(t *testing.T) {
 		{"call f", func() (string, error) { return sc.ScriptFunctionCall(ctx, "app", "f", nil) }, "SELECT app.f(<a, integer,>, <$2, text,>);"},
 		{"call s", func() (string, error) { return sc.ScriptFunctionCall(ctx, "app", "s", nil) }, "FROM   app.s(VARIADIC <v, text[],>)"},
 		{"call o", func() (string, error) { return sc.ScriptFunctionCall(ctx, "app", "o", nil) }, "FROM   app.o(<a, integer,>)"},
+		{"call io", func() (string, error) { return sc.ScriptFunctionCall(ctx, "app", "io", nil) }, "FROM   app.io(<a, integer,>, <b, text,>);"},
 		{"call r", func() (string, error) { return sc.ScriptFunctionCall(ctx, "app", "r", nil) }, "FROM   app.r() AS r(<Column Definitions,,>)"},
 		{"execute p", func() (string, error) { return sc.ScriptExecute(ctx, "app", "p", nil) }, "CALL app.p(<a, integer,>, <b, text,>, NULL);"},
 	} {
