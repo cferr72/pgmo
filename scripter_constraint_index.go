@@ -101,13 +101,23 @@ func (t *Table) constraintCopyIndexes(ctx context.Context, c *Constraint, indexe
 
 // copyIndexStatements restate what each of copies, made with a key of a table
 // in schema, has of its own. Nothing for one with only the name the server
-// gives it, unless it gives another of them the same: which one gets it then
-// depends on the order they are made in. named says that they were made under
-// their names (addKeyApart).
+// gives it, unless it gives another of them the same, or may where that is not
+// certain (copyName.takes): which one gets it then depends on the order they
+// are made in. named says that they were made under their names (addKeyApart).
 func (sc *Scripter) copyIndexStatements(schema string, copies []copyIndex, named bool) []string {
 	defaults := map[ObjectName]int{}
+	var uncertain []copyName
 	for _, x := range copies {
-		defaults[ObjectName{Schema: x.table.Schema, Name: defaultIndexName(x.table.Name, x.index)}]++
+		def := defaultIndexName(x.table.Name, x.index)
+		if def == "" {
+			uncertain = append(uncertain, copyName{x.table.Schema, x.table.Name, def, indexLabel(x.index)})
+		} else {
+			defaults[ObjectName{Schema: x.table.Schema, Name: def}]++
+		}
+	}
+	shared := func(x copyIndex) bool {
+		return defaults[ObjectName{Schema: x.table.Schema, Name: x.index.Name}] > 1 ||
+			slices.ContainsFunc(uncertain, func(c copyName) bool { return c.schema == x.table.Schema && c.takes(x.index.Name) })
 	}
 	var stmts []string
 	for _, x := range copies {
@@ -127,7 +137,7 @@ func (sc *Scripter) copyIndexStatements(schema string, copies []copyIndex, named
 			if len(own) > 0 {
 				own = own[1:] // renameAttached
 			}
-		} else if len(own) == 0 && defaults[ObjectName{Schema: x.table.Schema, Name: x.index.Name}] > 1 {
+		} else if len(own) == 0 && shared(x) {
 			own = []string{renameAttached(x.index, rel, in.opts.name(x.table.Schema, x.index.Name))}
 		}
 		stmts = append(stmts, own...)
