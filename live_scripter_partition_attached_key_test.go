@@ -96,6 +96,46 @@ func TestLiveScriptPartitionAttachedExclusions(t *testing.T) {
 	l.checkPartitionScripts("y1", "y2")
 }
 
+// TestLiveScriptPartitionKeysBesideForeignKey: the scripts of a partition and of
+// the database keep its own keys like the copy of its parent's, where its copy
+// of its parent's foreign key has a name of its own: that one is added before
+// ATTACH PARTITION, which takes for its copies the first key that fits.
+func TestLiveScriptPartitionKeysBesideForeignKey(t *testing.T) {
+	l := newLiveScripter(t)
+	l.exec(l.conn,
+		`CREATE SCHEMA s`,
+		`CREATE TABLE s.r (id integer PRIMARY KEY)`,
+		`CREATE TABLE s.p (k integer NOT NULL, a integer NOT NULL, CONSTRAINT pk UNIQUE (k, a), CONSTRAINT fk FOREIGN KEY (a) REFERENCES s.r) PARTITION BY LIST (k)`,
+		// Its own key's name sorts before the copy's; it is the one the server
+		// gives the copy; and the partition is itself partitioned, the copy with
+		// parameters of its own.
+		`CREATE TABLE s.p1 PARTITION OF s.p FOR VALUES IN (1)`,
+		`ALTER TABLE s.p1 ADD CONSTRAINT own1 UNIQUE (k, a) WITH (fillfactor = 60)`,
+		`COMMENT ON CONSTRAINT own1 ON s.p1 IS 'its own'`,
+		`COMMENT ON CONSTRAINT p1_k_a_key ON s.p1 IS 'a copy'`,
+		`ALTER TABLE s.p1 REPLICA IDENTITY USING INDEX own1`,
+		`CREATE TABLE s.p2 (k integer NOT NULL, a integer NOT NULL, CONSTRAINT z2 UNIQUE (k, a))`,
+		`ALTER TABLE s.p ATTACH PARTITION s.p2 FOR VALUES IN (2)`,
+		`ALTER TABLE s.p2 ADD CONSTRAINT p2_k_a_key UNIQUE (k, a), ADD CONSTRAINT unlike UNIQUE (a, k)`,
+		`CREATE TABLE s.p3 (k integer NOT NULL, a integer NOT NULL, CONSTRAINT z3 UNIQUE (k, a) WITH (fillfactor = 50)) PARTITION BY LIST (k)`,
+		`ALTER TABLE s.p ATTACH PARTITION s.p3 FOR VALUES IN (3)`,
+		`ALTER TABLE s.p3 ADD CONSTRAINT own3 UNIQUE (k, a)`,
+		`ALTER TABLE s.p1 RENAME CONSTRAINT fk TO fk1`,
+		`ALTER TABLE s.p2 RENAME CONSTRAINT fk TO fk2`,
+		`ALTER TABLE s.p3 RENAME CONSTRAINT fk TO fk3`)
+	l.checkPartitionScripts("p1", "p2", "p3")
+	want := l.attachedKeyState()
+	r := l.scriptDatabase(DefaultScriptOptions(), ObjectScriptOptions{})
+	if len(r.Warnings) > 0 {
+		t.Errorf("warnings %q", r.Warnings)
+	}
+	l.recreate()
+	l.exec(l.conn, r.String())
+	if got := l.attachedKeyState(); !slices.Equal(got, want) {
+		t.Errorf("database:\ngot  %q\nwant %q\n%s", got, want, r)
+	}
+}
+
 // checkPartitionScripts replays the DROP and CREATE script of each partition in
 // the schema s, which is to change nothing.
 func (l *liveScripter) checkPartitionScripts(names ...string) {

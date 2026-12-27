@@ -79,11 +79,11 @@ func (sc *Scripter) readTable(ctx context.Context, schema, name string) (*tableP
 	if p.attached, err = t.attachedChanges(ctx, p.indexes); err != nil {
 		return nil, err
 	}
-	p.setKeys()
-	if err := withIndexParameters(p.constraints, p.indexes); err != nil {
+	if p.keyCopies, err = t.partitionKeyCopies(ctx, p.constraints); err != nil {
 		return nil, err
 	}
-	if p.keyCopies, err = t.partitionKeyCopies(ctx, p.constraints); err != nil {
+	p.setKeys()
+	if err := withIndexParameters(p.constraints, p.indexes); err != nil {
 		return nil, err
 	}
 	if p.triggers, err = t.Triggers(ctx); err != nil {
@@ -102,7 +102,7 @@ func (sc *Scripter) readTable(ctx context.Context, schema, name string) (*tableP
 }
 
 // setKeys sets which of p's own keys are added after its CREATE, and when: one
-// of p.remade is in neither of the others.
+// of p.remade is in neither of the others. It needs p.keyCopies.
 func (p *tableParts) setKeys() {
 	p.remade = p.remadeKeys()
 	remade := func(k string) bool { return slices.Contains(p.remade, k) }
@@ -305,9 +305,15 @@ func reorderedColumns(columns []*Column) bool {
 	return false
 }
 
+// madeApart reports a partition made as a table of its own and attached, as
+// PARTITION OF cannot make it as it is.
+func (p *tableParts) madeApart() bool {
+	return p.reordered() || p.keyAttached() || len(p.keyCopies) > 0
+}
+
 // made is p as its CREATE TABLE writes it, and whether ATTACH PARTITION follows.
 func (p *tableParts) made() (*tableParts, bool) {
-	if p.reordered() || p.keyAttached() || len(p.keyCopies) > 0 {
+	if p.madeApart() {
 		return p.standalone(), true
 	}
 	return p, false
