@@ -23,6 +23,10 @@ import (
 // current value is data, not DDL, and is not restated. An identity
 // column's sequence is its column's: a note saying so.
 func (sc *Scripter) ScriptSequence(ctx context.Context, schema, name string) (string, error) {
+	sc, err := sc.remaking(ctx, schema)
+	if err != nil {
+		return "", err
+	}
 	return scriptOf(ctx, sc.in(schema), func(ctx context.Context) (*Sequence, error) {
 		return sc.db.SequenceByName(ctx, schema, name)
 	}, func(q *Sequence) (string, error) { return sc.sequenceScript(q, true) })
@@ -105,7 +109,7 @@ func (sc *Scripter) sequenceTail(q *Sequence, qname string, ownedBy bool) []stri
 		stmts = append(stmts, sequenceOwnedBy(qname, q))
 	}
 	stmts = append(stmts, o.comment("SEQUENCE "+qname, q.Comment))
-	return append(stmts, o.privileges("SEQUENCE "+qname, SecurableSequence, q.Owner, q.Privileges, q.PrivilegesDefault, sc.db.server.version)...)
+	return append(stmts, sc.privileges("SEQUENCE "+qname, SecurableSequence, q.Owner, q.Privileges, q.PrivilegesDefault)...)
 }
 
 // sequenceOwnedBy is ALTER SEQUENCE … OWNED BY restating the column q is
@@ -122,6 +126,10 @@ func sequenceOwnedBy(qname string, q *Sequence) string {
 // comment and privileges. A multirange is its range's: a note saying so.
 // A pseudo-type (pg_catalog's own) has no CREATE: ErrInvalidRequest.
 func (sc *Scripter) ScriptType(ctx context.Context, schema, name string) (string, error) {
+	sc, err := sc.remaking(ctx, schema)
+	if err != nil {
+		return "", err
+	}
 	return scriptOf(ctx, sc.in(schema), func(ctx context.Context) (*Type, error) {
 		return sc.db.TypeByName(ctx, schema, name)
 	}, sc.typeScript)
@@ -154,7 +162,7 @@ func (sc *Scripter) typeScript(t *Type) (string, error) {
 		for _, a := range t.Attributes {
 			s.add(o.comment("COLUMN "+tname+"."+pgsql.QuoteIdent(a.Name), a.Comment))
 		}
-		s.add(o.privileges("TYPE "+tname, SecurableType, t.Owner, t.Privileges, t.PrivilegesDefault, sc.db.server.version)...)
+		s.add(sc.privileges("TYPE "+tname, SecurableType, t.Owner, t.Privileges, t.PrivilegesDefault)...)
 		return nil
 	})
 }
@@ -269,6 +277,10 @@ func (sc *Scripter) ScriptDomain(ctx context.Context, schema, name string) (stri
 // scriptDomain is ScriptDomain without the constraints named in detached,
 // which scriptDomainConstraints writes.
 func (sc *Scripter) scriptDomain(ctx context.Context, schema, name string, detached []string) (string, error) {
+	sc, err := sc.remaking(ctx, schema)
+	if err != nil {
+		return "", err
+	}
 	op := "script domain " + pgsql.QualifiedName(schema, name)
 	return scriptOf(ctx, sc.in(schema), func(ctx context.Context) (*Domain, error) {
 		return sc.db.DomainByName(ctx, schema, name)
@@ -320,7 +332,7 @@ func (sc *Scripter) scriptDomain(ctx context.Context, schema, name string, detac
 					s.add(o.domainConstraintComment(dname, c))
 				}
 			}
-			s.add(o.privileges("DOMAIN "+dname, SecurableDomain, m.Owner, m.Privileges, m.PrivilegesDefault, sc.db.server.version)...)
+			s.add(sc.privileges("DOMAIN "+dname, SecurableDomain, m.Owner, m.Privileges, m.PrivilegesDefault)...)
 			return nil
 		})
 	})
