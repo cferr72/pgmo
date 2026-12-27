@@ -609,7 +609,8 @@ text with `pgsql.FoldIdent` and matches exactly** — psql's `\d` pattern rule:
 `Äb`. A filter so never lists an object the same text typed into a statement
 would not name, and needs no case folding in SQL (which under the catalog's
 `"C"` collation would fold ASCII only anyway). A caller holding a stored name
-passes `pgsql.QuoteIdent(name)`. Text empty once folded is no criterion.
+passes `pgsql.QuoteIdent(name)`; `NameEquals(name)` is the equals criterion
+over it. Text empty once folded is no criterion.
 
 `strpos` and `=`, not `LIKE`: `%`, `_` and `\` in a name match literally with
 no escape to get wrong (an `ESCAPE '\'` literal depends on

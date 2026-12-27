@@ -250,3 +250,16 @@ func TestTextOpString(t *testing.T) {
 		}
 	}
 }
+
+// NameEquals takes a stored name: nothing in it is folded or trimmed.
+func TestNameEquals(t *testing.T) {
+	for _, name := range []string{"orders", "Orders", " a b ", `we"ird`, `"q"`, "ÄB", "50%_"} {
+		_, args, err := ObjectFilter{Name: NameEquals(name)}.clause(filterColumns{name: "c.relname"}, nil)
+		if err != nil || len(args) != 1 || args[0] != name {
+			t.Errorf("NameEquals(%q) binds %q (%v), want the name", name, args, err)
+		}
+	}
+	if !(ObjectFilter{Name: NameEquals("")}).Empty() {
+		t.Error("an empty name is a criterion")
+	}
+}

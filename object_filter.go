@@ -68,10 +68,17 @@ func (op TextOp) String() string {
 // keeps its case (and loses the quotes), and anything else has ASCII A–Z
 // lowered. A caller holding a stored name — from the catalog or a tree
 // node — passes pgsql.QuoteIdent(name), which folds back to the name
-// exactly. A Value empty once folded is no criterion.
+// exactly (NameEquals). A Value empty once folded is no criterion.
 type TextCriterion struct {
 	Op    TextOp
 	Value string
+}
+
+// NameEquals is the criterion matching the stored name exactly, whatever its
+// case: a name from the catalog, or one already folded, never text a person
+// typed. An empty name is no criterion, as in any TextCriterion.
+func NameEquals(name string) []TextCriterion {
+	return []TextCriterion{{Op: TextEquals, Value: pgsql.QuoteIdent(name)}}
 }
 
 // ObjectFilter narrows a catalog listing. Every criterion narrows it further
