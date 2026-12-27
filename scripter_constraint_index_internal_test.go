@@ -99,6 +99,40 @@ func TestCreateIndexApart(t *testing.T) {
 	}
 }
 
+// The keys attached to a plain index are added back with what their definition
+// leaves out.
+func TestAttachedKeys(t *testing.T) {
+	sc := &Scripter{opts: ScriptOptions{IncludeComments: true}}
+	index := func(name, parent string) *Index {
+		return &Index{Name: name, Parent: ObjectName{"s", parent}, Constraint: name}
+	}
+	plain := index("plain", "i")
+	plain.Constraint, plain.Definition = "", "CREATE UNIQUE INDEX plain ON ONLY q USING btree (a)"
+	copies := []copyIndex{
+		{table: &Table{Schema: "s", Name: "mid"}, partitioned: true, index: index("M m", "i"), key: &Constraint{Name: "M m", Definition: "PRIMARY KEY (a)", Comment: "here"}},
+		{table: &Table{Schema: "s", Name: "q"}, partitioned: true, index: plain},
+		{table: &Table{Schema: "s", Name: "low"}, index: index("low_pkey", "M m"), key: &Constraint{Name: "low_pkey", Definition: "PRIMARY KEY (a)"}},
+		{table: &Table{Schema: "O o", Name: "t"}, index: index("k", "plain"), key: &Constraint{Name: "k", Definition: "UNIQUE (a) DEFERRABLE"}},
+	}
+	got := slices.DeleteFunc(sc.createIndexApart("s", "p", &Index{Name: "i", Definition: "CREATE UNIQUE INDEX i ON ONLY p USING btree (a)"}, copies),
+		func(s string) bool { return s == "" })
+	want := []string{
+		`CREATE UNIQUE INDEX i ON ONLY p USING btree (a)`,
+		`ALTER TABLE ONLY mid ADD CONSTRAINT "M m" PRIMARY KEY (a)`,
+		`ALTER INDEX i ATTACH PARTITION "M m"`,
+		`COMMENT ON CONSTRAINT "M m" ON mid IS 'here'`,
+		`CREATE UNIQUE INDEX plain ON ONLY q USING btree (a)`,
+		`ALTER INDEX i ATTACH PARTITION plain`,
+		`ALTER TABLE ONLY low ADD CONSTRAINT low_pkey PRIMARY KEY (a)`,
+		`ALTER INDEX "M m" ATTACH PARTITION low_pkey`,
+		`ALTER TABLE ONLY "O o".t ADD CONSTRAINT k UNIQUE (a) DEFERRABLE`,
+		`ALTER INDEX plain ATTACH PARTITION "O o".k`,
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("got\n%s\nwant\n%s", strings.Join(got, "\n"), strings.Join(want, "\n"))
+	}
+}
+
 func TestAttachesExclusions(t *testing.T) {
 	for num, want := range map[ServerVersion]bool{170010: false, 170011: true, 180000: false, 180004: false, 180005: true, 190000: true} {
 		if got := attachesExclusions(num); got != want {

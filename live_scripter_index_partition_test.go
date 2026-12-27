@@ -3,11 +3,13 @@
 package pgmo
 
 import (
+	"errors"
 	"slices"
 	"strings"
 	"testing"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgconn"
 )
 
 // TestLiveScriptIndexPartitionIndexes: DROP and CREATE of a partitioned table's
@@ -156,6 +158,104 @@ func TestLiveScriptIndexPartitionState(t *testing.T) {
 			if got := partitionIndexState(t, l); !slices.Equal(got, want) {
 				t.Errorf("%s:\ngot  %s\nwant %s\n%s", x.index, strings.Join(got, "\n     "), strings.Join(want, "\n     "), s)
 			}
+		}
+	}
+}
+
+// TestLiveScriptIndexPartitionKeys: DROP and CREATE of a partitioned table's
+// plain index drops the partitions' own keys attached to it, which DROP INDEX
+// refuses to, and puts them back.
+func TestLiveScriptIndexPartitionKeys(t *testing.T) {
+	l := newLiveScripter(t)
+	l.exec(l.conn,
+		`CREATE SCHEMA "A a"`,
+		`CREATE TABLE public.p (a integer NOT NULL, b integer) PARTITION BY LIST (a)`,
+		`CREATE TABLE public.p1 PARTITION OF public.p FOR VALUES IN (1)`,
+		`CREATE TABLE public.mid PARTITION OF public.p FOR VALUES IN (2, 3) PARTITION BY LIST (a)`,
+		`CREATE TABLE "A a"."L l" PARTITION OF public.mid FOR VALUES IN (2)`,
+		`CREATE TABLE public.p4 PARTITION OF public.p FOR VALUES IN (4) PARTITION BY LIST (a)`,
+		`CREATE TABLE public.p41 PARTITION OF public.p4 FOR VALUES IN (4)`,
+		`CREATE TABLE public.bare PARTITION OF public.p FOR VALUES IN (5)`,
+		`ALTER TABLE public.p1 ADD CONSTRAINT "K k" UNIQUE (a) INCLUDE (b) WITH (fillfactor = 50) DEFERRABLE INITIALLY DEFERRED`,
+		`COMMENT ON CONSTRAINT "K k" ON public.p1 IS 'key'`,
+		`COMMENT ON INDEX public."K k" IS 'its index'`,
+		`ALTER TABLE public.p1 CLUSTER ON "K k"`,
+		// A partitioned one, with a copy of its own below.
+		`ALTER TABLE public.mid ADD CONSTRAINT midkey UNIQUE (a) INCLUDE (b)`,
+		`COMMENT ON CONSTRAINT "L l_a_b_key" ON "A a"."L l" IS 'below'`,
+		// One below a plain copy.
+		`ALTER TABLE public.p41 ADD CONSTRAINT deep PRIMARY KEY (a) INCLUDE (b)`,
+		`CREATE UNIQUE INDEX uq ON public.p (a) INCLUDE (b)`,
+		// Another like it, attached to none.
+		`ALTER TABLE public.p1 ADD CONSTRAINT other UNIQUE (a) INCLUDE (b)`)
+	state := func() []string {
+		t.Helper()
+		rows, err := l.conn.Query(l.ctx, `SELECT pg_catalog.format('%s on %s: %s local=%s inherited=%s %s', conname, conrelid::pg_catalog.regclass,
+				pg_catalog.pg_get_constraintdef(oid), conislocal, coninhcount, pg_catalog.obj_description(oid, 'pg_constraint')) COLLATE "C"
+			FROM pg_catalog.pg_constraint WHERE connamespace::pg_catalog.regnamespace::pg_catalog.text IN ('public', '"A a"') ORDER BY 1`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		keys, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return append(partitionIndexState(t, l), keys...)
+	}
+	bare, cascade := DefaultScriptOptions(), DefaultScriptOptions()
+	bare.SchemaQualify, bare.IfExists = false, true
+	cascade.Cascade, cascade.IfExists = true, true
+	want := state()
+	for k, o := range []ScriptOptions{DefaultScriptOptions(), bare, cascade, DefaultScriptOptions()} {
+		if k == 3 { // the attached ones alone
+			l.exec(l.conn, `ALTER TABLE public.p1 DROP CONSTRAINT other`)
+			want = state()
+		}
+		o.Verb = ScriptDropAndCreate
+		s, err := NewScripter(l.s.DatabaseRef(l.db), o).ScriptIndex(l.ctx, "public", "p", "uq")
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := l.conn.Exec(l.ctx, s); err != nil {
+			t.Errorf("%v\n%s", err, s)
+		}
+		if got := state(); !slices.Equal(got, want) {
+			t.Fatalf("\ngot  %s\nwant %s\n%s", strings.Join(got, "\n     "), strings.Join(want, "\n     "), s)
+		}
+	}
+
+	// What else needs one keeps it: nothing is dropped, but with CASCADE, and
+	// then that is.
+	for _, x := range []struct{ create, drop, detail string }{
+		{`CREATE TABLE public.f (a integer REFERENCES public.p41)`, `DROP TABLE IF EXISTS public.f`, "constraint f_a_fkey on table"},
+		{`CREATE VIEW public.v AS SELECT a, b FROM public.p41 GROUP BY a`, `DROP VIEW IF EXISTS public.v`, "view"},
+	} {
+		l.exec(l.conn, x.create)
+		o := DefaultScriptOptions()
+		o.Verb = ScriptDropAndCreate
+		before := state()
+		s, err := NewScripter(l.s.DatabaseRef(l.db), o).ScriptIndex(l.ctx, "public", "p", "uq")
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, err = l.conn.Exec(l.ctx, s)
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != "2BP01" || !strings.Contains(pgErr.Detail, x.detail) {
+			t.Errorf("%s: got %v, want 2BP01\n%s", x.create, err, s)
+		}
+		if got := state(); !slices.Equal(got, before) {
+			t.Errorf("%s:\ngot  %s\nwant %s", x.create, strings.Join(got, "\n     "), strings.Join(before, "\n     "))
+		}
+		o.Cascade = true
+		if s, err = NewScripter(l.s.DatabaseRef(l.db), o).ScriptIndex(l.ctx, "public", "p", "uq"); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := l.conn.Exec(l.ctx, s); err != nil {
+			t.Errorf("%s: with CASCADE: %v\n%s", x.create, err, s)
+		}
+		l.exec(l.conn, x.drop)
+		if got := state(); !slices.Equal(got, want) {
+			t.Errorf("%s: with CASCADE:\ngot  %s\nwant %s", x.create, strings.Join(got, "\n     "), strings.Join(want, "\n     "))
 		}
 	}
 }
