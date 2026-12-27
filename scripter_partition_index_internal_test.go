@@ -38,7 +38,17 @@ func TestPartitionIndexesOrder(t *testing.T) {
 			copied = index(30002, "renamed", "mid_a_idx", "renamed", "a")
 		}
 		table(30000, "leaf", "mid", RelationTable, append(own, copied)...)
-		table(30010, "mid", "v", RelationPartitionedTable, index(30011, "mid_a_idx", "vi", "", "a"))
+		mid := []*Index{index(30011, "mid_a_idx", "vi", "", "a")}
+		for _, x := range own {
+			switch x.Parent.Name {
+			case "midi": // an index of mid's own
+				mid = append(mid, index(30012, "midi", "", "", "a"))
+				b.owner[addr("pg_class", x.OID)] = addr("pg_class", 30012)
+			case "mid_a_idx":
+				b.owner[addr("pg_class", x.OID)] = addr("pg_class", 30011)
+			}
+		}
+		table(30010, "mid", "v", RelationPartitionedTable, mid...)
 		table(30020, "v", "", RelationPartitionedTable, index(30021, "vi", "", "", "a"))
 		b.remakes = map[string]indexRemake{"s.mid": {item: b.put(ObjectAddress{}, item(ScriptedIndex, rankIndex, "s", "remake", "", "", nil)),
 			indexes: []ObjectAddress{addr("pg_class", 30011)}}}
@@ -103,6 +113,17 @@ func TestPartitionIndexesOrder(t *testing.T) {
 	_, needs = build(true, index(30001, "own", "", "own", "a"))
 	check("the table of an attached key", needs(leaf), []string{"mid"})
 	check("the index above an attached key", needs(vi), []string{"leaf", "v"})
+
+	// Attached to an index of mid's own and like the copy of another, it is made
+	// between the two; attached to the one made anew, before it.
+	_, needs = build(false, index(30001, "own", "midi", "own", "a"))
+	check("the table of a key attached beside a copy", needs(leaf), []string{"mid", "remake", "vi"})
+	check("the index it is attached to", needs(addr("pg_class", 30012)), []string{"leaf", "mid", "mid_a_idx", "remake", "vi"})
+	_, needs = build(false, index(30001, "own", "midi", "own", "b"))
+	check("the table of an attached key unlike the copy", needs(leaf), []string{"mid"})
+	_, needs = build(false, index(30001, "own", "mid_a_idx", "own", "a"))
+	check("the table of a key attached to an index made anew", needs(leaf), []string{"mid"})
+	check("the index above that one", needs(vi), []string{"leaf", "v"})
 }
 
 // An index waits for no table that needs it: a loop would be broken anywhere.
@@ -118,6 +139,50 @@ func TestPartitionIndexesLoop(t *testing.T) {
 	b.ownIndexes = []ownIndex{{copied: addr("pg_class", 1), table: "s.mid", item: mid, state: -1}}
 	b.linkPartitionIndexes()
 	if b.g.needs[vi][leaf] == nil || len(b.g.needs[mid]) != 0 {
+		t.Errorf("needs %v", b.g.needs)
+	}
+}
+
+// The order of a partition's attached key gives way to that of another's key
+// attached to nothing, whichever table comes first.
+func TestAttachedKeysOrderLast(t *testing.T) {
+	index := func(oid OID, name, parent, constraint string) *Index {
+		x := &Index{OID: oid, Name: name, Method: "btree", Constraint: constraint, KeyColumns: []string{"a"}, Unique: true, Valid: true,
+			Definition: "CREATE UNIQUE INDEX " + name + " ON ONLY s.t USING btree (a)"}
+		if parent != "" {
+			x.Parent, x.Root = ObjectName{"s", parent}, ObjectName{"s", parent}
+		}
+		return x
+	}
+	b := fakeScript()
+	b.sc.db.server = &Server{}
+	table := func(oid OID, name string, partition bool, xs ...*Index) {
+		tb := &Table{OID: oid, Schema: "s", Name: name, Kind: RelationTable, PrivilegesDefault: true}
+		if partition {
+			tb.IsPartition, tb.Parents = true, []ObjectName{{"s", "y"}}
+		} else {
+			tb.Kind = RelationPartitionedTable
+		}
+		var cs []*Constraint
+		for _, x := range xs {
+			if x.Constraint != "" {
+				cs = append(cs, &Constraint{OID: x.OID + 1000, Name: x.Constraint, Kind: ConstraintUnique, Definition: "UNIQUE (a)", IsLocal: true, Validated: true})
+			}
+		}
+		b.addTable(&tableParts{table: tb, indexes: xs, constraints: cs})
+	}
+	yi, yj, y1, y2 := addr("pg_class", 30001), addr("pg_class", 30002), addr("pg_class", 30010), addr("pg_class", 30020)
+	table(30000, "y", false, index(30001, "yi", "", ""), index(30002, "yj", "", ""))
+	table(30010, "y1", true, index(30011, "k1", "yi", "k1"), index(30012, "y1_a_idx", "yj", ""))
+	table(30020, "y2", true, index(30021, "y2_a_idx", "yi", ""), index(30022, "k2", "yj", "k2"), index(30023, "own2", "", "own2"))
+	for copied, above := range map[OID]ObjectAddress{30011: yi, 30012: yj, 30021: yi, 30022: yj} {
+		b.owner[addr("pg_class", copied)] = above
+	}
+	if err := b.link(nil); err != nil {
+		t.Fatal(err)
+	}
+	needs := func(a, need ObjectAddress) bool { return b.g.needs[b.byAddr[a]][b.byAddr[need]] != nil }
+	if !needs(yi, y1) || !needs(yj, y2) || !needs(y2, yi) || needs(y1, yj) {
 		t.Errorf("needs %v", b.g.needs)
 	}
 }

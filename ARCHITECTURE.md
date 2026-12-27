@@ -2737,8 +2737,11 @@ only (`ErrInvalidRequest` for another verb, nothing sent).
   (`scripter_partition_index.go`, `linkPartitionIndexes`) follows what makes the
   copy and gives it its name: CREATE INDEX on the partitioned table would take
   it for the copy. A key's is in CREATE TABLE, so the whole partition follows
-  the index above; not where a partition below has a key attached to that index,
-  which has to come first (`earlyTables`).
+  the index above and what makes that one anew (`remakes`); not where a partition
+  below has a key attached to that index, which has to come first
+  (`earlyTables`). A key attached to one index above and like the copy of
+  another comes after what makes the other, unless any other order is against it
+  (`linkAttachedKeys`).
 - **The comment of a constraint taken from a parent**
   (`scripter_inherited_constraint.go`), a CHECK, a NOT NULL (18) or a
   partition's copy of a foreign key, is an item after every table above and the
