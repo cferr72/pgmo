@@ -22,7 +22,7 @@ Module `github.com/radix29/pgmo`, MIT.
 pgmo is modelled on gosmo at **`0428b8c20cdd267d0eb7ec72636ccc6c5dfcfad3`**
 (2026-12-26 12:34:52 +01:00, `v0.6.2-71-g0428b8c`). Related baselines (the
 full table is `~/go/pgms/docs/upstream.md` § Upstream baseline): gossms
-`02f19014eeae8f18da361741df7087dfbfc2ff1c` (2026-12-27), tuikit
+`730c96dcbbaf4de65113db6c8cc30ed3f6cc7a61` (2026-12-27), tuikit
 `b5f05886569af4e2513ee933c81189079bc46019` (2026-12-26).
 
 To find gosmo fixes or conventions worth porting:
