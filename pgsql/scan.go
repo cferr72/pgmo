@@ -15,7 +15,7 @@ const (
 	SpanBlockComment                   // /* … */, nested
 	SpanParam                          // $1, a positional parameter
 	SpanLiteral                        // '…', N'…'
-	SpanEscapeLiteral                  // E'…'
+	SpanEscapeLiteral                  // E'…', or a '…' that continues one (see Spans)
 	SpanUnicodeLiteral                 // U&'…'
 	SpanBitLiteral                     // B'…', X'…'
 	SpanDollarLiteral                  // $$…$$, $tag$…$tag$
@@ -70,10 +70,18 @@ type Span struct {
 //     server rejects as trailing junk, so it starts nothing.
 //   - Two literals separated by white space holding a newline are one
 //     constant to the server ('a'<LF>'b' is 'ab'); here they are two spans
-//     with code between, which is what a rewrite needs.
+//     with code between, which is what a rewrite needs. The server reads the
+//     second in the first one's mode, so a '…' continuing an E'…' has
+//     backslash escapes too and is a SpanEscapeLiteral, one with no E. A CR
+//     is a newline here, and -- comments may stand in the white space; a
+//     block comment ends the constant.
 func Spans(s string) iter.Seq[Span] {
 	return func(yield func(Span) bool) {
 		code := 0 // where the pending code span starts
+		// Whether a '…' here would continue an E'…': only white space and --
+		// comments since one closed (afterEscape), a newline among them
+		// (continues).
+		afterEscape, continues := false, false
 		for i := 0; i < len(s); {
 			// Every i the switch sees is where a token starts: a word or
 			// number is skipped whole below, so its inner bytes never are.
@@ -85,14 +93,25 @@ func Spans(s string) iter.Seq[Span] {
 			if i+2 < len(s) {
 				next2 = s[i+2]
 			}
+			if isSpace(c) {
+				continues = continues || afterEscape && (c == '\n' || c == '\r')
+				i++
+				continue
+			}
+			escapes := continues
+			if c != '-' || next != '-' {
+				afterEscape, continues = false, false
+			}
 			var sp Span
 			switch {
+			case c == '\'' && escapes:
+				sp = scanEscape(s, i, i)
 			case c == '\'':
 				sp = scanQuoted(s, i, i, SpanLiteral, '\'')
 			case c == '"':
 				sp = scanQuoted(s, i, i, SpanQuotedIdent, '"')
 			case next == '\'' && (c == 'E' || c == 'e'):
-				sp = scanEscape(s, i)
+				sp = scanEscape(s, i, i+1)
 			case next == '\'' && (c == 'N' || c == 'n'):
 				sp = scanQuoted(s, i, i+1, SpanLiteral, '\'')
 			case next == '\'' && (c == 'B' || c == 'b' || c == 'X' || c == 'x'):
@@ -151,6 +170,9 @@ func Spans(s string) iter.Seq[Span] {
 				return
 			}
 			code, i = sp.End, sp.End
+			if sp.Kind == SpanEscapeLiteral {
+				afterEscape = true
+			}
 			if sp.Kind == SpanParam && i < len(s) && isTagStart(s[i]) {
 				i = identEnd(s, i+1) // $1abc: trailing junk, starting nothing
 			}
@@ -178,10 +200,11 @@ func scanQuoted(s string, start, open int, kind SpanKind, closer byte) Span {
 	return Span{Kind: kind, Start: start, End: len(s)}
 }
 
-// scanEscape reads the E'…' literal whose E is s[start]: a backslash
+// scanEscape reads the literal that starts at s[start] (its E, or the quote of
+// one continuing an E'…') and opens at s[open]: a backslash
 // escapes the byte after it, and ” is a quote.
-func scanEscape(s string, start int) Span {
-	for j := start + 2; j < len(s); j++ {
+func scanEscape(s string, start, open int) Span {
+	for j := open + 1; j < len(s); j++ {
 		switch s[j] {
 		case '\\':
 			j++
@@ -420,6 +443,9 @@ func hexRune(s string, n int) (rune, bool) {
 	}
 	return v, true
 }
+
+// isSpace reports whether c is white space to the server (scan.l's space).
+func isSpace(c byte) bool { return c == ' ' || c >= '\t' && c <= '\r' }
 
 func isDigit(c byte) bool { return c >= '0' && c <= '9' }
 

@@ -1,6 +1,7 @@
 package pgsql
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -77,6 +78,21 @@ func TestSpans(t *testing.T) {
 		{"'/*' */", "lit:'/*' | code: */"},
 		{"$$--$$ '$$'", "dollar:$$--$$ | code:  | lit:'$$'"},
 		{"'a'\n'b'", "lit:'a' | code:\n | lit:'b'"},
+		// A literal continuing an E'…' is read in its mode (live, 15 and 19).
+		{"E'a'\n'\\' ' $1", `elit:E'a' | code:` + "\n" + ` | elit:'\' ' | code:  | param:$1`},
+		{"e'a' \r '\\''", `elit:e'a' | code:` + " \r " + ` | elit:'\''`},
+		{"E'a'\r\n'\\''", `elit:E'a' | code:` + "\r\n" + ` | elit:'\''`},
+		{"E'a' -- c\n'\\''", `elit:E'a' | code:  | line:-- c | code:` + "\n" + ` | elit:'\''`},
+		{"E'a'\n-- c\n'\\''", `elit:E'a' | code:` + "\n" + ` | line:-- c | code:` + "\n" + ` | elit:'\''`},
+		{"E'a'\n'b'\n'\\''", `elit:E'a' | code:` + "\n" + ` | elit:'b' | code:` + "\n" + ` | elit:'\''`},
+		{"E'a'\n'\\'", `elit:E'a' | code:` + "\n" + ` | elit:'\'!`},
+		// Nothing else continues one: no newline, a block comment, a token, or
+		// a plain first segment.
+		{`E'a' '\'`, `elit:E'a' | code:  | lit:'\'`},
+		{"E'a' /*\n*/\n'\\'", `elit:E'a' | code:  | block:/*` + "\n" + `*/ | code:` + "\n" + ` | lit:'\'`},
+		{"E'a'\n, '\\'", `elit:E'a' | code:` + "\n, " + ` | lit:'\'`},
+		{"E'a'\nN'\\'", `elit:E'a' | code:` + "\n" + ` | lit:N'\'`},
+		{"'a'\n'\\'", `lit:'a' | code:` + "\n" + ` | lit:'\'`},
 	} {
 		if got := spanString(tc.in); got != tc.want {
 			t.Errorf("Spans(%q)\n got %s\nwant %s", tc.in, got, tc.want)
@@ -128,6 +144,19 @@ func TestSpanUnescape(t *testing.T) {
 	}
 }
 
+func TestSpanUnescapeContinued(t *testing.T) {
+	const in = "E'a\\n'\n'\\'b\\x41'\n'c''\\t'"
+	var got []string
+	for sp := range Spans(in) {
+		if sp.IsLiteral() {
+			got = append(got, sp.Unescape(in))
+		}
+	}
+	if want := []string{"a\n", "'bA", "c'\t"}; !slices.Equal(got, want) {
+		t.Errorf("Unescape of each segment of %q = %q, want %q", in, got, want)
+	}
+}
+
 func TestSpanPredicates(t *testing.T) {
 	for kind := SpanCode; kind <= SpanUnicodeIdent; kind++ {
 		sp := Span{Kind: kind}
@@ -145,7 +174,8 @@ func TestSpanPredicates(t *testing.T) {
 // in its own closer, Unescape never panics — and every span, scanned on its
 // own, comes back as exactly itself. The last holds because a token's start
 // depends only on bytes inside the code run before it, so a span never
-// depends on what precedes it; a scanner that let a closer join the next
+// depends on what precedes it but for a literal continuing an E'…', which is
+// scanned behind one; a scanner that let a closer join the next
 // word, or let a quoted span end at a different closer, fails it.
 //
 //	go test -run XXX -fuzz FuzzSpans -fuzztime 60s -fuzzminimizetime 0
@@ -157,6 +187,7 @@ func FuzzSpans(f *testing.F) {
 		"SELECT $1, '$2' -- $2\n/* $1 */ \"$1\" $f$ $1 $f$",
 		"CREATE FUNCTION f() RETURNS int LANGUAGE sql AS $body$ SELECT 1 $body$",
 		"1.E'x' 1e-E'x' $E'x' 1$$x$$ $1E'x' 1..2 1_000.5e-3x .5E'x' 1e--x",
+		"E'a'\n'\\' ' $1", "E'a' -- c\r'\\''\n'\\'", "E'a' /**/\n'\\'",
 	} {
 		f.Add(s)
 	}
@@ -182,8 +213,15 @@ func FuzzSpans(f *testing.F) {
 			}
 			sp.Unescape(s)
 			var alone []Span
-			for a := range Spans(text) {
-				alone = append(alone, a)
+			before := ""
+			if sp.Kind == SpanEscapeLiteral && text[0] == '\'' {
+				before = "E''\n"
+			}
+			for a := range Spans(before + text) {
+				if a.Start >= len(before) {
+					a.Start, a.End = a.Start-len(before), a.End-len(before)
+					alone = append(alone, a)
+				}
 			}
 			if len(alone) != 1 || alone[0] != (Span{Kind: sp.Kind, End: len(text), Closed: sp.Closed}) {
 				t.Fatalf("%q: span %+v (%q) scans alone as %+v", s, sp, text, alone)
