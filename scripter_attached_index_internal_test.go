@@ -355,3 +355,56 @@ func TestLateKeys(t *testing.T) {
 		t.Errorf("a copy is late: %q", got)
 	}
 }
+
+// A key of a partition's own attached to a plain index and like another attached
+// one: the partition's script makes every attached index, once and under its
+// name, before ATTACH PARTITION, and none anew.
+func TestAttachedFirst(t *testing.T) {
+	up := func(name string) ObjectName { return ObjectName{Schema: "s", Name: name} }
+	parts := func(copied string) *tableParts {
+		p := &tableParts{table: &Table{Schema: "s", Name: "t", Kind: RelationPartitionedTable, PartitionKey: "LIST (a)", IsPartition: true,
+			Parents: []ObjectName{up("p")}, PartitionBound: "DEFAULT"},
+			columns: []*Column{{Name: "a", Type: "integer", Inherited: &InheritedColumn{Number: 1}}}}
+		for i, k := range []struct {
+			name, column string
+			parent       ObjectName
+		}{{"a_free", "a", ObjectName{}}, {"b_copy", copied, up("pk")}, {"c_own", "a", up("pi")}} {
+			p.indexes = append(p.indexes, &Index{OID: OID(i + 1), Name: k.name, Constraint: k.name, Unique: true, KeyColumns: []string{k.column}, Parent: k.parent, Root: k.parent})
+			p.constraints = append(p.constraints, &Constraint{Name: k.name, Kind: ConstraintUnique, Columns: []string{k.column},
+				IsLocal: k.name != "b_copy", Validated: true, Definition: "UNIQUE (" + k.column + ")"})
+		}
+		p.indexes = append(p.indexes, &Index{OID: 9, Name: "plain", Parent: up("pp"), Root: up("pp"), KeyColumns: []string{"a"}, Definition: "CREATE INDEX plain ON ONLY s.t USING btree (a)"})
+		p.attached = map[OID]attachedChange{2: {remake: true}}
+		p.setKeys()
+		return p
+	}
+	sc := &Scripter{opts: DefaultScriptOptions(), db: &Database{server: &Server{}}}
+	p := parts("a")
+	p.remade = append(p.remade, "c_own") // however it is sorted, it is made once
+	script, err := sc.tableScript(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	last := -1
+	for _, w := range []string{"CREATE TABLE s.t", "('s.pk', 'ALTER TABLE s.t ADD CONSTRAINT b_copy UNIQUE (a)')", "('s.pi', 'ALTER TABLE s.t ADD CONSTRAINT c_own UNIQUE (a)')",
+		"('s.pp', 'CREATE INDEX plain ON s.t USING btree (a)')", "ATTACH PARTITION", "ADD CONSTRAINT a_free"} {
+		at := strings.Index(script, w)
+		if at <= last || strings.Count(script, w) != 1 {
+			t.Errorf("%s: missing, repeated or out of order in\n%s", w, script)
+		}
+		last = at
+	}
+	if strings.Contains(script, "DETACH") || strings.Count(script, "CONSTRAINT c_own") != 1 {
+		t.Errorf("made anew or twice:\n%s", script)
+	}
+
+	// Unlike the copy, the key is added as any other.
+	p = parts("b")
+	p.attached = nil
+	if script, err = sc.tableScript(p); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(script, "\nALTER TABLE s.t ADD CONSTRAINT c_own UNIQUE (a);") || strings.Contains(script, "v.make") {
+		t.Errorf("a key unlike the copy:\n%s", script)
+	}
+}

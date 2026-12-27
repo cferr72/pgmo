@@ -201,9 +201,10 @@ END
 `)
 }
 
-// remakes reports that remakeAttached makes p's indexes anew.
+// remakes reports that remakeAttached makes p's indexes anew: not where they are
+// made as they are before ATTACH PARTITION (makeFirst).
 func (p *tableParts) remakes() bool {
-	return len(p.table.Parents) == 1 &&
+	return !p.first && len(p.table.Parents) == 1 &&
 		slices.ContainsFunc(p.indexes, func(i *Index) bool { return p.madeWithParent(i) && p.attached[i.OID].remake })
 }
 
@@ -362,6 +363,67 @@ func (p *tableParts) lastKeys() []string {
 		}
 	}
 	return last
+}
+
+// attachedFirst reports a partition whose attached indexes are to be made before
+// ATTACH PARTITION: with a key of its own attached to a plain index, like
+// another attached one. The server would take that key for the first of the
+// parent's indexes that it fits, and make an index for the other.
+func (p *tableParts) attachedFirst() bool {
+	return p.keyAttached() && slices.ContainsFunc(p.indexes, func(x *Index) bool {
+		return x.Parent.Name != "" && !p.madeWithParent(x) &&
+			slices.ContainsFunc(p.indexes, func(i *Index) bool { return i != x && i.Parent.Name != "" && likeIndexes(x, i) })
+	})
+}
+
+// madeFirst reports an index that makeFirst makes. The server never attaches an
+// exclusion constraint's: ATTACH PARTITION makes that one.
+func (p *tableParts) madeFirst(i *Index) bool {
+	return p.first && i.Parent.Name != "" && !i.Exclusion
+}
+
+// keyMadeFirst reports a key whose index makeFirst makes.
+func (p *tableParts) keyMadeFirst(name string) bool {
+	return p.first && slices.ContainsFunc(p.indexes, func(i *Index) bool { return i.Constraint == name && p.madeFirst(i) })
+}
+
+// makeFirst makes the attached indexes of p's table, named rel in the script,
+// before ATTACH PARTITION; "" where that is not needed (attachedFirst). For each
+// of the parent's indexes, by OID, the server attaches the first that fits: a DO
+// block makes them in that order, which is the replay's, not the source's.
+func (sc *Scripter) makeFirst(p *tableParts, rel string) string {
+	lit := pgsql.QuoteLiteral
+	var makes []string
+	for _, i := range p.indexes {
+		if !p.madeFirst(i) {
+			continue
+		}
+		stmt := sc.indexCreate(i, true)
+		for _, c := range p.constraints {
+			if i.Constraint != "" && c.Name == i.Constraint {
+				stmt = addConstraint(p.table, rel, c)
+			}
+		}
+		makes = append(makes, "("+lit(i.Parent.QualifiedName())+", "+lit(stmt)+")")
+	}
+	if len(makes) == 0 {
+		return ""
+	}
+	return "DO " + pgsql.QuoteDollar(`
+DECLARE
+    stmt pg_catalog.text;
+BEGIN
+    FOR stmt IN
+        SELECT v.make
+        FROM (VALUES
+            `+strings.Join(makes, ",\n            ")+`
+        ) AS v(parent, make)
+        ORDER BY pg_catalog.to_regclass(v.parent)::pg_catalog.oid
+    LOOP
+        EXECUTE stmt;
+    END LOOP;
+END
+`)
 }
 
 // remadeKeys are the names of p's own keys like an index that remakeAttached
