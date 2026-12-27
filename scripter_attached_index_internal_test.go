@@ -404,6 +404,24 @@ func TestAttachedFirst(t *testing.T) {
 		t.Errorf("made anew or twice:\n%s", script)
 	}
 
+	// An exclusion constraint too, in its tablespace, where the server attaches
+	// one; one that does not makes its own.
+	for version, want := range map[ServerVersion]int{PostgreSQL18 + 5: 1, PostgreSQL18 + 4: 0} {
+		p = parts("a")
+		p.table.db = &Database{server: &Server{version: version}}
+		p.indexes = append(p.indexes, &Index{OID: 10, Name: "x", Constraint: "x", Exclusion: true, KeyColumns: []string{"a"}, Parent: up("px"), Root: up("px"), Tablespace: "T s"})
+		p.constraints = append(p.constraints, &Constraint{Name: "x", Kind: ConstraintExclusion, Columns: []string{"a"}, Validated: true, Deferrable: true,
+			Definition: "EXCLUDE USING btree (a WITH =) WITH (fillfactor='60') DEFERRABLE"})
+		if script, err = sc.tableScript(p); err != nil {
+			t.Fatal(err)
+		}
+		before, _, _ := strings.Cut(script, "ATTACH PARTITION")
+		w := `('s.px', 'ALTER TABLE s.t ADD CONSTRAINT x EXCLUDE USING btree (a WITH =) WITH (fillfactor=''60'') USING INDEX TABLESPACE "T s" DEFERRABLE')`
+		if strings.Count(before, w) != want || strings.Count(script, "EXCLUDE") != want {
+			t.Errorf("%s: want %d of %s before ATTACH PARTITION in\n%s", version, want, w, script)
+		}
+	}
+
 	// Unlike the copy, the key is added as any other.
 	p = parts("b")
 	p.attached = nil

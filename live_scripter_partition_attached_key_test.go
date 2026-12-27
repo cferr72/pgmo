@@ -60,49 +60,90 @@ func TestLiveScriptPartitionAttachedKeys(t *testing.T) {
 		`ALTER TABLE s.x1 ADD CONSTRAINT "own X" UNIQUE (a)`,
 		`ALTER TABLE s.xm ATTACH PARTITION s.x1 FOR VALUES IN (1)`)
 	if l.s.version.Major() >= 17 {
-		// The server never attaches an exclusion constraint's index, but makes one.
+		// ATTACH PARTITION attaches or makes its copies, by release (attachesExclusions).
 		l.exec(l.conn, `ALTER TABLE s.y ADD CONSTRAINT ye EXCLUDE USING btree (a WITH =)`)
 	}
-	state := func() []string {
-		t.Helper()
-		l.exec(l.conn, `SET search_path = pg_catalog`) // as the script leaves it
-		rows, err := l.conn.Query(l.ctx, `SELECT pg_catalog.format('%s, of %s: %s, local %s, valid %s, replica %s, %s', pg_catalog.pg_get_indexdef(i.indexrelid),
-				h.inhparent::pg_catalog.regclass, pg_catalog.pg_get_constraintdef(c.oid), c.conislocal, i.indisvalid, i.indisreplident,
-				pg_catalog.obj_description(c.oid, 'pg_constraint')) COLLATE "C"
-			FROM pg_catalog.pg_index i
-			JOIN pg_catalog.pg_class r ON r.oid = i.indrelid
-			LEFT JOIN pg_catalog.pg_inherits h ON h.inhrelid = i.indexrelid
-			LEFT JOIN pg_catalog.pg_constraint c ON c.conindid = i.indexrelid AND c.contype IN ('p', 'u', 'x')
-			WHERE r.relnamespace = 's'::pg_catalog.regnamespace
-			ORDER BY 1`)
-		if err != nil {
-			t.Fatal(err)
-		}
-		got, err := pgx.CollectRows(rows, pgx.RowTo[string])
-		if err != nil {
-			t.Fatal(err)
-		}
-		return got
+	l.checkPartitionScripts("y1", "y2", "y3", "y4", "p1", "p2", "x1")
+}
+
+// TestLiveScriptPartitionAttachedExclusions: so does one that also has exclusion
+// constraints attached, which keep their parameters and tablespaces. A server
+// before 17.11 and 18.5 attaches none and makes its own.
+func TestLiveScriptPartitionAttachedExclusions(t *testing.T) {
+	l := newLiveScripter(t)
+	if !atLeast(int(l.s.Version()), PostgreSQL17) {
+		t.Skip("exclusion constraints on partitioned tables need PostgreSQL 17")
 	}
-	want := state()
+	tbsp := pgx.Identifier{l.tbsp}.Sanitize()
+	l.exec(l.admin, "SET allow_in_place_tablespaces = on", "CREATE TABLESPACE "+tbsp+" LOCATION ''", "RESET allow_in_place_tablespaces")
+	l.exec(l.conn,
+		`CREATE SCHEMA s`,
+		`CREATE TABLE s.y (a integer NOT NULL, CONSTRAINT yk UNIQUE (a), CONSTRAINT ye EXCLUDE USING btree (a WITH =) USING INDEX TABLESPACE `+tbsp+`) PARTITION BY LIST (a)`,
+		`ALTER TABLE s.y ADD CONSTRAINT ye2 EXCLUDE USING btree (a WITH =)`)
+	// Itself partitioned, and not. The first constraint is in the tablespace of
+	// the parent's, the second is not; their names sort the other way.
+	for _, p := range [][2]string{{"y1", " PARTITION BY LIST (a)"}, {"y2", ""}} {
+		l.exec(l.conn,
+			`CREATE TABLE s.`+p[0]+` (a integer NOT NULL)`+p[1],
+			`ALTER TABLE s.`+p[0]+` ADD CONSTRAINT z_`+p[0]+` EXCLUDE USING btree (a WITH =) WITH (fillfactor = 60) USING INDEX TABLESPACE `+tbsp,
+			`ALTER TABLE s.`+p[0]+` ADD CONSTRAINT c_`+p[0]+` EXCLUDE USING btree (a WITH =) WITH (fillfactor = 70)`,
+			`ALTER TABLE s.y ATTACH PARTITION s.`+p[0]+` FOR VALUES IN (`+p[0][1:]+`)`,
+			`ALTER TABLE s.`+p[0]+` ADD CONSTRAINT own_`+p[0]+` UNIQUE (a)`,
+			`ALTER TABLE s.`+p[0]+` ADD CONSTRAINT a_free_`+p[0]+` EXCLUDE USING btree (a WITH =) WITH (fillfactor = 80)`,
+			`COMMENT ON CONSTRAINT z_`+p[0]+` ON s.`+p[0]+` IS 'the first'`)
+	}
+	l.exec(l.conn, `ALTER INDEX s.c_y2 SET TABLESPACE `+tbsp, `CREATE UNIQUE INDEX yi ON s.y (a)`)
+	l.checkPartitionScripts("y1", "y2")
+}
+
+// checkPartitionScripts replays the DROP and CREATE script of each partition in
+// the schema s, which is to change nothing.
+func (l *liveScripter) checkPartitionScripts(names ...string) {
+	l.t.Helper()
+	want := l.attachedKeyState()
 	o := DefaultScriptOptions()
 	o.Verb = ScriptDropAndCreate
-	for _, name := range []string{"y1", "y2", "y3", "y4", "p1", "p2", "x1"} {
+	for _, name := range names {
 		script, err := NewScripter(l.s.DatabaseRef(l.db), o).ScriptTable(l.ctx, "s", name)
 		if err != nil {
-			t.Fatal(err)
+			l.t.Fatal(err)
 		}
 		tx, err := l.conn.Begin(l.ctx)
 		if err != nil {
-			t.Fatal(err)
+			l.t.Fatal(err)
 		}
 		if _, err := tx.Exec(l.ctx, script); err != nil {
-			t.Errorf("%s: %v\n%s", name, err, script)
-		} else if got := state(); !slices.Equal(got, want) {
-			t.Errorf("%s:\ngot  %q\nwant %q\n%s", name, got, want, script)
+			l.t.Errorf("%s: %v\n%s", name, err, script)
+		} else if got := l.attachedKeyState(); !slices.Equal(got, want) {
+			l.t.Errorf("%s:\ngot  %q\nwant %q\n%s", name, got, want, script)
 		}
 		if err := tx.Rollback(l.ctx); err != nil {
-			t.Fatal(err)
+			l.t.Fatal(err)
 		}
 	}
+}
+
+// attachedKeyState describes the indexes and keys of the tables in the schema s.
+func (l *liveScripter) attachedKeyState() []string {
+	l.t.Helper()
+	l.exec(l.conn, `SET search_path = pg_catalog`) // as the script leaves it
+	rows, err := l.conn.Query(l.ctx, `SELECT pg_catalog.format('%s in %s, of %s: %s, local %s, valid %s, replica %s, %s', pg_catalog.pg_get_indexdef(i.indexrelid),
+			(SELECT ts.spcname FROM pg_catalog.pg_tablespace ts WHERE ts.oid = x.reltablespace),
+			h.inhparent::pg_catalog.regclass, pg_catalog.pg_get_constraintdef(c.oid), c.conislocal, i.indisvalid, i.indisreplident,
+			pg_catalog.obj_description(c.oid, 'pg_constraint')) COLLATE "C"
+		FROM pg_catalog.pg_index i
+		JOIN pg_catalog.pg_class r ON r.oid = i.indrelid
+		JOIN pg_catalog.pg_class x ON x.oid = i.indexrelid
+		LEFT JOIN pg_catalog.pg_inherits h ON h.inhrelid = i.indexrelid
+		LEFT JOIN pg_catalog.pg_constraint c ON c.conindid = i.indexrelid AND c.contype IN ('p', 'u', 'x')
+		WHERE r.relnamespace = 's'::pg_catalog.regnamespace
+		ORDER BY 1`)
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	got, err := pgx.CollectRows(rows, pgx.RowTo[string])
+	if err != nil {
+		l.t.Fatal(err)
+	}
+	return got
 }

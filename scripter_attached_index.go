@@ -222,17 +222,7 @@ func (sc *Scripter) makeUnnamed(p *tableParts, i *Index, rel string) string {
 		if i.Constraint == "" || c.Name != i.Constraint {
 			continue
 		}
-		def := c.Definition
-		if i.Exclusion && i.Tablespace != "" { // withIndexParameters adds the others'
-			at := len(def)
-			for _, kw := range []string{"WHERE", "DEFERRABLE"} {
-				if k := topLevelKeyword(def, kw); k >= 0 {
-					at = min(at, k)
-				}
-			}
-			def = strings.TrimSpace(strings.TrimRight(def[:at], " ") + " USING INDEX TABLESPACE " + pgsql.QuoteIdent(i.Tablespace) + " " + def[at:])
-		}
-		return "ALTER TABLE " + rel + " ADD " + def
+		return "ALTER TABLE " + rel + " ADD " + definitionInTablespace(c, i)
 	}
 	bare := *sc
 	bare.opts.IfNotExists = false // it needs a name
@@ -245,6 +235,23 @@ func (sc *Scripter) makeUnnamed(p *tableParts, i *Index, rel string) string {
 		def = head + "ON" + def[at+len("ON ONLY"):]
 	}
 	return def
+}
+
+// definitionInTablespace is the definition of c, the constraint of the index i,
+// with the tablespace of an exclusion constraint's; withIndexParameters adds the
+// others'.
+func definitionInTablespace(c *Constraint, i *Index) string {
+	def := c.Definition
+	if !i.Exclusion || i.Tablespace == "" {
+		return def
+	}
+	at := len(def)
+	for _, kw := range []string{"WHERE", "DEFERRABLE"} {
+		if k := topLevelKeyword(def, kw); k >= 0 {
+			at = min(at, k)
+		}
+	}
+	return strings.TrimSpace(strings.TrimRight(def[:at], " ") + " USING INDEX TABLESPACE " + pgsql.QuoteIdent(i.Tablespace) + " " + def[at:])
 }
 
 // madeWithParent reports an index of p that its parent's makes: attached, and
@@ -383,10 +390,10 @@ func (p *tableParts) attachedFirst() bool {
 	})
 }
 
-// madeFirst reports an index that makeFirst makes. The server never attaches an
-// exclusion constraint's: ATTACH PARTITION makes that one.
+// madeFirst reports an index that makeFirst makes. Where the server attaches no
+// exclusion constraint's (attachesExclusions), ATTACH PARTITION makes that one.
 func (p *tableParts) madeFirst(i *Index) bool {
-	return p.first && i.Parent.Name != "" && !i.Exclusion
+	return p.first && i.Parent.Name != "" && (!i.Exclusion || attachesExclusions(p.table.db.server.version))
 }
 
 // keyMadeFirst reports a key whose index makeFirst makes.
@@ -408,7 +415,9 @@ func (sc *Scripter) makeFirst(p *tableParts, rel string) string {
 		stmt := sc.indexCreate(i, true)
 		for _, c := range p.constraints {
 			if i.Constraint != "" && c.Name == i.Constraint {
-				stmt = addConstraint(p.table, rel, c)
+				placed := *c
+				placed.Definition = definitionInTablespace(c, i)
+				stmt = addConstraint(p.table, rel, &placed)
 			}
 		}
 		makes = append(makes, "("+lit(i.Parent.QualifiedName())+", "+lit(stmt)+")")

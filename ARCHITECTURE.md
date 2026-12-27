@@ -2727,7 +2727,9 @@ only (`ErrInvalidRequest` for another verb, nothing sent).
   `ScriptTable` of a partition finds all of the parent's indexes there: where a
   key of its own, attached to a plain one, is like another attached index, a DO
   block makes every attached index, by the OID of the parent's, before ATTACH
-  PARTITION (`makeFirst`), and none is made anew after it.
+  PARTITION (`makeFirst`), and none is made anew after it. An exclusion
+  constraint's is among them only where the server attaches one
+  (`attachesExclusions`).
   `attachedChanges` reads the settings of the indexes above, to write only what
   differs. The server refuses storage parameters on a partitioned index once
   made, so a partitioned partition with its own gets a DO block first
