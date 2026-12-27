@@ -1,0 +1,96 @@
+//go:build livedb
+
+package pgmo
+
+import (
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/jackc/pgx/v5"
+)
+
+// TestLiveScriptIndexPartitionIndexes: DROP and CREATE of a partitioned table's
+// plain index leaves partitions their own indexes and keys like it, beside
+// their copies of it.
+func TestLiveScriptIndexPartitionIndexes(t *testing.T) {
+	l := newLiveScripter(t)
+	l.exec(l.conn,
+		`CREATE SCHEMA "A a"`,
+		`CREATE TABLE public.p (a integer NOT NULL, b integer) PARTITION BY LIST (a)`,
+		`CREATE TABLE public.p1 PARTITION OF public.p FOR VALUES IN (1)`,
+		`CREATE TABLE public.mid PARTITION OF public.p FOR VALUES IN (2, 3) PARTITION BY LIST (a)`,
+		`CREATE TABLE "A a"."L l" PARTITION OF public.mid FOR VALUES IN (2)`,
+		`CREATE TABLE public.p3 PARTITION OF public.mid FOR VALUES IN (3)`,
+		`CREATE TABLE public.p4 (b integer, a integer NOT NULL)`,
+		`ALTER TABLE public.p ATTACH PARTITION public.p4 FOR VALUES IN (4)`,
+		`CREATE TABLE public.bare PARTITION OF public.p FOR VALUES IN (5)`,
+		// A key of the partition's own.
+		`CREATE UNIQUE INDEX uq ON public.p (a) WITH (fillfactor = 80)`,
+		`COMMENT ON INDEX public.uq IS 'top'`,
+		`ALTER TABLE public.p REPLICA IDENTITY USING INDEX uq`,
+		`ALTER TABLE public.p1 ADD CONSTRAINT mine UNIQUE (a)`,
+		`ALTER TABLE public.p4 ADD CONSTRAINT p4pk PRIMARY KEY (a)`,
+		`ALTER INDEX public.p1_a_idx SET (fillfactor = 50)`,
+		`COMMENT ON INDEX public.p1_a_idx IS 'copy'`,
+		`ALTER INDEX public.p1_a_idx RENAME TO "C c"`,
+		`ALTER TABLE public.p1 REPLICA IDENTITY USING INDEX "C c"`,
+		// A plain one, in another order, on a leaf alone.
+		`CREATE INDEX plain ON public.p (b) INCLUDE (a)`,
+		`CREATE INDEX deep ON "A a"."L l" (b DESC) INCLUDE (a)`,
+		`COMMENT ON INDEX "A a".deep IS 'own'`,
+		`ALTER TABLE "A a"."L l" CLUSTER ON "L l_b_a_idx"`,
+		// One on a partition itself partitioned, whose own copies stay.
+		`CREATE INDEX expr ON public.p ((a + b)) WHERE b > 0`,
+		`CREATE INDEX midown ON public.mid ((a + b)) WHERE b > 0`,
+		`ALTER INDEX public.bare_expr_idx ALTER COLUMN 1 SET STATISTICS 7`,
+		// None like it: another predicate, another method.
+		`CREATE INDEX unlike ON public.p (b)`,
+		`CREATE INDEX partial ON public.p1 (b) WHERE b > 0`,
+		`CREATE INDEX hashed ON public.p1 USING hash (b)`,
+		`CREATE UNIQUE INDEX uniq ON public.p1 (b)`)
+	state := func() []string {
+		t.Helper()
+		rows, err := l.conn.Query(l.ctx, `SELECT pg_catalog.format('%s: %s of %s key=%s valid=%s ri=%s cl=%s %s %s', c.oid::pg_catalog.regclass, pg_catalog.pg_get_indexdef(c.oid),
+				h.inhparent::pg_catalog.regclass, co.conname, i.indisvalid, i.indisreplident, i.indisclustered,
+				(SELECT pg_catalog.array_agg(a.attstattarget ORDER BY a.attnum) FROM pg_catalog.pg_attribute a WHERE a.attrelid = c.oid),
+				pg_catalog.obj_description(c.oid, 'pg_class')) COLLATE "C"
+			FROM pg_catalog.pg_index i
+			JOIN pg_catalog.pg_class c ON c.oid = i.indexrelid
+			LEFT JOIN pg_catalog.pg_constraint co ON co.conindid = c.oid AND co.conrelid = i.indrelid
+			LEFT JOIN pg_catalog.pg_inherits h ON h.inhrelid = c.oid
+			WHERE c.relnamespace::pg_catalog.regnamespace::pg_catalog.text IN ('public', '"A a"') ORDER BY 1`)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := pgx.CollectRows(rows, pgx.RowTo[string])
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	bare := DefaultScriptOptions()
+	bare.SchemaQualify = false
+	want := state()
+	for _, x := range []struct {
+		index string
+		apart bool
+	}{{"uq", true}, {"plain", true}, {"expr", true}, {"unlike", false}} {
+		for _, o := range []ScriptOptions{DefaultScriptOptions(), bare} {
+			o.Verb = ScriptDropAndCreate
+			s, err := NewScripter(l.s.DatabaseRef(l.db), o).ScriptIndex(l.ctx, "public", "p", x.index)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := strings.Contains(s, "ATTACH PARTITION"); got != x.apart {
+				t.Errorf("%s: made apart %v, want %v\n%s", x.index, got, x.apart, s)
+			}
+			if _, err := l.conn.Exec(l.ctx, s); err != nil {
+				t.Fatalf("%s: %v\n%s", x.index, err, s)
+			}
+			if got := state(); !slices.Equal(got, want) {
+				t.Fatalf("%s:\ngot  %s\nwant %s\n%s", x.index, strings.Join(got, "\n     "), strings.Join(want, "\n     "), s)
+			}
+		}
+	}
+}

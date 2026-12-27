@@ -23,29 +23,68 @@ type copyIndex struct {
 	index   *Index
 	comment string // its constraint's
 	change  attachedChange
-	taken   bool // ADD CONSTRAINT would take another of its table's for it
+	taken   bool // the parent's, made anew, would take another of its table's for it
+
+	partitioned bool // its table is
 }
 
-// constraintCopyIndexesQuery reads the indexes attached, at any depth, to the
-// index $2 of the table $1, itself attached to none, each after those above it.
-// It asks each index for its root: a recursive read of thousands is estimated
-// over jit_above_cost, and compiled for a second. The last column tells
-// one whose table has another key on the same columns, or a copy of a
-// partition's, that no index of $1 is above: ADD CONSTRAINT takes that one for
-// the copy, under its name, and makes none (addKeyApart).
-var constraintCopyIndexesQuery = indexSelect(`,
+// copyIndexesQuery reads the indexes attached, at any depth, to the index $1,
+// itself attached to none, each after those above it. It asks each index for
+// its root: a recursive read of thousands is estimated over jit_above_cost, and
+// compiled for a second. taken is the rest of an EXISTS over pg_index x, true
+// for an index i that x would be taken for.
+func copyIndexesQuery(taken string) string {
+	return indexSelect(`,
 	tn.nspname::pg_catalog.text, tc.relname::pg_catalog.text, tc.relkind = 'p',
 	COALESCE(pg_catalog.obj_description(co.oid, 'pg_constraint'), ''),
-	EXISTS (SELECT FROM pg_catalog.pg_index x
+	EXISTS (SELECT FROM pg_catalog.pg_index x`+taken+`)`) + `
+JOIN pg_catalog.pg_class tc ON tc.oid = i.indrelid
+JOIN pg_catalog.pg_namespace tn ON tn.oid = tc.relnamespace
+WHERE ih.inhrelid IS NOT NULL AND pg_catalog.pg_partition_root(ih.inhrelid)::pg_catalog.oid = $1
+ORDER BY (SELECT pg_catalog.count(*) FROM pg_catalog.pg_partition_ancestors(i.indexrelid)), tn.nspname, tc.relname`
+}
+
+// constraintCopyIndexesQuery is copyIndexesQuery for a key's index: taken is
+// one whose table has another key on the same columns, or a copy of a
+// partition's, that no index of the table $2 is above: ADD CONSTRAINT takes that
+// one for the copy, under its name, and makes none (addKeyApart).
+var constraintCopyIndexesQuery = copyIndexesQuery(`
 		JOIN pg_catalog.pg_constraint xc ON xc.conindid = x.indexrelid AND xc.conrelid = x.indrelid AND xc.contype IN ('p', 'u', 'x')
 		WHERE x.indrelid = i.indrelid AND x.indexrelid <> i.indexrelid AND x.indisexclusion = i.indisexclusion
 			AND x.indkey::pg_catalog.text = i.indkey::pg_catalog.text
 			AND NOT EXISTS (SELECT FROM pg_catalog.pg_partition_ancestors(x.indexrelid) a
-				JOIN pg_catalog.pg_index ti ON ti.indexrelid = a.relid WHERE ti.indrelid = $1))`) + `
-JOIN pg_catalog.pg_class tc ON tc.oid = i.indrelid
-JOIN pg_catalog.pg_namespace tn ON tn.oid = tc.relnamespace
-WHERE ih.inhrelid IS NOT NULL AND pg_catalog.pg_partition_root(ih.inhrelid)::pg_catalog.oid = $2
-ORDER BY (SELECT pg_catalog.count(*) FROM pg_catalog.pg_partition_ancestors(i.indexrelid)), tn.nspname, tc.relname`
+				JOIN pg_catalog.pg_index ti ON ti.indexrelid = a.relid WHERE ti.indrelid = $2)`)
+
+// plainCopyIndexesQuery is copyIndexesQuery for an index no constraint creates:
+// taken is one whose table has another index like it, a key's too, attached to
+// none. CREATE INDEX takes that one for the copy (createIndexApart), whatever
+// its name, its sort order and its storage parameters. Operator classes,
+// collations and NULLS NOT DISTINCT also count there, and are left out: made
+// apart, the indexes are the same.
+var plainCopyIndexesQuery = copyIndexesQuery(`
+		JOIN pg_catalog.pg_class xc ON xc.oid = x.indexrelid AND NOT xc.relispartition
+		WHERE x.indrelid = i.indrelid AND x.indisunique = i.indisunique AND NOT x.indisexclusion
+			AND xc.relam = ic.relam AND x.indnkeyatts = i.indnkeyatts
+			AND x.indkey::pg_catalog.text = i.indkey::pg_catalog.text
+			AND pg_catalog.pg_get_expr(x.indexprs, x.indrelid) IS NOT DISTINCT FROM pg_catalog.pg_get_expr(i.indexprs, i.indrelid)
+			AND pg_catalog.pg_get_expr(x.indpred, x.indrelid) IS NOT DISTINCT FROM pg_catalog.pg_get_expr(i.indpred, i.indrelid)`)
+
+// copyIndexes reads the indexes t's partitions have for one of t's with query, a
+// copyIndexesQuery, and its args. Their change is not set.
+func (t *Table) copyIndexes(ctx context.Context, op, query string, args ...any) ([]copyIndex, error) {
+	q, err := t.on(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return scanRows(ctx, q, op, func(scan func(...any) error) (copyIndex, error) {
+		x := copyIndex{table: &Table{}}
+		var err error
+		x.index, err = scanIndex(func(dest ...any) error {
+			return scan(append(dest, &x.table.Schema, &x.table.Name, &x.partitioned, &x.comment, &x.taken)...)
+		})
+		return x, err
+	}, query, args...)
+}
 
 // constraintCopyIndexes reads the indexes t's partitions have for c, a key of
 // t's, one of whose indexes is c's. nil unless t is partitioned and c a primary
@@ -58,22 +97,7 @@ func (t *Table) constraintCopyIndexes(ctx context.Context, c *Constraint, indexe
 	if k < 0 {
 		return nil, nil
 	}
-	q, err := t.on(ctx)
-	if err != nil {
-		return nil, err
-	}
-	type row struct {
-		copyIndex
-		partitioned bool
-	}
-	rows, err := scanRows(ctx, q, "list the partitions' indexes of constraint "+c.Name+" on "+t.QualifiedName(), func(scan func(...any) error) (row, error) {
-		r := row{copyIndex: copyIndex{table: &Table{}}}
-		var err error
-		r.index, err = scanIndex(func(dest ...any) error {
-			return scan(append(dest, &r.table.Schema, &r.table.Name, &r.partitioned, &r.comment, &r.taken)...)
-		})
-		return r, err
-	}, constraintCopyIndexesQuery, t.OID, indexes[k].OID)
+	rows, err := t.copyIndexes(ctx, "list the partitions' indexes of constraint "+c.Name+" on "+t.QualifiedName(), constraintCopyIndexesQuery, indexes[k].OID, t.OID)
 	if err != nil {
 		return nil, err
 	}
@@ -94,7 +118,7 @@ func (t *Table) constraintCopyIndexes(ctx context.Context, c *Constraint, indexe
 		if r.change, err = attachedDifference(r.index, over, r.partitioned); err != nil {
 			return nil, err
 		}
-		out = append(out, r.copyIndex)
+		out = append(out, r)
 	}
 	return out, nil
 }
@@ -160,6 +184,27 @@ func (o ScriptOptions) addKeyApart(path, rel string, c *Constraint, copies []cop
 		stmts = append(stmts, add(o.nameIn(path, x.table.Schema, x.table.Name), x.index.Constraint),
 			"ALTER INDEX "+o.nameIn(path, x.index.Parent.Schema, x.index.Parent.Name)+
 				" ATTACH PARTITION "+o.nameIn(path, x.table.Schema, x.index.Name))
+	}
+	return stmts
+}
+
+// createIndexApart creates top, an index no constraint creates, on the
+// partitioned table rel alone, then each of copies on its own table, and
+// attaches them, as pg_dump does. Created on rel and its partitions at once, the
+// server would take for a partition's copy any index like it the partition has
+// of its own (plainCopyIndexesQuery), and the partition would be left with one
+// index of its two. Beside a foreign table, which has no index to attach, top
+// stays marked invalid, as from pg_dump. path is the script's schema.
+func (sc *Scripter) createIndexApart(path, rel string, top *Index, copies []copyIndex) []string {
+	o := sc.opts
+	stmts := sc.indexStatements([]*Index{top}, rel, false)
+	for _, x := range copies {
+		table, name := o.nameIn(path, x.table.Schema, x.table.Name), o.nameIn(path, x.table.Schema, x.index.Name)
+		stmts = append(stmts, sc.indexCreate(x.index, false),
+			"ALTER INDEX "+o.nameIn(path, x.index.Parent.Schema, x.index.Parent.Name)+" ATTACH PARTITION "+name)
+		stmts = append(stmts, indexMarks(x.index, table)...)
+		stmts = append(stmts, columnStatistics(x.index, name)...)
+		stmts = append(stmts, o.comment("INDEX "+name, x.index.Comment))
 	}
 	return stmts
 }

@@ -781,13 +781,15 @@ func isIdentByte(c byte) bool {
 // ScriptIndex scripts the index name of the table or materialized view
 // schema.table: its CREATE INDEX (the server's definition), CLUSTER ON
 // when the relation is clustered on it, REPLICA IDENTITY USING INDEX when it
-// is the table's replica identity, and its comment. An index a
-// constraint creates is scripted with the constraint (ScriptConstraint):
-// ErrInvalidRequest here.
+// is the table's replica identity, and its comment. DROP and CREATE of a
+// partitioned table's leaves partitions the indexes of their own like it
+// (createIndexApart). An index a constraint creates is scripted with the
+// constraint (ScriptConstraint): ErrInvalidRequest here.
 func (sc *Scripter) ScriptIndex(ctx context.Context, schema, table, name string) (string, error) {
 	type found struct {
 		index       *Index
 		partitioned bool
+		apart       []copyIndex // the partitions', nil unless one has an index of its own like it
 	}
 	op := "script index " + pgsql.QualifiedName(schema, name) + " on " + pgsql.QualifiedName(schema, table)
 	return scriptRestoring(ctx, sc, schema, false, func(ctx context.Context) (found, error) {
@@ -808,9 +810,20 @@ func (sc *Scripter) ScriptIndex(ctx context.Context, schema, table, name string)
 			return found{}, err
 		}
 		for _, i := range indexes {
-			if i.Name == name {
-				return found{i, partitioned}, nil
+			if i.Name != name {
+				continue
 			}
+			f := found{index: i, partitioned: partitioned}
+			if partitioned && i.Constraint == "" && i.Parent.Name == "" && sc.opts.Verb == ScriptDropAndCreate {
+				copies, err := t.copyIndexes(ctx, "list the partitions' indexes of "+i.Name+" on "+t.QualifiedName(), plainCopyIndexesQuery, i.OID)
+				if err != nil {
+					return found{}, err
+				}
+				if slices.ContainsFunc(copies, func(x copyIndex) bool { return x.taken }) {
+					f.apart = copies
+				}
+			}
+			return f, nil
 		}
 		return found{}, notFoundf("pgmo: %s: no such index", op)
 	}, func(f found) ObjectAddress {
@@ -825,7 +838,11 @@ func (sc *Scripter) ScriptIndex(ctx context.Context, schema, table, name string)
 		}
 		iname := o.name(schema, i.Name)
 		return o.script(op, o.drop("INDEX", iname), func(s *scriptText) error {
-			s.add(sc.indexStatements([]*Index{i}, o.name(schema, table), f.partitioned)...)
+			if f.apart != nil {
+				s.add(sc.createIndexApart(schema, o.name(schema, table), i, f.apart)...)
+			} else {
+				s.add(sc.indexStatements([]*Index{i}, o.name(schema, table), f.partitioned)...)
+			}
 			s.add(indexStatistics(i, iname)...)
 			s.add(o.comment("INDEX "+iname, i.Comment))
 			return nil
