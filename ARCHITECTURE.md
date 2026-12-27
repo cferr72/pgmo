@@ -89,7 +89,11 @@ github.com/radix29/pgmo
 variables), validates pgmo's fields first, and opens the pool for the
 requested database. `NewServer(ctx, Querier, ...ServerOption)` wraps an existing pool or other
 `Querier` (below); `Server.Pool()` returns a pool. The `ServerOption`s are the
-per-database limits (below).
+per-database limits (below) and `WithPoolConfig`, which hands the caller each
+`pgxpool.Config` `Connect` builds, before it is opened, for what
+`ConnectionOptions` has no field for: a tunnel's `DialFunc` keeps `Connect`'s
+SASLprep retry, host choice and per-database options, which a pool given to
+`NewServer` does without (`pool_config_test.go`).
 
 `Server` (`server.go`, landed P2.2.1) holds the pool, `Version()` (the
 `server_version_num` read once, through `pg_catalog.current_setting`, by the

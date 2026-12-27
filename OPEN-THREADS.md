@@ -224,7 +224,7 @@ the server, so a password NFKC changes (full-width letters, ligatures,
 superscripts) logs in with psql but not with pgx — the same as one the
 server hashed from cleartext. `Connect` tries such a password again prepared
 (28P01, then `scram.Normalize`); a pool the caller opens for `NewServer` does
-not. Worth reporting upstream to pgx.
+not (`WithPoolConfig` configures `Connect`'s own instead). Worth reporting upstream to pgx.
 - **`scriptLiteral` covers plain Go values only**: no `pgtype` values that
   are not `driver.Valuer`s, no slices but `[]string`, no `time.Duration`,
   no years outside 1–9999. A write binding one fails under `WithScript`
