@@ -25,10 +25,11 @@ type ownIndex struct {
 }
 
 // earlyTable is a partition that the index above index, one of its own, has to
-// follow: index is a key's of its own, made with the table and attached.
+// follow: index is a key's of its own, attached, and item makes it, the whole
+// table unless the key is one of remadeKeys.
 type earlyTable struct {
 	index ObjectAddress
-	table int // the item
+	item  int
 }
 
 // addPartitionIndexes records what linkPartitionIndexes needs of the indexes of
@@ -40,19 +41,20 @@ func (b *dbScript) addPartitionIndexes(table int, p *tableParts, made, states ma
 		return
 	}
 	for _, x := range p.indexes {
-		if x.Parent.Name != "" {
-			if p.madeWithParent(x) {
-				continue
-			}
-			b.earlyTables = append(b.earlyTables, earlyTable{x.Address(), table})
+		if p.madeWithParent(x) {
+			continue
 		}
 		own := ownIndex{table: p.table.QualifiedName(), item: table}
-		if x.Constraint == "" || p.remadeKey(x) != nil {
+		remade := p.remadeKey(x) != nil
+		if x.Constraint == "" || remade {
 			i, ok := made[x.OID]
 			if !ok {
 				continue
 			}
 			own.item = i
+		}
+		if x.Parent.Name != "" {
+			b.earlyTables = append(b.earlyTables, earlyTable{x.Address(), own.item})
 		}
 		for _, c := range p.indexes {
 			if !p.madeWithParent(c) || !likeIndexes(x, c) {
@@ -62,7 +64,7 @@ func (b *dbScript) addPartitionIndexes(table int, p *tableParts, made, states ma
 			if i, ok := states[c.OID]; ok {
 				own.state = i
 			}
-			if x.Parent.Name != "" {
+			if x.Parent.Name != "" && !remade {
 				b.attachedKeys = append(b.attachedKeys, own)
 			} else {
 				b.ownIndexes = append(b.ownIndexes, own)
@@ -86,7 +88,7 @@ func likeIndexes(a, b *Index) bool {
 func (b *dbScript) linkPartitionIndexes() {
 	for _, e := range b.earlyTables {
 		if maker, _, ok := b.node(e.index); ok {
-			b.afterUnlessLoop(maker, e.table)
+			b.afterUnlessLoop(maker, e.item)
 		}
 	}
 	b.linkOwnIndexes(b.ownIndexes)
