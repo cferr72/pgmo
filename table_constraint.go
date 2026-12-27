@@ -371,6 +371,41 @@ func (t *Table) constraintCopyComments(ctx context.Context, c *Constraint) ([]*C
 	}, constraintCopyCommentsQuery, t.OID, string(c.Kind), c.Name)
 }
 
+// foreignKeyCopiesQuery reads the copies of the foreign key $1 that partitions,
+// at any depth, have under another name than the copy or key each is made with,
+// or with a comment and another name than $1's: those that $1 made again does
+// not leave as they are. The deepest come first. Not the server's keys for the
+// partitions of a referenced table, which are on the table of the key they are
+// made with. For a server at num.
+func foreignKeyCopiesQuery(num int) string {
+	return constraintSelect(num) + `
+JOIN (WITH RECURSIVE copies(oid, relid, name, above, top, depth) AS (
+		SELECT k.oid, k.conrelid, k.conname, k.conname, k.conname, 0
+		FROM pg_catalog.pg_constraint k WHERE k.oid = $1
+		UNION ALL
+		SELECT k.oid, k.conrelid, k.conname, up.name, up.top, up.depth + 1
+		FROM copies up JOIN pg_catalog.pg_constraint k ON k.conparentid = up.oid AND k.conrelid <> up.relid)
+	SELECT * FROM copies) x ON x.oid = co.oid
+WHERE x.name <> x.above
+	OR x.name <> x.top AND pg_catalog.obj_description(co.oid, 'pg_constraint') IS NOT NULL
+ORDER BY x.depth DESC, tn.nspname, tc.relname`
+}
+
+// foreignKeyCopies reads the copies of c, t's, that need making before it to
+// keep their names (addForeignKeyCopies). nil unless c is a partitioned table's
+// foreign key.
+func (t *Table) foreignKeyCopies(ctx context.Context, c *Constraint) ([]*Constraint, error) {
+	if c.Kind != ConstraintForeignKey || t.Kind != RelationPartitionedTable {
+		return nil, nil
+	}
+	q, err := t.on(ctx)
+	if err != nil {
+		return nil, err
+	}
+	return scanRows(ctx, q, "list the copies of foreign key "+pgsql.QuoteIdent(c.Name)+" on "+t.QualifiedName(), scanConstraint,
+		foreignKeyCopiesQuery(int(t.db.server.version)), c.OID)
+}
+
 // partitionForeignKeysQuery reads the foreign keys partitions of $1, at any
 // depth, have of their own to the table the key $2 references, for a server at
 // num.

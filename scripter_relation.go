@@ -873,18 +873,20 @@ func (sc *Scripter) ScriptIndex(ctx context.Context, schema, table, name string)
 // exclusion constraint creates comes and goes with it: what the definition does
 // not say of the index follows, as in ScriptTable. Inheritance children take a
 // CHECK or NOT NULL constraint with the table, and lose it with it, as
-// partitions do a foreign key: the comments of their copies follow. So does
-// what a partition's index for a primary key, unique or exclusion constraint
-// has of its own (copyIndexStatements). DROP and CREATE of a partitioned
-// table's foreign key leaves partitions the keys of their own like it
-// (keepPartitionKeys), and of its other keys those on the same columns
-// (addKeyApart). A constraint the table inherits is its parent's:
+// partitions do a foreign key: the comments of their copies follow, and the
+// copies of a foreign key with names of their own come before it
+// (addForeignKeyCopies). What a partition's index for a primary key, unique or
+// exclusion constraint has of its own follows too (copyIndexStatements). DROP
+// and CREATE of a partitioned table's foreign key leaves partitions the keys of
+// their own like it (keepPartitionKeys), and of its other keys those on the same
+// columns (addKeyApart). A constraint the table inherits is its parent's:
 // ErrInvalidRequest.
 func (sc *Scripter) ScriptConstraint(ctx context.Context, schema, table, name string) (string, error) {
 	type found struct {
 		table      *Table
 		constraint *Constraint
 		copies     []*Constraint
+		named      []*Constraint // its copies as a foreign key, to add before it
 		own        []*Constraint // partitions' foreign keys like it
 		index      *Index        // the one it creates, nil for none
 		indexes    []copyIndex
@@ -921,10 +923,16 @@ func (sc *Scripter) ScriptConstraint(ctx context.Context, schema, table, name st
 						return found{}, err
 					}
 				}
+				if f.named, err = t.foreignKeyCopies(ctx, c); err != nil {
+					return found{}, err
+				}
 				if sc.opts.IncludeComments {
 					if f.copies, err = t.constraintCopyComments(ctx, c); err != nil {
 						return found{}, err
 					}
+					f.copies = slices.DeleteFunc(f.copies, func(x *Constraint) bool {
+						return slices.ContainsFunc(f.named, func(k *Constraint) bool { return k.OID == x.OID })
+					})
 				}
 				if f.indexes, err = t.constraintCopyIndexes(ctx, c, indexes); err != nil {
 					return found{}, err
@@ -947,6 +955,7 @@ func (sc *Scripter) ScriptConstraint(ctx context.Context, schema, table, name st
 		tname := o.name(schema, table)
 		before, after := o.keepPartitionKeys(schema, f.own)
 		return o.scriptDrops(op, append(before, o.dropConstraint(f.table, tname, c)), func(s *scriptText) error {
+			s.add(o.addForeignKeyCopies(schema, f.named)...)
 			if f.apart {
 				s.add(o.addKeyApart(schema, tname, c, f.indexes)...)
 			} else {
@@ -960,7 +969,7 @@ func (sc *Scripter) ScriptConstraint(ctx context.Context, schema, table, name st
 				s.add(o.comment("INDEX "+iname, i.Comment))
 			}
 			s.add(o.comment("CONSTRAINT "+pgsql.QuoteIdent(c.Name)+" ON "+tname, c.Comment))
-			for _, x := range f.copies {
+			for _, x := range slices.Concat(f.named, f.copies) {
 				s.add(o.comment("CONSTRAINT "+pgsql.QuoteIdent(x.Name)+" ON "+o.nameIn(schema, x.Table.Schema, x.Table.Name), x.Comment))
 			}
 			s.add(sc.copyIndexStatements(schema, f.indexes, f.apart)...)

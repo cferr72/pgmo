@@ -70,3 +70,19 @@ func (o ScriptOptions) keepPartitionKeys(path string, own []*Constraint) (before
 	}
 	return before, after
 }
+
+// addForeignKeyCopies adds each of copies, a partitioned table's foreign key as
+// partitions have it under names of their own, to its table, before the key
+// itself. The server names the copies it makes with a key after it, but takes
+// for one a key like it that a partition already has, whatever its name. Not
+// ALTER TABLE … RENAME CONSTRAINT after it: where another constraint of the
+// partition has the key's name, the server chooses the copy's. path is the
+// script's schema.
+func (o ScriptOptions) addForeignKeyCopies(path string, copies []*Constraint) []string {
+	var stmts []string
+	for _, c := range copies {
+		stmts = append(stmts, "ALTER TABLE "+o.nameIn(path, c.Table.Schema, c.Table.Name)+
+			" ADD CONSTRAINT "+pgsql.QuoteIdent(c.Name)+" "+c.Definition)
+	}
+	return stmts
+}

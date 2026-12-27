@@ -553,6 +553,7 @@ var sweepReaders = map[string]string{
 	"Table.publications":                 "Scripter.ScriptTable",
 	"Table.constraintCopyComments":       "Scripter.ScriptConstraint",
 	"Table.partitionForeignKeys":         "Scripter.ScriptConstraint",
+	"Table.foreignKeyCopies":             "Scripter.ScriptConstraint",
 	"Table.copyIndexes":                  "Scripter.ScriptIndex",
 	"Trigger.copyStates":                 "Scripter.ScriptTrigger",
 	"Function.constructedType":           "Scripter.ScriptFunction",

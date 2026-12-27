@@ -76,7 +76,7 @@ func TestLiveScriptInheritedConstraint(t *testing.T) {
 
 // TestLiveScriptConstraintCopyComments: DROP and CREATE of a constraint leaves
 // the copies partitions and inheritance children have of it their comments, and
-// runs where the server makes a copy under another name, or none.
+// runs where the server makes none.
 func TestLiveScriptConstraintCopyComments(t *testing.T) {
 	l := newLiveScripter(t)
 	l.exec(l.conn,
@@ -91,7 +91,7 @@ func TestLiveScriptConstraintCopyComments(t *testing.T) {
 		`COMMENT ON CONSTRAINT "C c" ON public.mid IS 'mid'`,
 		`COMMENT ON CONSTRAINT "C c" ON "A a"."L l" IS 'it''s deep'`,
 		`COMMENT ON CONSTRAINT fk ON "A a"."L l" IS 'deep key'`,
-		// Made again as fk.
+		// Made again under its name.
 		`CREATE TABLE public.renamed PARTITION OF public.p FOR VALUES IN (3)`,
 		`ALTER TABLE public.renamed RENAME CONSTRAINT fk TO other`,
 		`COMMENT ON CONSTRAINT other ON public.renamed IS 'renamed'`,
@@ -128,7 +128,7 @@ func TestLiveScriptConstraintCopyComments(t *testing.T) {
 		table, name string
 		gone        []string // comments on names the server does not make again
 	}
-	targets := []target{{"p", "C c", nil}, {"i", "ck", nil}, {"p", "fk", []string{"copy", "copy below", "renamed"}}}
+	targets := []target{{"p", "C c", nil}, {"i", "ck", nil}, {"p", "fk", []string{"copy", "copy below"}}}
 	if l.num >= 180000 {
 		l.exec(l.conn,
 			`ALTER TABLE public.i ADD CONSTRAINT nn NOT NULL a`,
