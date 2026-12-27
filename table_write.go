@@ -38,6 +38,11 @@ type ColumnSpec struct {
 	// type's own; zero for none.
 	Collation ObjectName
 
+	// FDWOptions are a foreign table's column's OPTIONS, for postgres_fdw
+	// its column_name on the remote side; the server refuses them on any
+	// other table.
+	FDWOptions []ParameterSetting
+
 	// NotNull is NOT NULL; NotNullName its constraint's name, "" for the
 	// server's choice — before 18 the server accepts one and does not keep
 	// it. NotNullNoInherit is NO INHERIT (18+).
@@ -144,7 +149,11 @@ func (c ColumnSpec) definition(num int) (string, error) {
 		return "", invalidf("column %s: a default, an identity and a generation expression exclude one another", col)
 	}
 
-	def := col + " " + sqlText(c.Type)
+	fdw, err := createOptions(c.FDWOptions)
+	if err != nil {
+		return "", fmt.Errorf("column %s: %w", col, err)
+	}
+	def := col + " " + sqlText(c.Type) + fdw
 	if c.Collation.Name != "" {
 		def += " COLLATE " + c.Collation.QualifiedName()
 	}

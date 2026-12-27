@@ -9,8 +9,8 @@ counterpart of **gosmo** (`~/go/gosmo`, SQL Server's SMO in Go), over
 `github.com/jackc/pgx/v5` used natively (not through `database/sql`). Go 1.27.
 Module `github.com/radix29/pgmo`, MIT.
 
-- **Status: P1–P6 and P14 are in place; no release yet.** Open: writes for the
-  remaining families (P4.13.5; `OPEN-THREADS.md`) and the shared P16. Planned
+- **Status: P1–P6 and P14 are in place; no release yet.** Open: the
+  shared P16, and what `OPEN-THREADS.md` lists as not written. Planned
   work for pgmo *and* pgMS is `~/go/pgms/docs/open-threads.md` § Open work.
 - `ARCHITECTURE.md`: what each file holds and why — API map, feature map,
   errors, connection internals. A new family or mechanism gets its section

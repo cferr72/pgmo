@@ -79,6 +79,28 @@ func (s *Server) execSecret(ctx context.Context, stmt, shown string) (pgconn.Com
 	return tag, err
 }
 
+// execInSecret is execSecret for a write in database name, through
+// s.onDatabase as execIn: a user mapping's password, which the server needs
+// in the clear.
+func (s *Server) execInSecret(ctx context.Context, name, stmt, shown string) (pgconn.CommandTag, error) {
+	q, err := s.onDatabase(ctx, name)
+	if err != nil {
+		return pgconn.CommandTag{}, err
+	}
+	captured := shown
+	if scriptSecrets(ctx) {
+		captured = stmt
+	}
+	if done, err := s.capture(ctx, name, captured, nil); done || err != nil {
+		return pgconn.CommandTag{}, err
+	}
+	tag, err := s.execOn(ctx, q, stmt, nil)
+	if err == nil {
+		s.observe(ctx, name, shown, nil)
+	}
+	return tag, err
+}
+
 // ------------------------------------------------------------
 // Passwords: SCRAM-SHA-256 verifiers computed here
 // ------------------------------------------------------------

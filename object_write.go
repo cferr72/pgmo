@@ -349,3 +349,20 @@ func (o ddlObject) alterWith(ctx context.Context, verb string, action func() (st
 	}
 	return o.do(ctx, verb, "ALTER "+o.keyword+" "+o.name+" "+act)
 }
+
+// alterObject runs ALTER <keyword> <name><action>, action building what
+// follows the name, a space first, or refusing it; "" sends nothing.
+func alterObject(ctx context.Context, ddl ddlOf, action func() (string, error)) error {
+	o, err := ddl("alter")
+	if err != nil {
+		return err
+	}
+	act, err := action()
+	if err != nil {
+		return fmt.Errorf("pgmo: %s: %w", o.op("alter"), err)
+	}
+	if act == "" {
+		return nil
+	}
+	return o.do(ctx, "alter", "ALTER "+o.keyword+" "+o.name+act)
+}

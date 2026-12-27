@@ -536,17 +536,13 @@ func (sc *Scripter) ScriptForeignServer(ctx context.Context, name string) (strin
 	})
 }
 
-// userMappingOptions is genericOptions with a password option's value, a
-// secret, replaced by PasswordPlaceholder, unquoted: the statement does not
-// parse until a password is put in its place.
+// userMappingOptions is genericOptions with a secret option's value
+// (IsSecretOption) replaced by PasswordPlaceholder, unquoted: the statement
+// does not parse until the secret is put in its place.
 func userMappingOptions(params []ParameterSetting) string {
 	parts := make([]string, len(params))
 	for i, p := range params {
-		v := pgsql.QuoteLiteral(p.Value)
-		if p.Name == "password" {
-			v = PasswordPlaceholder
-		}
-		parts[i] = pgsql.QuoteIdent(p.Name) + " " + v
+		parts[i] = pgsql.QuoteIdent(p.Name) + " " + shownOptionLiteral(p)
 	}
 	return "(" + strings.Join(parts, ", ") + ")"
 }

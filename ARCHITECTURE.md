@@ -1404,6 +1404,30 @@ handle, so it works on a `…Ref` as on a read object.
 | Extension | `Database.CreateExtension(CreateExtensionRequest{Name, Schema, Version, Cascade})` | `Update(version)`, `SetSchema`, `Drop`, `SetComment` |
 | Tablespace | `Server.CreateTablespace(CreateTablespaceRequest{Name, Owner, Location, Options})` | `Drop`, `Rename`, `SetOwner`, `SetOptions`, `ResetOptions`, `SetComment` |
 | Database, role | — | `Database.SetComment`, `Role.SetComment` |
+| Foreign data wrapper | `Database.CreateForeignDataWrapper` | `Alter(ForeignDataWrapperChanges)`, `Drop`, `Rename`, `SetOwner`, `SetComment` |
+| Foreign server | `Database.CreateForeignServer` | `Alter(ForeignServerChanges)`, `ImportSchema` (IMPORT FOREIGN SCHEMA), `Drop`, `Rename`, `SetOwner`, `SetComment` |
+| User mapping | `Database.CreateUserMapping` | `AlterOptions`, `Drop` |
+| Foreign table | `Database.CreateForeignTable` (`ColumnSpec.FDWOptions` per column) | `AlterOptions`, `AlterColumnOptions`, `Drop`, `Rename`, `SetSchema`, `SetOwner`, `SetComment` |
+| Collation | `Database.CreateCollation` (a locale, or `From`) | `RefreshVersion`, `Drop`, `Rename`, `SetSchema`, `SetOwner`, `SetComment` |
+| Language | `Database.CreateLanguage` | `Drop`, `Rename`, `SetOwner`, `SetComment` |
+| Cast | `Database.CreateCast` | `Drop`, `SetComment` |
+| Operator | `Database.CreateOperator` | `Alter(OperatorChanges)`, `Drop`, `SetSchema`, `SetOwner`, `SetComment` |
+| Text search | `Database.CreateTextSearchParser`, `…Template`, `…Dictionary`, `…Configuration` | `Drop`, `Rename`, `SetSchema`, `SetComment`; `SetOwner` on the last two; a dictionary's `AlterOptions`; a configuration's `AddMapping`, `AlterMapping`, `ReplaceDictionary`, `DropMapping` |
+
+The rows from foreign data wrapper on landed as P4.13.5 (`foreign_data_write.go`,
+`collation_write.go`, `language_write.go`, `cast_write.go`,
+`operator_write.go`, `text_search_write.go`):
+
+- **`OptionChanges{Add, Set, Drop}`** is ALTER … OPTIONS, one statement: the
+  server refuses an ADD of an option there is (42710) and a SET or DROP of one
+  there is not (42704), so the caller says which. An option named twice or
+  holding `=` is refused here.
+- **A user mapping's secret** (`IsSecretOption`) goes through `execInSecret`:
+  sent as it is, captured and observed as `PasswordPlaceholder`.
+- **An operator's name is written unquoted**, so `checkOperatorName` refuses
+  any but operator characters.
+- Tests: `script_catalog_write_test.go` (statements), `catalog_write_test.go`
+  (refusals, mirroring, secrets), `TestLiveCatalogWrites` on pg15–pg19.
 
 - **Where each runs.** A schema-scoped object's statement goes through
   `Database.exec` → `execIn(d.Name)`: the database's own pool, or inside
@@ -2130,8 +2154,8 @@ fixture gave two neighbours one comment), 1 equivalent (an empty
 
 ### Tablespaces, collations, text search, languages, casts, operators
 
-Landed P4.11 (reads only: of these, P4.13.3 writes tablespaces alone; the
-rest are scripted by P5 from what is read here). Six families, nine types,
+Landed P4.11 (reads; P4.13.3 writes tablespaces, P4.13.5 the rest: § Object
+writes). Six families, nine types,
 each as the earlier families: a listing taking an `ObjectFilter` pushed
 into its query, an exact by-name read (`ErrNotFound`), a lookup-free
 `Ref`, `Origin` on every type, every row the same for every role (none of
@@ -2251,7 +2275,7 @@ schema. 32 mutations, all caught offline.
 
 ### Foreign data: wrappers, servers, user mappings, foreign tables (`foreign_data.go`, `foreign_table.go`)
 
-Landed P4.12 (reads; writes are P4.13, scripting P5). SQL/MED objects are
+Landed P4.12 (reads; the writes are P4.13.5, § Object writes; scripting P5). SQL/MED objects are
 a database's, read through its own pool; wrappers, servers and user
 mappings have no schema. Four families, each as the earlier ones: a
 listing taking an `ObjectFilter` pushed into its query, an exact by-name

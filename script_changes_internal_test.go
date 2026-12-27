@@ -18,9 +18,9 @@ import (
 
 // writeChokepoints are the functions every statement that changes something
 // leaves pgmo through (ARCHITECTURE.md § Script mode): exec and execIn send
-// or capture, execSecret is the password's form of exec, and capture is the
+// or capture, execSecret and execInSecret are the password's forms, and capture is the
 // script-mode half a write reading a value back (execScan) calls itself.
-var writeChokepoints = []string{"Server.exec", "Server.execIn", "Server.execSecret", "Server.capture"}
+var writeChokepoints = []string{"Server.exec", "Server.execIn", "Server.execSecret", "Server.execInSecret", "Server.capture"}
 
 // ScriptableWrites is every exported method of an exported type, and every
 // exported function, in pgmo's non-test source that reaches a write

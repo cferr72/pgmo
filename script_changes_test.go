@@ -96,6 +96,15 @@ func scriptChanges(s *pgmo.Server) map[string]scriptChange {
 	srv := d.ForeignServerRef("sv")
 	um := d.UserMappingRef("sv", "u")
 	ft := d.ForeignTableRef("app", "ft")
+	opts := pgmo.OptionChanges{Add: []pgmo.ParameterSetting{{Name: "a", Value: "b"}}}
+	coll := d.CollationRef("app", "c")
+	lang := d.LanguageRef("l")
+	cast := d.CastRef("app.m", "integer")
+	opr := d.OperatorRef("app", "===", "integer", "integer")
+	tsp := d.TextSearchParserRef("app", "tp")
+	tst := d.TextSearchTemplateRef("app", "tt")
+	tsd := d.TextSearchDictionaryRef("app", "td")
+	tsc := d.TextSearchConfigurationRef("app", "tc")
 
 	// State a write clears or edits in place, so its mirroring would show:
 	// on a bare Ref handle a reset leaves nil as nil.
@@ -322,6 +331,123 @@ func scriptChanges(s *pgmo.Server) map[string]scriptChange {
 		"ForeignTable.Drop":         {ft, func(ctx context.Context) error { return ft.Drop(ctx, drop) }},
 		"ForeignTable.Rename":       {ft, func(ctx context.Context) error { return ft.Rename(ctx, "ft2") }},
 		"ForeignTable.SetSchema":    {ft, func(ctx context.Context) error { return ft.SetSchema(ctx, "other") }},
+
+		// Foreign data, collations, languages, casts, operators and text
+		// search (P4.13.5)
+		"ForeignDataWrapper.SetOwner":   {fdw, func(ctx context.Context) error { return fdw.SetOwner(ctx, "o") }},
+		"ForeignDataWrapper.SetComment": {fdw, func(ctx context.Context) error { return fdw.SetComment(ctx, "c") }},
+		"ForeignDataWrapper.Alter": {fdw, func(ctx context.Context) error {
+			return fdw.Alter(ctx, pgmo.ForeignDataWrapperChanges{Handler: &fn, Options: opts})
+		}},
+		"ForeignServer.SetOwner":   {srv, func(ctx context.Context) error { return srv.SetOwner(ctx, "o") }},
+		"ForeignServer.SetComment": {srv, func(ctx context.Context) error { return srv.SetComment(ctx, "c") }},
+		"ForeignServer.Alter": {srv, func(ctx context.Context) error {
+			return srv.Alter(ctx, pgmo.ForeignServerChanges{Version: new("2"), Options: opts})
+		}},
+		"ForeignServer.ImportSchema": {srv, func(ctx context.Context) error {
+			return srv.ImportSchema(ctx, pgmo.ImportForeignSchemaRequest{RemoteSchema: "r", Schema: "app"})
+		}},
+		"UserMapping.AlterOptions":        {um, func(ctx context.Context) error { return um.AlterOptions(ctx, opts) }},
+		"ForeignTable.SetOwner":           {ft, func(ctx context.Context) error { return ft.SetOwner(ctx, "o") }},
+		"ForeignTable.SetComment":         {ft, func(ctx context.Context) error { return ft.SetComment(ctx, "c") }},
+		"ForeignTable.AlterOptions":       {ft, func(ctx context.Context) error { return ft.AlterOptions(ctx, opts) }},
+		"ForeignTable.AlterColumnOptions": {ft, func(ctx context.Context) error { return ft.AlterColumnOptions(ctx, "a", opts) }},
+		"Database.CreateForeignDataWrapper": {nil, func(ctx context.Context) error {
+			h, err := d.CreateForeignDataWrapper(ctx, pgmo.CreateForeignDataWrapperRequest{Name: "w"})
+			return created(h, err, "w")
+		}},
+		"Database.CreateForeignServer": {nil, func(ctx context.Context) error {
+			h, err := d.CreateForeignServer(ctx, pgmo.CreateForeignServerRequest{Name: "sv", Wrapper: "w"})
+			return created(h, err, "sv")
+		}},
+		"Database.CreateForeignTable": {nil, func(ctx context.Context) error {
+			h, err := d.CreateForeignTable(ctx, pgmo.CreateForeignTableRequest{Schema: "app", Name: "ft", Server: "sv"})
+			return created(h, err, "ft")
+		}},
+		"Database.CreateCollation": {nil, func(ctx context.Context) error {
+			h, err := d.CreateCollation(ctx, pgmo.CreateCollationRequest{Schema: "app", Name: "c", Locale: "C"})
+			return created(h, err, "c")
+		}},
+		"Database.CreateLanguage": {nil, func(ctx context.Context) error {
+			h, err := d.CreateLanguage(ctx, pgmo.CreateLanguageRequest{Name: "l", Handler: fn})
+			return created(h, err, "l")
+		}},
+		"Database.CreateOperator": {nil, func(ctx context.Context) error {
+			h, err := d.CreateOperator(ctx, pgmo.CreateOperatorRequest{Schema: "app", Name: "===", Left: "integer", Right: "integer", Function: fn})
+			return created(h, err, "===")
+		}},
+		"Database.CreateTextSearchParser": {nil, func(ctx context.Context) error {
+			h, err := d.CreateTextSearchParser(ctx, pgmo.CreateTextSearchParserRequest{Schema: "app", Name: "tp", Start: fn, Token: fn, End: fn, LexTypes: fn})
+			return created(h, err, "tp")
+		}},
+		"Database.CreateTextSearchTemplate": {nil, func(ctx context.Context) error {
+			h, err := d.CreateTextSearchTemplate(ctx, pgmo.CreateTextSearchTemplateRequest{Schema: "app", Name: "tt", Lexize: fn})
+			return created(h, err, "tt")
+		}},
+		"Database.CreateTextSearchDictionary": {nil, func(ctx context.Context) error {
+			h, err := d.CreateTextSearchDictionary(ctx, pgmo.CreateTextSearchDictionaryRequest{Schema: "app", Name: "td", Template: fn})
+			return created(h, err, "td")
+		}},
+		"Database.CreateTextSearchConfiguration": {nil, func(ctx context.Context) error {
+			h, err := d.CreateTextSearchConfiguration(ctx, pgmo.CreateTextSearchConfigurationRequest{Schema: "app", Name: "tc", Parser: fn})
+			return created(h, err, "tc")
+		}},
+		// A user mapping and a cast have no name: their handles are their
+		// signatures.
+		"Database.CreateUserMapping": {nil, func(ctx context.Context) error {
+			h, err := d.CreateUserMapping(ctx, pgmo.CreateUserMappingRequest{Server: "sv", User: "u"})
+			if err == nil && h.Signature() != um.Signature() {
+				err = fmt.Errorf("returned a handle %s", h.Signature())
+			}
+			return err
+		}},
+		"Database.CreateCast": {nil, func(ctx context.Context) error {
+			h, err := d.CreateCast(ctx, pgmo.CreateCastRequest{Source: "app.m", Target: "integer", Method: pgmo.CastByInOut})
+			if err == nil && h.Signature() != cast.Signature() {
+				err = fmt.Errorf("returned a handle %s", h.Signature())
+			}
+			return err
+		}},
+		"Collation.Drop":                            {coll, func(ctx context.Context) error { return coll.Drop(ctx, drop) }},
+		"Collation.Rename":                          {coll, func(ctx context.Context) error { return coll.Rename(ctx, "new") }},
+		"Collation.SetSchema":                       {coll, func(ctx context.Context) error { return coll.SetSchema(ctx, "other") }},
+		"Collation.SetOwner":                        {coll, func(ctx context.Context) error { return coll.SetOwner(ctx, "o") }},
+		"Collation.SetComment":                      {coll, func(ctx context.Context) error { return coll.SetComment(ctx, "c") }},
+		"Collation.RefreshVersion":                  {coll, coll.RefreshVersion},
+		"Language.Drop":                             {lang, func(ctx context.Context) error { return lang.Drop(ctx, drop) }},
+		"Language.Rename":                           {lang, func(ctx context.Context) error { return lang.Rename(ctx, "new") }},
+		"Language.SetOwner":                         {lang, func(ctx context.Context) error { return lang.SetOwner(ctx, "o") }},
+		"Language.SetComment":                       {lang, func(ctx context.Context) error { return lang.SetComment(ctx, "c") }},
+		"Cast.Drop":                                 {cast, func(ctx context.Context) error { return cast.Drop(ctx, drop) }},
+		"Cast.SetComment":                           {cast, func(ctx context.Context) error { return cast.SetComment(ctx, "c") }},
+		"Operator.Drop":                             {opr, func(ctx context.Context) error { return opr.Drop(ctx, drop) }},
+		"Operator.SetSchema":                        {opr, func(ctx context.Context) error { return opr.SetSchema(ctx, "other") }},
+		"Operator.SetOwner":                         {opr, func(ctx context.Context) error { return opr.SetOwner(ctx, "o") }},
+		"Operator.SetComment":                       {opr, func(ctx context.Context) error { return opr.SetComment(ctx, "c") }},
+		"Operator.Alter":                            {opr, func(ctx context.Context) error { return opr.Alter(ctx, pgmo.OperatorChanges{Restrict: &fn}) }},
+		"TextSearchParser.Drop":                     {tsp, func(ctx context.Context) error { return tsp.Drop(ctx, drop) }},
+		"TextSearchParser.Rename":                   {tsp, func(ctx context.Context) error { return tsp.Rename(ctx, "new") }},
+		"TextSearchParser.SetSchema":                {tsp, func(ctx context.Context) error { return tsp.SetSchema(ctx, "other") }},
+		"TextSearchParser.SetComment":               {tsp, func(ctx context.Context) error { return tsp.SetComment(ctx, "c") }},
+		"TextSearchTemplate.Drop":                   {tst, func(ctx context.Context) error { return tst.Drop(ctx, drop) }},
+		"TextSearchTemplate.Rename":                 {tst, func(ctx context.Context) error { return tst.Rename(ctx, "new") }},
+		"TextSearchTemplate.SetSchema":              {tst, func(ctx context.Context) error { return tst.SetSchema(ctx, "other") }},
+		"TextSearchTemplate.SetComment":             {tst, func(ctx context.Context) error { return tst.SetComment(ctx, "c") }},
+		"TextSearchDictionary.Drop":                 {tsd, func(ctx context.Context) error { return tsd.Drop(ctx, drop) }},
+		"TextSearchDictionary.Rename":               {tsd, func(ctx context.Context) error { return tsd.Rename(ctx, "new") }},
+		"TextSearchDictionary.SetSchema":            {tsd, func(ctx context.Context) error { return tsd.SetSchema(ctx, "other") }},
+		"TextSearchDictionary.SetOwner":             {tsd, func(ctx context.Context) error { return tsd.SetOwner(ctx, "o") }},
+		"TextSearchDictionary.SetComment":           {tsd, func(ctx context.Context) error { return tsd.SetComment(ctx, "c") }},
+		"TextSearchDictionary.AlterOptions":         {tsd, func(ctx context.Context) error { return tsd.AlterOptions(ctx, nil, "stopwords") }},
+		"TextSearchConfiguration.Drop":              {tsc, func(ctx context.Context) error { return tsc.Drop(ctx, drop) }},
+		"TextSearchConfiguration.Rename":            {tsc, func(ctx context.Context) error { return tsc.Rename(ctx, "new") }},
+		"TextSearchConfiguration.SetSchema":         {tsc, func(ctx context.Context) error { return tsc.SetSchema(ctx, "other") }},
+		"TextSearchConfiguration.SetOwner":          {tsc, func(ctx context.Context) error { return tsc.SetOwner(ctx, "o") }},
+		"TextSearchConfiguration.SetComment":        {tsc, func(ctx context.Context) error { return tsc.SetComment(ctx, "c") }},
+		"TextSearchConfiguration.AddMapping":        {tsc, func(ctx context.Context) error { return tsc.AddMapping(ctx, []string{"word"}, fn) }},
+		"TextSearchConfiguration.AlterMapping":      {tsc, func(ctx context.Context) error { return tsc.AlterMapping(ctx, []string{"word"}, fn) }},
+		"TextSearchConfiguration.ReplaceDictionary": {tsc, func(ctx context.Context) error { return tsc.ReplaceDictionary(ctx, fn, fn) }},
+		"TextSearchConfiguration.DropMapping":       {tsc, func(ctx context.Context) error { return tsc.DropMapping(ctx, "word") }},
 
 		// Policy
 		"Policy.Alter": {pol, func(ctx context.Context) error {
