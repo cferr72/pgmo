@@ -68,6 +68,21 @@ func TestOrderGraphBreaksLoop(t *testing.T) {
 	}
 }
 
+// Default privileges and event triggers come after a loop's items too: what
+// is created after them is given the privileges, or fires the trigger.
+func TestOrderGraphLateItemsFollowLoops(t *testing.T) {
+	g := graphItems(spec{"p", 1}, spec{"q", 1}, spec{"acl", rankDefaultPrivileges}, spec{"evt", rankEventTrigger})
+	g.add(0, 1, nil)
+	g.add(1, 0, nil)
+	order, warnings := g.sort(noDetach)
+	if got, want := labels(g, order), []string{"p", "q", "acl", "evt"}; !slices.Equal(got, want) {
+		t.Errorf("order %q, want %q", got, want)
+	}
+	if len(warnings) != 1 {
+		t.Errorf("warnings %q, want the loop's", warnings)
+	}
+}
+
 // A table needing a function only through a detachable part, the function
 // needing the table: the part is detached into an item after the function,
 // with every need it had, and nothing is warned.

@@ -2735,8 +2735,9 @@ only (`ErrInvalidRequest` for another verb, nothing sent).
   `OWNED BY` is an item after it (`sequenceScript(q, false)` +
   `sequenceOwnedBy`); a base type has a `CREATE TYPE name` shell item.
   Default privileges, the schemas' too (with `IncludePrivileges`), and event
-  triggers come last: set earlier they would add to the ACLs of the objects
-  the script creates after them. An invalid index a failed `CREATE INDEX
+  triggers come last, after every loop is broken (`orderGraph.waiting`): set
+  earlier they would add to the ACLs of the objects the script creates after
+  them. An invalid index a failed `CREATE INDEX
   CONCURRENTLY` left is a note, and so is every object of a kind pgmo does not
   script (`unscriptedObjects`, `ScriptedUnsupported`). `public` (OID 2200) only when changed
   (`publicUnchanged`), always with `IF NOT EXISTS`.
