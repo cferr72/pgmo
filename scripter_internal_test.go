@@ -190,6 +190,9 @@ func TestDefaultPrivilegeStatements(t *testing.T) {
 		{Role: "own", ObjectType: DefaultPrivilegeFunctions, Grants: []PrivilegeGrant{grant("x", PrivilegeExecute, false)}},
 		{Role: "own", ObjectType: DefaultPrivilegeTypes, Grants: []PrivilegeGrant{
 			grant("", PrivilegeUsage, false), grant("own", PrivilegeUsage, false), grant("x", PrivilegeUsage, false)}},
+		// Only PUBLIC's default is gone; then an entry holding nothing at all.
+		{Role: "O w", ObjectType: DefaultPrivilegeFunctions, Grants: []PrivilegeGrant{grant("O w", PrivilegeExecute, false)}},
+		{Role: "own", ObjectType: DefaultPrivilegeSequences},
 	}, 160000)
 	want := []string{
 		`ALTER DEFAULT PRIVILEGES FOR ROLE own IN SCHEMA "S s" GRANT SELECT ON TABLES TO x`,
@@ -199,6 +202,8 @@ func TestDefaultPrivilegeStatements(t *testing.T) {
 		`ALTER DEFAULT PRIVILEGES FOR ROLE own REVOKE ALL PRIVILEGES ON FUNCTIONS FROM own`,
 		`ALTER DEFAULT PRIVILEGES FOR ROLE own GRANT EXECUTE ON FUNCTIONS TO x`,
 		`ALTER DEFAULT PRIVILEGES FOR ROLE own GRANT USAGE ON TYPES TO x`,
+		`ALTER DEFAULT PRIVILEGES FOR ROLE "O w" REVOKE ALL PRIVILEGES ON FUNCTIONS FROM PUBLIC`,
+		`ALTER DEFAULT PRIVILEGES FOR ROLE own REVOKE ALL PRIVILEGES ON SEQUENCES FROM own`,
 	}
 	if err != nil || !slices.Equal(got, want) {
 		t.Errorf("got %q, %v\nwant %q", got, err, want)
