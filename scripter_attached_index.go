@@ -378,6 +378,17 @@ func (p *tableParts) takesKeyName(c *Constraint) bool {
 	return p.table.IsPartition && p.givesName(c.Name) && !strings.HasSuffix(strings.TrimRight(c.Name, "0123456789"), "_idx")
 }
 
+// notNullTakesKeyName reports a NOT NULL constraint of the partition p under a
+// name the server may give a key made with its parent's (takesKeyName): CREATE
+// TABLE … PARTITION OF makes that key first, and would fail on the constraint.
+// Not one named as the parent's, which the server names before the key.
+func (p *tableParts) notNullTakesKeyName() bool {
+	return slices.ContainsFunc(p.constraints, func(c *Constraint) bool {
+		return c.Kind == ConstraintNotNull && c.Validated && p.takesKeyName(c) &&
+			!slices.ContainsFunc(p.columns, func(x *Column) bool { return x.Inherited != nil && x.Inherited.NotNullName == c.Name })
+	})
+}
+
 // addSeparate are the statements adding c, a constraint that follows the CREATE
 // of p's table, rel in the script, its name freed where the server may have
 // given it to a key made with p's parent's.

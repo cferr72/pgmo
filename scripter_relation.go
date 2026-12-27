@@ -30,6 +30,9 @@ type tableParts struct {
 	statistics  []*StatisticsObject
 	// attached is what differs in the indexes made with a parent's, by OID.
 	attached map[OID]attachedChange
+	// keyNamed is notNullTakesKeyName, for a database's script too, whose table
+	// items have no indexes.
+	keyNamed bool
 	// late are the names of the keys PARTITION OF cannot make (lateKeys).
 	late []string
 	// last are the names of the keys to add after all else that makes an index
@@ -102,8 +105,10 @@ func (sc *Scripter) readTable(ctx context.Context, schema, name string) (*tableP
 }
 
 // setKeys sets which of p's own keys are added after its CREATE, and when: one
-// of p.remade is in neither of the others. It needs p.keyCopies.
+// of p.remade is in neither of the others. It needs p.keyCopies, and sets
+// p.keyNamed, which they depend on.
 func (p *tableParts) setKeys() {
+	p.keyNamed = p.notNullTakesKeyName()
 	p.remade = p.remadeKeys()
 	remade := func(k string) bool { return slices.Contains(p.remade, k) }
 	p.late, p.last = slices.DeleteFunc(p.lateKeys(), remade), slices.DeleteFunc(p.lastKeys(), remade)
@@ -312,7 +317,7 @@ func reorderedColumns(columns []*Column) bool {
 // PARTITION OF cannot make it as it is.
 func (p *tableParts) madeApart() bool {
 	return p.reordered() || p.keyAttached() || len(p.keyCopies) > 0 ||
-		p.table.IsPartition && len(p.table.Parents) == 1 && attachedNotNull(p.columns, p.constraints)
+		p.table.IsPartition && len(p.table.Parents) == 1 && (p.keyNamed || attachedNotNull(p.columns, p.constraints))
 }
 
 // foreignMadeApart is madeApart for a foreign table that is a partition.

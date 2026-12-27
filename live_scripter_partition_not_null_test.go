@@ -42,6 +42,18 @@ func TestLiveScriptPartitionNotNull(t *testing.T) {
 		`CREATE TABLE public.leaf2 (k integer NOT NULL, a integer NOT NULL, b integer)`,
 		`ALTER TABLE public.mid ATTACH PARTITION public.leaf2 FOR VALUES IN (7)`,
 		`ALTER TABLE public.p ATTACH PARTITION public.mid FOR VALUES IN (6, 7)`,
+		// Under the name the server gives the copy of the parent's key: its own, its
+		// own too, and one named as its parent's.
+		`CREATE TABLE public.named (k integer CONSTRAINT p_k_not_null NOT NULL, a integer CONSTRAINT p_a_not_null NOT NULL,
+			b integer CONSTRAINT named_pkey NOT NULL)`,
+		`ALTER TABLE public.p ATTACH PARTITION public.named FOR VALUES IN (8)`,
+		`COMMENT ON CONSTRAINT named_pkey ON public.named IS 'named'`,
+		`CREATE TABLE public.twice (k integer CONSTRAINT p_k_not_null NOT NULL, a integer CONSTRAINT twice_pkey NOT NULL, b integer)`,
+		`ALTER TABLE public.p ATTACH PARTITION public.twice FOR VALUES IN (9)`,
+		`ALTER TABLE public.twice ADD CONSTRAINT twice_pkey NOT NULL a`,
+		`CREATE TABLE public.up (k integer, a integer CONSTRAINT down_k_key NOT NULL, CONSTRAINT up_k UNIQUE (k)) PARTITION BY LIST (k)`,
+		`CREATE TABLE public.down (k integer, a integer CONSTRAINT down_k_key NOT NULL)`,
+		`ALTER TABLE public.up ATTACH PARTITION public.down FOR VALUES IN (1)`,
 		// Foreign tables.
 		`CREATE TABLE public.q (k integer, a integer NOT NULL, b integer NOT NULL) PARTITION BY LIST (k)`,
 		`CREATE FOREIGN TABLE public.far (k integer, a integer NOT NULL, b integer CONSTRAINT fb NOT NULL) SERVER files OPTIONS (filename '/dev/null')`,
@@ -91,7 +103,7 @@ func TestLiveScriptPartitionNotNull(t *testing.T) {
 	o.Verb = ScriptDropAndCreate
 	sc := NewScripter(l.s.DatabaseRef(l.db), o)
 	for _, n := range []ObjectName{{"public", "same"}, {"public", "attached"}, {"A a", "T t"}, {"public", "own"}, {"public", "both"},
-		{"public", "leaf1"}, {"public", "leaf2"}, {"public", "far"}} {
+		{"public", "leaf1"}, {"public", "leaf2"}, {"public", "named"}, {"public", "twice"}, {"public", "down"}, {"public", "far"}} {
 		script, err := sc.ScriptTable(l.ctx, n.Schema, n.Name)
 		if n.Name == "far" {
 			script, err = sc.ScriptForeignTable(l.ctx, n.Schema, n.Name)

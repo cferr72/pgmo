@@ -51,3 +51,39 @@ func TestScriptPartitionConstraintName(t *testing.T) {
 		t.Errorf("%d names freed, want 2:\n%s", n, script)
 	}
 }
+
+// A partition's NOT NULL constraint under a name the server may give the copy of
+// its parent's key has the partition made apart; under another name or the
+// parent's, not validated or in a table that is no partition it does not.
+func TestScriptPartitionNotNullKeyName(t *testing.T) {
+	for _, tc := range []struct {
+		name                    string
+		partition, local, valid bool
+		parent                  string // the parent's constraint, "" for none
+		want                    bool
+	}{
+		{"t_a_key", true, true, true, "", true},
+		{"t_a_key", true, true, true, "n", true},
+		{"t_a_key", true, true, true, "t_a_key", false},
+		{"t_a_key", true, true, false, "", false},
+		{"t_a_key", false, true, true, "", false},
+		{"t_a_idx", true, true, true, "", false},
+		{"other", true, true, true, "", false},
+	} {
+		up := ObjectName{"s", "up"}
+		b := &Column{Name: "b", Type: "integer", NotNull: true, Inherited: &InheritedColumn{Number: 2, NotNullName: tc.parent}}
+		p := &tableParts{table: &Table{Schema: "s", Name: "t", Kind: RelationTable, IsPartition: tc.partition, Parents: []ObjectName{{"s", "p"}}},
+			columns: []*Column{{Name: "a", Type: "integer", Inherited: &InheritedColumn{Number: 1}}, b},
+			indexes: []*Index{{OID: 1, Name: "t_a_key1", Constraint: "t_a_key1", Unique: true, Valid: true, KeyColumns: []string{"a"}, Parent: up, Root: up}},
+			constraints: []*Constraint{{Name: tc.name, Kind: ConstraintNotNull, Columns: []string{"b"}, IsLocal: tc.local, Validated: tc.valid},
+				{Name: "t_a_key1", Kind: ConstraintUnique, Columns: []string{"a"}, Validated: true}}}
+		p.setKeys()
+		if got := p.madeApart(); got != tc.want {
+			t.Errorf("%+v: madeApart = %v", tc, got)
+		}
+		// A database's script has the table without its indexes.
+		if got := (&tableItem{parts: p}).own().madeApart(); got != tc.want {
+			t.Errorf("%+v: madeApart = %v in a database's script", tc, got)
+		}
+	}
+}
