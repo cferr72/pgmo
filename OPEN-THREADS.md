@@ -275,7 +275,8 @@ scripter (P5.1) writes a note for a member, never the member's DDL;
   pg_dump does, from pg_dump's list of the built-in ones; an extension's
   list-quoted parameter is not known (the flag is not in SQL) and reads as
   one value. Watch a release adding a `GUC_LIST_QUOTE` parameter
-  (pg_dump's `variable_is_guc_list_quote`).
+  (pg_dump's `variable_is_guc_list_quote`), a minor one too:
+  `output_plugin_libraries` is in 15.20 and 18.7.
 - **Not written by P4.13.1:** `ALTER DATABASE … REFRESH COLLATION VERSION`, `ALTER DATABASE …
   SET … FROM CURRENT`, `ALTER ROLE … IN DATABASE … SET` (the role's,
   P4.13.2), `DROP DATABASE IF EXISTS`
