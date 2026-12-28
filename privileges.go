@@ -418,7 +418,10 @@ var databaseRolePrivilegesQuery = rolePrivilegesSelect(strings.Join([]string{
 	aclSource("pg_proc", "p", "proacl"),
 	aclSource("pg_type", "t", "typacl"),
 	aclSource("pg_language", "l", "lanacl"),
-	aclSource("pg_largeobject_metadata", "m", "lomacl"),
+	// A large object's class is pg_largeobject, not the catalog holding its
+	// ACL, which pg_identify_object refuses.
+	`SELECT 'pg_catalog.pg_largeobject'::pg_catalog.regclass, m.oid, 0, m.lomacl
+	FROM pg_catalog.pg_largeobject_metadata m WHERE m.lomacl IS NOT NULL`,
 	aclSource("pg_foreign_data_wrapper", "w", "fdwacl"),
 	aclSource("pg_foreign_server", "s", "srvacl"),
 }, "\n\tUNION ALL\n\t"),
