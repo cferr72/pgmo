@@ -351,6 +351,8 @@ func TestParameterSettingValues(t *testing.T) {
 		{"session_preload_libraries", "a", []string{"a"}},
 		{"shared_preload_libraries", "a,b", []string{"a", "b"}},
 		{"unix_socket_directories", `"/tmp", /run`, []string{"/tmp", "/run"}},
+		{"output_plugin_libraries", "pgoutput, test_decoding", []string{"pgoutput", "test_decoding"}},
+		{"oauth_validator_libraries", `"a b", c`, []string{"a b", "c"}},
 		// Not list-quoted: one value, whatever it holds.
 		{"DateStyle", "ISO, MDY", []string{"ISO, MDY"}},
 		{"work_mem", "64MB", []string{"64MB"}},

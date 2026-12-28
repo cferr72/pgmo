@@ -1242,6 +1242,7 @@ written from any session but its own.
   the release, the live rename fails with 55006 (mutation-checked).
 - **Parameter values.** `pg_db_role_setting` stores a `GUC_LIST_QUOTE`
   parameter (`search_path`, `temp_tablespaces`, the preload libraries,
+  `output_plugin_libraries`, `oauth_validator_libraries`,
   `unix_socket_directories`) as its elements double-quoted where needed —
   `"a b", "$user", ""` — and any other as the text it was given.
   `ParameterSetting.Values()` splits the first kind as pg_dump's
@@ -1249,9 +1250,8 @@ written from any session but its own.
   `SetParameter(ctx, p.Name, p.Values()...)` stores the setting identically
   (held live for each kind). The flag is not exposed in SQL
   (`pg_settings_get_flags` omits it), so the list is pg_dump's
-  `variable_is_guc_list_quote`: an extension's list-quoted parameter
-  (the lab has `output_plugin_libraries`) reads as one value, pg_dump's
-  limit too. `Settings` is not mirrored by `SetParameter`/`ResetParameter`:
+  `variable_is_guc_list_quote`: an extension's list-quoted parameter reads
+  as one value, pg_dump's limit too. `Settings` is not mirrored by `SetParameter`/`ResetParameter`:
   the server stores the canonical name and flattened value; read again.
 
 Tests: `script_database_write_test.go` — the exact statement of every write

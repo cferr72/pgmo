@@ -455,6 +455,8 @@ func (d *Database) ResetAllParameters(ctx context.Context) error {
 // one value — pg_dump has the same limit.
 var listQuoteParameters = map[string]bool{
 	"local_preload_libraries":   true,
+	"oauth_validator_libraries": true, // 18+
+	"output_plugin_libraries":   true, // 15.20, 18.7, 19
 	"search_path":               true,
 	"session_preload_libraries": true,
 	"shared_preload_libraries":  true,
