@@ -18,10 +18,11 @@ func TestDatabaseIndexAndTriggerNames(t *testing.T) {
 	text, boolean := uint32(pgtype.TextOID), uint32(pgtype.BoolOID)
 	f := pgmotest.New(t)
 	db := f.Database("appdb")
-	db.On(indexes, rowsOf([]uint32{text, text, text, text, boolean, boolean, boolean},
-		[]any{"app", "t", "t_part", "btree", true, false, false},
-		[]any{"app", "t", "t_pk", "btree", false, true, false},
-		[]any{"app", "t1", "t1_a", "gin", false, false, true}))
+	db.On(indexes, rowsOf([]uint32{text, text, text, text, boolean, boolean, boolean, boolean, boolean, boolean, boolean},
+		[]any{"app", "t", "t_part", "btree", true, false, false, true, false, false, false},
+		[]any{"app", "t", "t_pk", "btree", false, true, false, false, true, false, false},
+		[]any{"app", "t1", "t1_a", "gin", false, false, true, false, false, true, false},
+		[]any{"app", "t1", "t1_b", "btree", false, false, false, false, false, false, true}))
 	db.On(triggers, rowsOf([]uint32{text, text, text, boolean},
 		[]any{"app", "t", "tg", false}, []any{"app", "t1", "tg", true}))
 	readsOnlyIn(t, f, indexes)
@@ -31,9 +32,10 @@ func TestDatabaseIndexAndTriggerNames(t *testing.T) {
 
 	gotIndexes, err := d.IndexNames(t.Context())
 	if want := []pgmo.CatalogIndex{
-		{Table: table, Name: "t_part", Method: "btree", Partitioned: true},
-		{Table: table, Name: "t_pk", Method: "btree", Constraint: true},
-		{Table: part, Name: "t1_a", Method: "gin", Attached: true},
+		{Table: table, Name: "t_part", Method: "btree", Partitioned: true, Clusterable: true},
+		{Table: table, Name: "t_pk", Method: "btree", Constraint: true, Identity: true},
+		{Table: part, Name: "t1_a", Method: "gin", Attached: true, Constrainable: true},
+		{Table: part, Name: "t1_b", Method: "btree", NullsNotDistinct: true},
 	}; err != nil || !slices.Equal(gotIndexes, want) {
 		t.Errorf("IndexNames = %+v, %v\nwant %+v", gotIndexes, err, want)
 	}
