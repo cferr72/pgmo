@@ -16,7 +16,8 @@ import (
 // template0 with its encoding, locale provider and locales, tablespace and
 // connection settings, its stored parameter defaults (ALTER DATABASE … SET),
 // owner, comment and privileges. It is read through the Server's own database, so a
-// database that takes no connections is scripted too. CREATE DATABASE runs outside a transaction block, on a
+// database that takes no connections is scripted too, an invalid one without
+// its connection limit, which is lost. CREATE DATABASE runs outside a transaction block, on a
 // session of another database: the script says so in a note. The DROP of a
 // template clears the flag first, as DROP DATABASE refuses one. The objects in
 // it are scripted on their own.
@@ -49,7 +50,7 @@ func (sc *Scripter) ScriptDatabase(ctx context.Context) (string, error) {
 			if !db.AllowConnections {
 				req.AllowConnections = &db.AllowConnections
 			}
-			if db.ConnectionLimit != -1 {
+			if db.ConnectionLimit != -1 && !db.IsInvalid() {
 				req.ConnectionLimit = &db.ConnectionLimit
 			}
 			if db.IsTemplate {
@@ -60,6 +61,9 @@ func (sc *Scripter) ScriptDatabase(ctx context.Context) (string, error) {
 				return wrapScript(op, err)
 			}
 			s.notef("CREATE DATABASE cannot run inside a transaction block; run the script connected to another database")
+			if db.IsInvalid() {
+				s.notef("the database is invalid (an interrupted DROP DATABASE), which overwrote its connection limit: none is scripted")
+			}
 			s.add(create)
 			for _, p := range db.Settings {
 				s.add("ALTER DATABASE " + dname + " SET " + parameterAssignment(p.Name, p.Values()))
