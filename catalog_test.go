@@ -18,7 +18,8 @@ func TestCatalog(t *testing.T) {
 	other := f.Database("appdb")
 	other.On("current_schemas", rowsOf([]uint32{pgtype.TextArrayOID}, []any{[]string{"pg_catalog", "public"}}))
 	other.On("FROM pg_catalog.pg_namespace n\nWHERE", rowsOf([]uint32{pgtype.TextOID}, []any{"app"}, []any{"public"}))
-	other.On("WHERE c.relkind = 'S'", rowsOf([]uint32{pgtype.TextOID, pgtype.TextOID}, []any{"app", "orders_id_seq"}))
+	other.On("WHERE c.relkind = 'S'", rowsOf([]uint32{pgtype.TextOID, pgtype.TextOID, pgtype.BoolOID},
+		[]any{"app", "orders_id_seq", true}, []any{"app", "tickets", false}))
 	other.On("FROM pg_catalog.pg_class c", rowsOf(
 		[]uint32{pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextOID, pgtype.TextArrayOID, pgtype.TextArrayOID, pgtype.BoolArrayOID,
 			pgtype.TextArrayOID, pgtype.TextArrayOID},
@@ -49,7 +50,8 @@ func TestCatalog(t *testing.T) {
 			{Schema: "app", Name: "orders_1", Kind: "table", PartitionOf: pgmo.ObjectName{Schema: "app", Name: "orders"}},
 			{Schema: "app", Name: "v", Kind: "view"},
 		},
-		Sequences: []pgmo.ObjectName{{Schema: "app", Name: "orders_id_seq"}},
+		Sequences:         []pgmo.ObjectName{{Schema: "app", Name: "orders_id_seq"}, {Schema: "app", Name: "tickets"}},
+		IdentitySequences: []pgmo.ObjectName{{Schema: "app", Name: "orders_id_seq"}},
 		Routines: []pgmo.CatalogRoutine{{OID: 42, Schema: "app", Name: "f", Kind: "function", Returns: "SETOF record", ReturnsSet: true,
 			Arguments: []pgmo.CatalogArgument{{Name: "x", Type: "text", Mode: pgmo.ArgumentIn},
 				{Type: "date", Mode: pgmo.ArgumentInOut, HasDefault: true},

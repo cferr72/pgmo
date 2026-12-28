@@ -131,6 +131,18 @@ type ObjectScriptOptions struct {
 	// Kinds restricts the output to these kinds; nil is every kind. An
 	// excluded kind still takes part in the ordering of the others.
 	Kinds []ScriptedKind
+	// Select, when set, picks the objects among those Kinds lets through. It
+	// is asked once for each object that is not part of another, with SQL and
+	// Note empty, and false leaves the object out. What is part of an object
+	// follows it: a relation's constraints, indexes, statistics objects,
+	// rules, triggers, foreign keys and policies, a type's shell, a view's
+	// dummy, a sequence's OWNED BY and a detached default or constraint. The
+	// default and system privileges are IncludePrivileges' and are not asked
+	// about. An object left out still takes part in the ordering of the
+	// others, and each selected object that needs it by pg_depend gets a
+	// Warning; it is not added, and does not take its dependents with it, as
+	// the target may already hold it.
+	Select func(ScriptedObject) bool
 	// Progress, when set, is called once every object has been read and
 	// ordered, with done 0 and the number of ScriptedObjects the script will
 	// hold, then after each one is scripted, ending at done == total. It is
@@ -150,8 +162,9 @@ type DatabaseObjectScript struct {
 	// the session running the objects.
 	Preamble string
 	Objects  []ScriptedObject
-	// Warnings lists each dependency loop the order had to break: the
-	// replay may fail there. A loop repaired (a shell type, a detached
+	// Warnings lists each dependency loop the order had to break, where the
+	// replay may fail, and, with ObjectScriptOptions.Select, each need of a
+	// selected object for one that was not. A loop repaired (a shell type, a detached
 	// default or CHECK constraint, a dummy view) is not one. Each is comment-safe.
 	Warnings []string
 }
@@ -246,9 +259,7 @@ func (sc *Scripter) ScriptDatabaseObjectList(ctx context.Context, o ObjectScript
 	}
 	var res *DatabaseObjectScript
 	err := sc.db.server.renderSnapshot(ctx, sc.db.Name, sc.opts.renderPath(""), func(ctx context.Context) error {
-		b := &dbScript{sc: sc, ctx: ctx, o: o, g: &orderGraph{}, byAddr: map[ObjectAddress]int{},
-			owner: map[ObjectAddress]ObjectAddress{}, parts: map[ObjectAddress]orderPartRow{},
-			ownedBy: map[int]int{}, shells: map[int]int{}}
+		b := sc.newDBScript(ctx, o)
 		edges, parts, err := sc.db.readOrderGraph(ctx)
 		if err != nil {
 			return err
@@ -268,6 +279,7 @@ func (sc *Scripter) ScriptDatabaseObjectList(ctx context.Context, o ObjectScript
 		order, warnings := b.g.sort(b.detach)
 		res = &DatabaseObjectScript{Preamble: scriptPreamble(sc.opts), Warnings: warnings}
 		res.Objects, err = b.script(order)
+		res.Warnings = append(res.Warnings, b.unselected...)
 		return err
 	})
 	if err != nil {
@@ -276,9 +288,90 @@ func (sc *Scripter) ScriptDatabaseObjectList(ctx context.Context, o ObjectScript
 	return res, nil
 }
 
+// ListDatabaseObjects lists the objects ObjectScriptOptions.Select is asked
+// about, less those it and Kinds leave out: one ScriptedObject each, SQL and
+// Note empty, ordered by kind, then schema and name. It reads the catalog as
+// ScriptDatabaseObjectList does but writes no script, and does not call
+// o.Progress. The default and system privileges, and the objects pgmo does
+// not script, are not listed.
+func (sc *Scripter) ListDatabaseObjects(ctx context.Context, o ObjectScriptOptions) ([]ScriptedObject, error) {
+	op := fmt.Sprintf("list the objects of database %q", sc.db.Name)
+	if sc.opts.Verb != ScriptCreate {
+		return nil, invalidf("pgmo: %s: only the CREATE verb is supported", op)
+	}
+	var out []ScriptedObject
+	err := sc.db.server.renderSnapshot(ctx, sc.db.Name, sc.opts.renderPath(""), func(ctx context.Context) error {
+		b := sc.newDBScript(ctx, o)
+		edges, parts, err := sc.db.readOrderGraph(ctx)
+		if err != nil {
+			return err
+		}
+		b.fold(edges, parts)
+		if err := b.collect(); err != nil {
+			return err
+		}
+		items := slices.Clone(b.g.items)
+		slices.SortStableFunc(items, func(x, y *dbItem) int {
+			switch {
+			case x.less(y):
+				return -1
+			case y.less(x):
+				return 1
+			}
+			return 0
+		})
+		for _, it := range items {
+			switch it.obj.Kind {
+			case ScriptedDefaultPrivileges, ScriptedSystemPrivileges, ScriptedUnsupported:
+				continue
+			}
+			if it.of == nil && b.want(it.obj.Kind) && b.selected(it) {
+				out = append(out, it.obj)
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
+// newDBScript is a build with nothing read yet.
+func (sc *Scripter) newDBScript(ctx context.Context, o ObjectScriptOptions) *dbScript {
+	return &dbScript{sc: sc, ctx: ctx, o: o, g: &orderGraph{}, byAddr: map[ObjectAddress]int{},
+		owner: map[ObjectAddress]ObjectAddress{}, parts: map[ObjectAddress]orderPartRow{},
+		ownedBy: map[int]int{}, shells: map[int]int{}, picks: map[*dbItem]bool{}}
+}
+
+// main is the object a is part of, a itself when it is part of none.
+func (a *dbItem) main() *dbItem {
+	for a.of != nil {
+		a = a.of
+	}
+	return a
+}
+
+// selected reports whether Select keeps the item, asking once per object.
+func (b *dbScript) selected(it *dbItem) bool {
+	it = it.main()
+	if b.o.Select == nil || it.obj.Kind == ScriptedDefaultPrivileges || it.obj.Kind == ScriptedSystemPrivileges {
+		return true
+	}
+	v, asked := b.picks[it]
+	if !asked {
+		v = b.o.Select(it.obj)
+		b.picks[it] = v
+	}
+	return v
+}
+
 // dbItem is one object of a database script.
 type dbItem struct {
-	obj          ScriptedObject
+	obj ScriptedObject
+	// of is the item this one is part of, or restates, and follows into or
+	// out of a selection (ObjectScriptOptions.Select).
+	of           *dbItem
 	rank         int
 	schema, sort string // sort keys after rank; sort is the name, with a routine's arguments
 	// path is the schema whose search_path (renderPath) the item's text is
@@ -375,6 +468,10 @@ type dbScript struct {
 	// ownedBy is a sequence's OWNED BY item, shells a base type's shell
 	// item, by item.
 	ownedBy, shells map[int]int
+	// picks is Select's answer by object, and unselected the warnings of what
+	// selected objects need that it left out.
+	picks      map[*dbItem]bool
+	unselected []string
 	// foreignKeys are the items adding each table's foreign keys, by the table's
 	// qualified name, and keyCopies those adding a partition's copy of one, by
 	// the copy.
@@ -682,6 +779,7 @@ func (b *dbScript) collectTypes() error {
 			shell := b.put(ObjectAddress{}, item(ScriptedShellType, rankShellType, t.Schema, t.Name, t.Name, "shell "+label,
 				statements("CREATE TYPE "+sc.opts.name(t.Schema, t.Name))))
 			b.shells[i] = shell
+			b.g.items[shell].of = b.g.items[i]
 			b.g.add(i, shell, nil)
 		}
 	}
@@ -759,6 +857,7 @@ func (b *dbScript) collectRelations() error {
 			ob := b.put(ObjectAddress{}, item(ScriptedSequenceOwnedBy, rankOwnedBy, q.Schema, q.Name, q.Name, label+" owned by",
 				statements(sequenceOwnedBy(sc.opts.name(q.Schema, q.Name), q))))
 			b.ownedBy[i] = ob
+			b.g.items[ob].of = b.g.items[i]
 			b.g.add(ob, i, nil)
 		}
 	}
@@ -816,7 +915,7 @@ func (b *dbScript) collectRelations() error {
 func (b *dbScript) part(rel int, addr ObjectAddress, kind ScriptedKind, rank int, schema, table, name, label string,
 	gen func() (string, error)) {
 	it := item(kind, rank, schema, name, table+"\x00"+name, label, gen)
-	it.obj.Table = table
+	it.obj.Table, it.of = table, b.g.items[rel]
 	b.g.add(b.put(addr, it), rel, nil)
 }
 
@@ -1013,7 +1112,7 @@ func (b *dbScript) addStatistics(rel int, schema, table string, stats []*Statist
 		it := item(ScriptedStatisticsObject, rankStatistics, s.Schema, s.Name, s.Name,
 			"statistics object "+pgsql.QualifiedName(s.Schema, s.Name),
 			statements(append(o.relationStatistics(one, schema), o.relationStatisticsTail(one, schema)...)...))
-		it.obj.Table, it.path = table, schema
+		it.obj.Table, it.path, it.of = table, schema, b.g.items[rel]
 		b.g.add(b.put(ObjectAddress{Catalog: "pg_statistic_ext", OID: s.OID}, it), rel, nil)
 	}
 }
@@ -1086,17 +1185,21 @@ func (ti *tableItem) own() *tableParts {
 // detach makes the item writing parts of the item t after it; nil when t is
 // not a table's, a domain's, a view's or an operator family's.
 func (b *dbScript) detach(t *dbItem, parts []orderPart) *dbItem {
+	var it *dbItem
 	switch {
 	case t.table != nil:
-		return b.detachTable(t.table, parts)
+		it = b.detachTable(t.table, parts)
 	case t.domain != nil:
-		return b.detachDomain(t.domain, parts)
+		it = b.detachDomain(t.domain, parts)
 	case t.view != nil:
-		return b.detachView(t)
+		return b.detachView(t) // the dummy follows the view, not the other way
 	case t.family != nil:
-		return b.detachFamily(t.family)
+		it = b.detachFamily(t.family)
+	default:
+		return nil
 	}
-	return nil
+	it.of = t
+	return it
 }
 
 // detachDomain detaches CHECK constraints of the domain di: each as ALTER
@@ -1123,6 +1226,7 @@ func (b *dbScript) detachView(t *dbItem) *dbItem {
 		func() (string, error) { return b.sc.viewScript(&real) })
 	vi.detached = true
 	t.obj.Kind, t.obj.Label = ScriptedDummyView, "dummy "+t.obj.Label
+	t.of = it
 	return it
 }
 
@@ -1354,7 +1458,7 @@ func (b *dbScript) dependOnExtensions(deps []extensionDependency) {
 		table := b.g.items[rel].obj
 		it := item(kind, rank, table.Schema, x.name, table.Name+"\x00"+x.name,
 			string(kind)+" "+pgsql.QuoteIdent(x.name)+" on "+pgsql.QualifiedName(table.Schema, table.Name), statements(x.statement))
-		it.obj.Table = table.Name
+		it.obj.Table, it.of = table.Name, b.g.items[rel]
 		maker, _, made := b.node(x.obj)
 		i := b.put(ObjectAddress{}, it)
 		if kind == ScriptedIndex {
@@ -1530,7 +1634,7 @@ func (b *dbScript) script(order []int) ([]ScriptedObject, error) {
 	}
 	total := 0
 	for _, i := range order {
-		if b.want(g.items[i].obj.Kind) {
+		if b.want(g.items[i].obj.Kind) && b.selected(g.items[i]) {
 			total++
 		}
 	}
@@ -1551,6 +1655,10 @@ func (b *dbScript) script(order []int) ([]ScriptedObject, error) {
 			missing[i] = err != nil
 			continue
 		}
+		if !b.selected(it) {
+			continue // left out by choice: the target may hold it
+		}
+		b.warnUnselected(it, needs[i])
 		if cerr := b.ctx.Err(); cerr != nil {
 			return nil, fmt.Errorf("pgmo: script the objects of database %q: %w", b.sc.db.Name, cerr)
 		}
@@ -1578,4 +1686,20 @@ func (b *dbScript) script(order []int) ([]ScriptedObject, error) {
 		progress(len(out), total)
 	}
 	return out, nil
+}
+
+// warnUnselected records each of needs, the items it needs, that Select left
+// out.
+func (b *dbScript) warnUnselected(it *dbItem, needs []int) {
+	slices.Sort(needs)
+	for _, j := range needs {
+		dep := b.g.items[j]
+		if b.selected(dep) {
+			continue
+		}
+		w := warningf("%s needs %s, which is not selected", it.obj.Label, dep.main().obj.Label)
+		if !slices.Contains(b.unselected, w) {
+			b.unselected = append(b.unselected, w)
+		}
+	}
 }

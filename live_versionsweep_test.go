@@ -2846,6 +2846,14 @@ func sweepStatistics(sw *sweep, db *Database) {
 		}
 		return err
 	})
+	sw.call("Database.IndexNames(scratch)", func(ctx context.Context) error {
+		_, err := db.IndexNames(ctx)
+		return err
+	})
+	sw.call("Database.TriggerNames(scratch)", func(ctx context.Context) error {
+		_, err := db.TriggerNames(ctx)
+		return err
+	})
 	sw.call("Database.TableConstraints(scratch)", func(ctx context.Context) error {
 		cs, err := db.TableConstraints(ctx)
 		if err == nil && !slices.ContainsFunc(cs, func(c CatalogConstraint) bool {

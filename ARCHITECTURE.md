@@ -2578,7 +2578,7 @@ REASSIGN/DROP OWNED read back; green on pg15–pg18. Sweep:
 `sweepDependencies`. 30 mutations: 29 caught, 1 equivalent (a "root is not
 the object" guard `parts` already ensures; removed).
 
-### Completion snapshot and used names (`catalog.go`, `used_names.go`)
+### Completion snapshot and used names (`catalog.go`, `catalog_names.go`, `used_names.go`)
 
 `Database.Catalog` reads a database's schemas, relations, columns, sequences
 (`Sequences`, apart from `Relations`: a FROM can name one), routines and types in bulk, for a caller's completion (a routine with its arguments: name,
@@ -2592,6 +2592,11 @@ their failure is `Catalog.ForeignKeysErr`, not the snapshot's.
 constraint of the user schemas' tables as `CatalogConstraint` — table, name,
 `ConstraintKind`, and what decides which statement may name it, `Inherited`
 (`coninhcount`; no `DROP CONSTRAINT`) and `Deferrable` (no `ON CONFLICT`).
+`Database.IndexNames` and `TriggerNames` (`catalog_names.go`, gosmo `52b6e50`)
+are the same for what only DDL names: an index with its access method and what
+makes the server refuse to drop it (`Constraint`, `Attached`), a trigger with
+`Cloned` (`tgparentid`). `Catalog.IdentitySequences` are the sequences it
+refuses to drop (`pg_depend` deptype `i`).
 `Database.UsedNames` reads only the
 names taken in the user schemas, in the two namespaces a `CREATE` is refused
 for reusing (`pg_class`, `pg_type`), for a create dialog's check.
@@ -2724,11 +2729,17 @@ before and after the replay differed only in the lab's own `attoptions`
 #### Whole database (`scripter_database_objects.go`, `scripter_database_order.go`)
 
 Landed P5.3, gosmo's shape: **`Scripter.ScriptDatabaseObjectList(ctx,
-ObjectScriptOptions{Kinds, Progress})`** returns a `DatabaseObjectScript` —
+ObjectScriptOptions{Kinds, Select, Progress})`** returns a `DatabaseObjectScript` —
 `Preamble`, `Objects []ScriptedObject{Kind, Schema, Name, Table, Label,
 SQL, Note}`, `Warnings` — and `ScriptDatabaseObjects` its `String()`. CREATE
 only (`ErrInvalidRequest` for another verb, nothing sent).
 
+- **Selection** (`ObjectScriptOptions.Select`, `ListDatabaseObjects`): asked
+  once per object that is not part of another. `dbItem.of` names the object a
+  part or restatement follows (a relation's parts, a shell type, a dummy view,
+  OWNED BY, a detached default or constraint). Unselected items stay in the
+  order; a selected one needing one (`pg_depend`) is a warning, and is still
+  scripted. `ListDatabaseObjects` is `collect` without the script.
 - **One snapshot** (`renderSnapshot`): the whole read is one transaction,
   `SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY` first, then
   `renderSettings`; every per-object `Script…` call and part read inside it

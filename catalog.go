@@ -41,6 +41,11 @@ type Catalog struct {
 	// seldom what a query means to read.
 	Sequences []ObjectName
 
+	// IdentitySequences are the ones of Sequences that belong to an identity
+	// column. The server refuses to drop one, CASCADE or not, or to give it
+	// another owner or schema.
+	IdentitySequences []ObjectName
+
 	// Routines is every function, procedure, aggregate and window function,
 	// ordered by schema, name and OID; overloads are one entry each.
 	Routines []CatalogRoutine
@@ -220,7 +225,10 @@ LEFT JOIN LATERAL (
 WHERE c.relkind IN ('r', 'p', 'v', 'm', 'f') AND ` + catalogNotSchema("n.nspname") + `
 ORDER BY 1, 2`
 
-var catalogSequencesSelect = `SELECT n.nspname::pg_catalog.text, c.relname::pg_catalog.text
+var catalogSequencesSelect = `SELECT n.nspname::pg_catalog.text, c.relname::pg_catalog.text,
+	EXISTS (SELECT FROM pg_catalog.pg_depend dep
+		WHERE dep.classid = 'pg_catalog.pg_class'::pg_catalog.regclass AND dep.objid = c.oid AND dep.objsubid = 0
+			AND dep.refclassid = 'pg_catalog.pg_class'::pg_catalog.regclass AND dep.deptype = 'i')
 FROM pg_catalog.pg_class c
 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
 WHERE c.relkind = 'S' AND ` + catalogNotSchema("n.nspname") + `
@@ -362,7 +370,11 @@ func (d *Database) Catalog(ctx context.Context) (*Catalog, error) {
 	}
 	if cat.Sequences, err = scanRows(ctx, q, what, func(scan func(...any) error) (ObjectName, error) {
 		var n ObjectName
-		err := scan(&n.Schema, &n.Name)
+		var identity bool
+		err := scan(&n.Schema, &n.Name, &identity)
+		if identity {
+			cat.IdentitySequences = append(cat.IdentitySequences, n)
+		}
 		return n, err
 	}, catalogSequencesSelect); err != nil {
 		return nil, err
