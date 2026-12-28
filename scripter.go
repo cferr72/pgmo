@@ -25,11 +25,12 @@ import (
 //
 // That text follows the session: a name the session's search_path finds is
 // left unqualified, a string literal is written for its
-// standard_conforming_strings, a date for its DateStyle. So every Script
-// method reads its object in a transaction of its own (render) that pins
-// those settings first, as pg_dump does: search_path is "pg_catalog,
-// pg_temp", so a rendered name outside pg_catalog is always
-// schema-qualified, and the script means the same in any session. With
+// standard_conforming_strings, a date for its DateStyle, every name quoted
+// under its quote_all_identifiers. So every Script method reads its object in
+// a transaction of its own (render) that pins those settings first, as
+// pg_dump does: search_path is "pg_catalog, pg_temp", so a rendered name
+// outside pg_catalog is always schema-qualified, and the script means the
+// same in any session. With
 // SchemaQualify off it is the object's schema first, then those two: names
 // in the object's own schema are then written bare, as the object's own name
 // is, and the script means the same when run under that search_path.
@@ -357,12 +358,15 @@ func (o ScriptOptions) comment(object, text string) string {
 // renderSettings are the session settings a script is read under, as
 // pg_dump sets them: names qualified by search_path, string literals in
 // the standard form, dates in ISO, intervals in the postgres style, floats
-// with every digit. search_path is the caller's (renderPath).
+// with every digit. quote_all_identifiers is off, so the server quotes names
+// as pgsql.QuoteIdent does, which routineCreate and statisticsStatements look
+// for. search_path is the caller's (renderPath).
 const renderSettings = `SELECT pg_catalog.set_config('search_path', $1, true),
 	pg_catalog.set_config('standard_conforming_strings', 'on', true),
 	pg_catalog.set_config('DateStyle', 'ISO', true),
 	pg_catalog.set_config('IntervalStyle', 'postgres', true),
-	pg_catalog.set_config('extra_float_digits', '3', true)`
+	pg_catalog.set_config('extra_float_digits', '3', true),
+	pg_catalog.set_config('quote_all_identifiers', 'off', true)`
 
 // renderPath is the search_path an object of schema is rendered under:
 // "pg_catalog, pg_temp" when qualifying, so every name outside pg_catalog is
