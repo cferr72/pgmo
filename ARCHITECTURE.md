@@ -2658,9 +2658,9 @@ operator's operand types, a table's part by table and name.
 - **Fixed rendering** (`renderIn`): every method reads its object in a
   transaction of its own on the object's database, after `renderSettings`
   pins `search_path` (bound as `$1`), `standard_conforming_strings`,
-  `DateStyle`, `IntervalStyle` and `extra_float_digits` with `set_config(…,
-  true)`, and rolls it back — so `pg_get_*` text is the same in any session,
-  as `pg_dump` does. `search_path` is `pg_catalog, pg_temp` when qualifying,
+  `DateStyle`, `IntervalStyle`, `extra_float_digits` and
+  `quote_all_identifiers` with `set_config(…, true)`, and rolls it back — so
+  `pg_get_*` text is the same in any session, as `pg_dump` does. `search_path` is `pg_catalog, pg_temp` when qualifying,
   the object's schema first otherwise (names in it then rendered bare, as
   the object's own). The context carries the transaction as a `serverTx`
   whose `database` is the scripted one: `onDatabase` routes that database's

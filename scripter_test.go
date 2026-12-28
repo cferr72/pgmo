@@ -65,7 +65,7 @@ ALTER DEFAULT PRIVILEGES FOR ROLE app IN SCHEMA app GRANT SELECT ON TABLES TO PU
 		t.Errorf("settings = %+v", set)
 	}
 	for _, w := range []string{"pg_catalog.set_config('search_path', $1, true)", "'standard_conforming_strings', 'on'",
-		"'DateStyle', 'ISO'", "'IntervalStyle', 'postgres'", "'extra_float_digits', '3'"} {
+		"'DateStyle', 'ISO'", "'IntervalStyle', 'postgres'", "'extra_float_digits', '3'", "'quote_all_identifiers', 'off'"} {
 		if !strings.Contains(set.Text, w) {
 			t.Errorf("no %q in %s", w, set.Text)
 		}
