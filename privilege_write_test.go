@@ -454,6 +454,10 @@ func TestRolePrivilegesRead(t *testing.T) {
 	if q := other.Queries(); len(q) == 0 || q[len(q)-1].Arg(0) != "alice" || strings.Contains(q[len(q)-1].Text, "alice") {
 		t.Errorf("the role is not a bound parameter: %+v", q)
 	}
+	// pg_identify_object refuses pg_largeobject_metadata, where the ACLs are.
+	if q := other.Queries(); !strings.Contains(q[len(q)-1].Text, "'pg_catalog.pg_largeobject'::pg_catalog.regclass, m.oid") {
+		t.Errorf("a large object is not named by its class, pg_largeobject:\n%s", q[len(q)-1].Text)
+	}
 	shared, err := s.RolePrivileges(t.Context(), "alice")
 	if err != nil || len(shared) != 1 || shared[0].Identity != "work_mem" || shared[0].Privilege != pgmo.PrivilegeSet {
 		t.Errorf("shared: %+v, %v", shared, err)
