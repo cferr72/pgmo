@@ -458,6 +458,8 @@ var sweepReaders = map[string]string{
 	"Database.UsedNames":              "Database.UsedNames",
 	"Database.Catalog":                "Database.Catalog",
 	"Database.TableConstraints":       "Database.TableConstraints",
+	"Database.IndexNames":             "Database.IndexNames",
+	"Database.TriggerNames":           "Database.TriggerNames",
 
 	"Database.Views":                      "Database.Views",
 	"Database.ViewByName":                 "Database.ViewByName",
@@ -737,6 +739,8 @@ var sweepMustCall = []string{
 	"Database.UsedNames",
 	"Database.Catalog",
 	"Database.TableConstraints",
+	"Database.IndexNames",
+	"Database.TriggerNames",
 
 	// Rules and extended statistics objects (P5.2): a table's and a
 	// view's rules, a table's and a materialized view's statistics objects

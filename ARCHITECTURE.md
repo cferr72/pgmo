@@ -2578,7 +2578,7 @@ REASSIGN/DROP OWNED read back; green on pg15–pg18. Sweep:
 `sweepDependencies`. 30 mutations: 29 caught, 1 equivalent (a "root is not
 the object" guard `parts` already ensures; removed).
 
-### Completion snapshot and used names (`catalog.go`, `used_names.go`)
+### Completion snapshot and used names (`catalog.go`, `catalog_names.go`, `used_names.go`)
 
 `Database.Catalog` reads a database's schemas, relations, columns, sequences
 (`Sequences`, apart from `Relations`: a FROM can name one), routines and types in bulk, for a caller's completion (a routine with its arguments: name,
@@ -2592,6 +2592,11 @@ their failure is `Catalog.ForeignKeysErr`, not the snapshot's.
 constraint of the user schemas' tables as `CatalogConstraint` — table, name,
 `ConstraintKind`, and what decides which statement may name it, `Inherited`
 (`coninhcount`; no `DROP CONSTRAINT`) and `Deferrable` (no `ON CONFLICT`).
+`Database.IndexNames` and `TriggerNames` (`catalog_names.go`, gosmo `52b6e50`)
+are the same for what only DDL names: an index with its access method and what
+makes the server refuse to drop it (`Constraint`, `Attached`), a trigger with
+`Cloned` (`tgparentid`). `Catalog.IdentitySequences` are the sequences it
+refuses to drop (`pg_depend` deptype `i`).
 `Database.UsedNames` reads only the
 names taken in the user schemas, in the two namespaces a `CREATE` is refused
 for reusing (`pg_class`, `pg_type`), for a create dialog's check.
