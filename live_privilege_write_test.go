@@ -373,6 +373,17 @@ func (l *liveObjectWrites) sharedObjects() {
 		!reflect.DeepEqual(lo.Securable(), Securable{Kind: SecurableLargeObject, Name: oid}) {
 		t.Errorf("large object: %+v", lo)
 	}
+	ps, err := l.d.RolePrivileges(ctx, l.own2)
+	l.ok("read the role's privileges, the large object's included", err)
+	var held []string
+	for _, p := range ps {
+		if p.Type == "large object" && p.Identity == oid && p.Address() == (ObjectAddress{Catalog: "pg_largeobject", OID: OID(n)}) {
+			held = append(held, string(p.Privilege))
+		}
+	}
+	if !reflect.DeepEqual(held, []string{"SELECT", "UPDATE"}) {
+		t.Errorf("RolePrivileges: %s holds %v on large object %s, want SELECT and UPDATE", l.own2, held, oid)
+	}
 }
 
 // defaultPrivileges: entries read back by Database.DefaultPrivileges, and
