@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/radix29/pgmo/pgsql"
 )
 
@@ -66,6 +67,7 @@ func TestLiveCatalogNames(t *testing.T) {
 		return refused != nil
 	}
 	d := s.DatabaseRef(db)
+	liveIndexUses(t, ctx, conn, d, refuses)
 
 	indexes, err := d.IndexNames(ctx)
 	if err != nil {
@@ -140,5 +142,76 @@ func TestLiveCatalogNames(t *testing.T) {
 		if refuses(stmt) != slices.Contains(cat.IdentitySequences, n) {
 			t.Errorf("%s: refused = %v", stmt, refuses(stmt))
 		}
+	}
+}
+
+// liveIndexUses checks Clusterable, Identity, Constrainable and
+// NullsNotDistinct against what the server takes, one index of each sort.
+func liveIndexUses(t *testing.T, ctx context.Context, conn *pgx.Conn, d *Database, refuses func(string) bool) {
+	t.Helper()
+	for _, stmt := range []string{
+		"CREATE SCHEMA uses",
+		`CREATE TABLE uses.t (id integer NOT NULL, n integer, v varchar(9) NOT NULL, r int4range NOT NULL,
+			u integer NOT NULL CONSTRAINT con UNIQUE, d integer NOT NULL CONSTRAINT def UNIQUE DEFERRABLE)`,
+		"CREATE INDEX plain ON uses.t (id)",
+		"CREATE UNIQUE INDEX uq ON uses.t (id)",
+		"CREATE UNIQUE INDEX uq_varchar ON uses.t (id, v)",
+		"CREATE UNIQUE INDEX uq_null ON uses.t (id, n)",
+		"CREATE UNIQUE INDEX uq_include ON uses.t (id) INCLUDE (n)",
+		"CREATE UNIQUE INDEX uq_nnd ON uses.t (n) NULLS NOT DISTINCT",
+		"CREATE UNIQUE INDEX uq_partial ON uses.t (id) WHERE id > 0",
+		"CREATE UNIQUE INDEX uq_expr ON uses.t ((id + 1))",
+		"CREATE UNIQUE INDEX uq_desc ON uses.t (id DESC)",
+		"CREATE UNIQUE INDEX uq_collate ON uses.t (v COLLATE \"C\")",
+		"CREATE UNIQUE INDEX uq_opclass ON uses.t (v varchar_pattern_ops)",
+		"CREATE INDEX gist ON uses.t USING gist (r)",
+		"CREATE INDEX hash ON uses.t USING hash (id)",
+		"CREATE INDEX brin ON uses.t USING brin (id)",
+		"CREATE MATERIALIZED VIEW uses.m AS SELECT 1 AS id",
+		"CREATE UNIQUE INDEX m_uq ON uses.m (id)",
+		"CREATE TABLE uses.p (id integer NOT NULL) PARTITION BY RANGE (id)",
+		"CREATE TABLE uses.p1 PARTITION OF uses.p FOR VALUES FROM (0) TO (9)",
+		"CREATE UNIQUE INDEX p_uq ON uses.p (id)",
+	} {
+		if _, err := conn.Exec(ctx, stmt); err != nil {
+			t.Fatalf("%s: %v", stmt, err)
+		}
+	}
+	indexes, err := d.IndexNames(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	checked := 0
+	for _, x := range indexes {
+		if x.Table.Schema != "uses" {
+			continue
+		}
+		checked++
+		alter, name := "ALTER TABLE "+pgsql.QualifiedName(x.Table.Schema, x.Table.Name), pgsql.QuoteIdent(x.Name)
+		check := func(stmt string, takes bool) {
+			if refused := refuses(stmt); refused == takes {
+				t.Errorf("%s: refused = %v, %+v", stmt, refused, x)
+			}
+		}
+		if x.Partitioned { // CLUSTER runs outside a transaction only
+			if !x.Clusterable {
+				t.Errorf("not clusterable: %+v", x)
+			}
+			check(alter+" CLUSTER ON "+name, false)
+		} else {
+			check("CLUSTER "+pgsql.QualifiedName(x.Table.Schema, x.Table.Name)+" USING "+name, x.Clusterable)
+			check(alter+" CLUSTER ON "+name, x.Clusterable)
+		}
+		check(alter+" REPLICA IDENTITY USING INDEX "+name, x.Identity)
+		check(alter+" ADD UNIQUE USING INDEX "+name, x.Constrainable)
+		if !x.NullsNotDistinct {
+			check(alter+" ADD PRIMARY KEY USING INDEX "+name, x.Constrainable)
+		}
+		if x.NullsNotDistinct != (x.Name == "uq_nnd") {
+			t.Errorf("NullsNotDistinct: %+v", x)
+		}
+	}
+	if checked != 19 {
+		t.Errorf("checked %d indexes, want 19", checked)
 	}
 }

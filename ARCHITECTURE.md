@@ -2594,7 +2594,9 @@ constraint of the user schemas' tables as `CatalogConstraint` — table, name,
 (`coninhcount`; no `DROP CONSTRAINT`) and `Deferrable` (no `ON CONFLICT`).
 `Database.IndexNames` and `TriggerNames` (`catalog_names.go`, gosmo `52b6e50`)
 are the same for what only DDL names: an index with its access method and what
-makes the server refuse to drop it (`Constraint`, `Attached`), a trigger with
+makes the server refuse to drop it (`Constraint`, `Attached`) or take it in
+`CLUSTER`, `REPLICA IDENTITY` and `ADD … USING INDEX` (`Clusterable`,
+`Identity`, `Constrainable`), a trigger with
 `Cloned` (`tgparentid`). `Catalog.IdentitySequences` are the sequences it
 refuses to drop (`pg_depend` deptype `i`).
 `Database.UsedNames` reads only the
