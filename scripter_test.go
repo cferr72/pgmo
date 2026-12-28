@@ -195,6 +195,34 @@ func TestScriptDatabaseObjectsSnapshot(t *testing.T) {
 	}
 }
 
+// An interrupted DROP DATABASE leaves -2 in place of the connection limit,
+// which CREATE DATABASE takes from no one: the script makes the database
+// without a limit and says that it was lost.
+func TestScriptInvalidDatabase(t *testing.T) {
+	const lost = "-- the database is invalid (an interrupted DROP DATABASE), which overwrote its connection limit: none is scripted\n"
+	for _, tc := range []struct {
+		limit   int32
+		invalid bool
+		option  string
+	}{
+		{-2, true, ""}, {-1, false, ""}, {0, false, "CONNECTION LIMIT = 0"}, {7, false, "CONNECTION LIMIT = 7"},
+	} {
+		row := slices.Clone(rowDBBuiltin)
+		row[1], row[12] = "inv", tc.limit
+		f := pgmotest.New(t)
+		f.On("FROM pg_catalog.pg_database d", databaseRows(row))
+		script, err := pgmo.NewScripter(f.Server().DatabaseRef("inv"), pgmo.DefaultScriptOptions()).ScriptDatabase(t.Context())
+		if err != nil {
+			t.Errorf("limit %d: %v", tc.limit, err)
+			continue
+		}
+		if strings.Contains(script, lost) != tc.invalid || !strings.Contains(script, "CREATE DATABASE inv") ||
+			strings.Contains(script, "CONNECTION LIMIT") != (tc.option != "") || !strings.Contains(script, tc.option) {
+			t.Errorf("limit %d:\n%s", tc.limit, script)
+		}
+	}
+}
+
 // DROP DATABASE refuses a template, so a template's DROP is preceded by the
 // statement clearing the flag — under IfExists in a block passing over a
 // database that is not there, as ALTER DATABASE has no IF EXISTS. CREATE and
