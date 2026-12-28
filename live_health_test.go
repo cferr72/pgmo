@@ -3,6 +3,7 @@
 package pgmo
 
 import (
+	"maps"
 	"math"
 	"slices"
 	"testing"
@@ -216,5 +217,35 @@ func TestLiveHealthReads(t *testing.T) {
 	}
 	if !hidden || last != nil {
 		t.Errorf("a plain role reads the sequence: hidden %v, last %v", hidden, last)
+	}
+}
+
+// intarray's own @> and <@ for integer[] leave the foreign keys readable: bare
+// operators between two int2[] would be ambiguous with it in the path.
+func TestLiveForeignKeySupportWithIntarray(t *testing.T) {
+	l := newLiveScripter(t)
+	var available bool
+	if err := l.conn.QueryRow(l.ctx, `SELECT EXISTS (SELECT 1 FROM pg_catalog.pg_available_extensions WHERE name = 'intarray')`).Scan(&available); err != nil {
+		t.Fatal(err)
+	}
+	if !available {
+		t.Skip("the server does not offer intarray")
+	}
+	l.exec(l.conn,
+		`CREATE EXTENSION IF NOT EXISTS intarray SCHEMA public`,
+		`CREATE TABLE public.par (id integer PRIMARY KEY, a integer, b integer, UNIQUE (a, b))`,
+		`CREATE TABLE public.fk (one integer REFERENCES public.par, x integer, y integer,
+			CONSTRAINT fk_two FOREIGN KEY (x, y) REFERENCES public.par (a, b))`,
+		`CREATE INDEX fk_yx ON public.fk (y, x, one)`)
+	keys, err := l.s.DatabaseRef(l.db).ForeignKeySupport(l.ctx, ObjectFilter{Schema: []TextCriterion{{Op: TextEquals, Value: "public"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]bool{}
+	for _, k := range keys {
+		got[k.Name] = k.Indexed
+	}
+	if want := map[string]bool{"fk_one_fkey": false, "fk_two": true}; !maps.Equal(got, want) {
+		t.Errorf("indexed foreign keys %v, want %v", got, want)
 	}
 }
