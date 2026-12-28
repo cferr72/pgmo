@@ -174,7 +174,10 @@ types — checked on pg15 and pg18: it is then the one used. Accepted: the
 caller chose that path, and spelling every join `OPERATOR(pg_catalog.=)`
 would make every read unreadable. Revisit if pgMS ever reads with a path it
 does not control (psql qualifies only its regex operators, for the same
-reason). A name inside a literal cast to `regclass`/`regproc`
+reason). One case needs no such path: where no `pg_catalog` operator takes
+exactly the operands' types, an extension's joins the candidates and the call
+can be ambiguous (`@>` and `<@` between two `int2[]`, with intarray). Those
+are written `OPERATOR(pg_catalog.@>)`. A name inside a literal cast to `regclass`/`regproc`
 (`'pg_class'::pg_catalog.regclass`) is resolved through the path too; write
 it schema-qualified inside the literal — the guard cannot see into literals.
 

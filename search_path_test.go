@@ -120,6 +120,7 @@ func TestUnqualifiedNameScan(t *testing.T) {
 		{`SELECT 'pg_class', E'current_setting(' -- FROM pg_class
 		  /* now() /* nested */ ::text */ FROM pg_catalog.pg_class`, nil},
 		{`SELECT 1 FROM pg_catalog.pg_class c WHERE c.relname = $1 LIMIT $2`, nil},
+		{`SELECT a OPERATOR(pg_catalog.@>) b FROM pg_catalog.pg_class`, nil},
 		{`COPY "a"."t" ("x") FROM STDIN (FORMAT csv)`, nil},
 		{`COPY (SELECT 1) TO STDOUT (FORMAT csv)`, nil},
 	}
@@ -219,7 +220,7 @@ var grammarCalls = union(keywordTypes, setOf("all", "and", "any", "array", "as",
 	"cast", "check", "coalesce", "copy", "default", "distinct", "else", "exists", "extract", "filter",
 	"from", "greatest", "group", "groups", "having", "ilike", "in", "include", "into", "is",
 	"join", "key", "lateral", "least", "like", "materialized", "normalize", "not", "nullif", "on",
-	"only", "or", "over", "overlay", "position", "range", "references", "returning", "row", "rows",
+	"only", "operator", "or", "over", "overlay", "position", "range", "references", "returning", "row", "rows",
 	"select", "setof", "some", "stdin", "stdout", "substring", "table", "then", "trim", "unique",
 	"using", "values", "varying", "when", "where", "with"))
 

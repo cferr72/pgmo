@@ -328,15 +328,17 @@ type ForeignKeyInfo struct {
 	Indexed bool
 }
 
-// indkey counts from 0, being an int2vector.
+// indkey counts from 0, being an int2vector. @> and <@ are qualified: the
+// intarray extension has its own for integer[], and with it in the path bare
+// ones between two int2[] are ambiguous (42725).
 const foreignKeySupportSelect = `SELECT k.oid, k.conname::pg_catalog.text, n.nspname::pg_catalog.text, c.oid, c.relname::pg_catalog.text,
 	ka.names, rn.nspname::pg_catalog.text, r.relname::pg_catalog.text, r.oid, c.relkind = 'p', k.conparentid,
 	c.reltuples::double precision, c.relpages::bigint * pg_catalog.current_setting('block_size')::bigint,
 	EXISTS (SELECT 1 FROM pg_catalog.pg_index i
 		WHERE i.indrelid = k.conrelid AND i.indisvalid AND i.indisready AND i.indpred IS NULL
 			AND i.indnkeyatts >= pg_catalog.cardinality(k.conkey)
-			AND (i.indkey::pg_catalog.int2[])[0:pg_catalog.cardinality(k.conkey) - 1] @> k.conkey
-			AND (i.indkey::pg_catalog.int2[])[0:pg_catalog.cardinality(k.conkey) - 1] <@ k.conkey)
+			AND (i.indkey::pg_catalog.int2[])[0:pg_catalog.cardinality(k.conkey) - 1] OPERATOR(pg_catalog.@>) k.conkey
+			AND (i.indkey::pg_catalog.int2[])[0:pg_catalog.cardinality(k.conkey) - 1] OPERATOR(pg_catalog.<@) k.conkey)
 FROM pg_catalog.pg_constraint k
 JOIN pg_catalog.pg_class c ON c.oid = k.conrelid
 JOIN pg_catalog.pg_namespace n ON n.oid = c.relnamespace
