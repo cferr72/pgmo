@@ -27,9 +27,10 @@ import (
 // left unqualified, a string literal is written for its
 // standard_conforming_strings, a date for its DateStyle, every name quoted
 // under its quote_all_identifiers. So every Script method reads its object in
-// a transaction of its own (render) that pins those settings first, as pg_dump does: search_path is "pg_catalog,
-// pg_temp", so a rendered name outside pg_catalog is always
-// schema-qualified, and the script means the same in any session. With
+// a transaction of its own (render) that pins those settings first, as
+// pg_dump does: search_path is "pg_catalog, pg_temp", so a rendered name
+// outside pg_catalog is always schema-qualified, and the script means the
+// same in any session. With
 // SchemaQualify off it is the object's schema first, then those two: names
 // in the object's own schema are then written bare, as the object's own name
 // is, and the script means the same when run under that search_path.
