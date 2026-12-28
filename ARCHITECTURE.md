@@ -2729,11 +2729,17 @@ before and after the replay differed only in the lab's own `attoptions`
 #### Whole database (`scripter_database_objects.go`, `scripter_database_order.go`)
 
 Landed P5.3, gosmo's shape: **`Scripter.ScriptDatabaseObjectList(ctx,
-ObjectScriptOptions{Kinds, Progress})`** returns a `DatabaseObjectScript` —
+ObjectScriptOptions{Kinds, Select, Progress})`** returns a `DatabaseObjectScript` —
 `Preamble`, `Objects []ScriptedObject{Kind, Schema, Name, Table, Label,
 SQL, Note}`, `Warnings` — and `ScriptDatabaseObjects` its `String()`. CREATE
 only (`ErrInvalidRequest` for another verb, nothing sent).
 
+- **Selection** (`ObjectScriptOptions.Select`, `ListDatabaseObjects`): asked
+  once per object that is not part of another. `dbItem.of` names the object a
+  part or restatement follows (a relation's parts, a shell type, a dummy view,
+  OWNED BY, a detached default or constraint). Unselected items stay in the
+  order; a selected one needing one (`pg_depend`) is a warning, and is still
+  scripted. `ListDatabaseObjects` is `collect` without the script.
 - **One snapshot** (`renderSnapshot`): the whole read is one transaction,
   `SET TRANSACTION ISOLATION LEVEL REPEATABLE READ, READ ONLY` first, then
   `renderSettings`; every per-object `Script…` call and part read inside it
