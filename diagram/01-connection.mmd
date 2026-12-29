@@ -1,0 +1,82 @@
+%% Connecting, sessions and notifications
+classDiagram
+
+    class ConnectionOptions {
+        +Host string
+        +Port int
+        +Database string
+        +User string
+        +Password string
+        +Service string
+        +SSLMode SSLMode
+        +SSLRootCert string
+        +SSLCert string
+        +SSLKey string
+        +ApplicationName string
+        +ConnectTimeout time.Duration
+        +TargetSessionAttrs TargetSessionAttrs
+        +Params map[string]string
+        +ConnString string
+        +ConnectionString(maskPassword) string
+        +ConnStringKeywords() []string
+        +PinnedTo(ep) ConnectionOptions
+    }
+
+    class Endpoint {
+        +Host string
+        +Port int
+    }
+
+    class Listener {
+        +Database() string
+        +PID() int
+        +Channels() []string
+        +Done() chan empty
+        +Err()
+        +Listen(channels)
+        +Unlisten(channels)
+        +Close()
+    }
+
+    class NoticeHandler {
+        <<func>>
+    }
+
+    class NotificationHandler {
+        <<func>>
+    }
+
+    class SSLMode {
+        <<enumeration>>
+        SSLModeDisable
+        SSLModeAllow
+        SSLModePrefer
+        SSLModeRequire
+        SSLModeVerifyCA
+        SSLModeVerifyFull
+    }
+
+    class SessionHandlers {
+        +OnNotice NoticeHandler
+        +OnNotification NotificationHandler
+    }
+
+    class TargetSessionAttrs {
+        <<enumeration>>
+        TargetSessionAny
+        TargetSessionReadWrite
+        TargetSessionReadOnly
+        TargetSessionPrimary
+        TargetSessionStandby
+        TargetSessionPreferStandby
+    }
+
+    class PackageFunctions {
+        <<functions>>
+        +ParseConnectionString(s) ConnectionOptions
+        +IsConnectionKeyword(k) bool
+        +UseUTF8(cfg)
+        +WithNotices(fn) context.Context
+        +UseNoticeRouting(cfg)
+        +UseCancelRequests(cfg)
+    }

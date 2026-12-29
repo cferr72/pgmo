@@ -9,12 +9,13 @@ counterpart of **gosmo** (`~/go/gosmo`, SQL Server's SMO in Go), over
 `github.com/jackc/pgx/v5` used natively (not through `database/sql`). Go 1.27.
 Module `github.com/radix29/pgmo`, MIT.
 
-- **Status: P1–P6 and P14 are in place; no release yet.** Open: the
+- **Status: v0.1.0 is the first release (P1–P6, P14).** Open: the
   shared P16, and what `OPEN-THREADS.md` lists as not written. Planned
   work for pgmo *and* pgMS is `~/go/pgms/docs/open-threads.md` § Open work.
 - `ARCHITECTURE.md`: what each file holds and why — API map, feature map,
   errors, connection internals. A new family or mechanism gets its section
-  there, not a list here. Class diagrams go in `diagram/*.mmd`, as gosmo.
+  there, not a list here. Class diagrams are `diagram/*.mmd`, as gosmo: a new
+  or changed exported type updates the one covering its file.
 - Supported servers: **PostgreSQL 15 and later** (`MinimumServerVersion`).
 
 ## Upstream baseline

@@ -1,0 +1,698 @@
+%% Tables, indexes, statistics, rules and triggers
+classDiagram
+
+    class AccessMethod {
+        +OID OID
+        +Name string
+        +Kind AccessMethodKind
+        +Handler ObjectName
+        +Comment string
+        +Address() ObjectAddress
+        +Database() *Database
+        +QualifiedName() string
+    }
+
+    class AccessMethodKind {
+        <<enumeration>>
+        AccessMethodIndex
+        AccessMethodTable
+        +Keyword() string
+    }
+
+    class ChildTable {
+        +OID OID
+        +Kind RelationKind
+        +Owner string
+        +PartitionBound string
+        +DetachPending bool
+        +Persistence Persistence
+        +AccessMethod string
+        +ReplicaIdentity ReplicaIdentity
+        +IdentityIndex bool
+        +Privileges []PrivilegeGrant
+        +PrivilegesDefault bool
+        +IsDefaultPartition() bool
+    }
+
+    class Column {
+        +Number int
+        +Name string
+        +TypeOID OID
+        +Type string
+        +NotNull bool
+        +Default string
+        +Identity IdentityKind
+        +IdentitySequence *IdentitySequence
+        +Generated GeneratedKind
+        +GenerationExpression string
+        +Collation ObjectName
+        +Storage StorageKind
+        +DefaultStorage StorageKind
+        +Compression CompressionKind
+        +Options []ParameterSetting
+        +StatisticsTarget int
+        +IsLocal bool
+        +InheritCount int
+        +Inherited *InheritedColumn
+        +Privileges []PrivilegeGrant
+        +FDWOptions []ParameterSetting
+        +Comment string
+    }
+
+    class ColumnChanges {
+        +Type string
+        +Collation ObjectName
+        +Using string
+        +Default *string
+        +NotNull *bool
+        +StatisticsTarget *int
+        +Storage StorageKind
+    }
+
+    class ColumnSpec {
+        +Name string
+        +Type string
+        +Collation ObjectName
+        +FDWOptions []ParameterSetting
+        +NotNull bool
+        +NotNullName string
+        +NotNullNoInherit bool
+        +Default string
+        +Identity IdentityKind
+        +IdentitySequenceName ObjectName
+        +IdentityOptions SequenceOptions
+        +Generated GeneratedKind
+        +GenerationExpression string
+    }
+
+    class ColumnStatistics {
+        +Number int
+        +Column string
+        +StatisticsTarget int
+        +Visible bool
+        +Analyzed bool
+        +Inherited bool
+        +NullFraction float32
+        +AvgWidth int
+        +DistinctValues float32
+        +Correlation float32
+        +HasCorrelation bool
+        +CommonValues int
+        +HistogramBounds int
+    }
+
+    class CompressionKind {
+        <<enumeration>>
+        CompressionDefault
+        CompressionPGLZ
+        CompressionLZ4
+        +String() string
+    }
+
+    class Constraint {
+        +OID OID
+        +Name string
+        +Kind ConstraintKind
+        +Table ObjectName
+        +Definition string
+        +Columns []string
+        +Deferrable bool
+        +InitiallyDeferred bool
+        +Validated bool
+        +Enforced bool
+        +IsLocal bool
+        +InheritCount int
+        +NoInherit bool
+        +Index string
+        +ReferencedTable ObjectName
+        +ReferencedColumns []string
+        +OnUpdate ForeignKeyAction
+        +OnDelete ForeignKeyAction
+        +Match ForeignKeyMatch
+        +Comment string
+        +Address() ObjectAddress
+    }
+
+    class ConstraintKind {
+        <<enumeration>>
+        ConstraintPrimaryKey
+        ConstraintUnique
+        ConstraintForeignKey
+        ConstraintCheck
+        ConstraintExclusion
+        ConstraintNotNull
+        +String() string
+    }
+
+    class ConstraintSpec {
+        +Name string
+        +Kind ConstraintKind
+        +Columns []string
+        +Include []string
+        +NullsNotDistinct bool
+        +Check string
+        +NoInherit bool
+        +ReferencedTable ObjectName
+        +ReferencedColumns []string
+        +Match ForeignKeyMatch
+        +OnUpdate ForeignKeyAction
+        +OnDelete ForeignKeyAction
+        +Exclude string
+        +Deferrable bool
+        +InitiallyDeferred bool
+        +NotValid bool
+        +NotEnforced bool
+    }
+
+    class CreateEventTriggerRequest {
+        +Name string
+        +Event EventTriggerEvent
+        +Tags []string
+        +Function ObjectName
+    }
+
+    class CreateIndexRequest {
+        +Name string
+        +Unique bool
+        +NullsNotDistinct bool
+        +Method string
+        +Columns []IndexColumn
+        +Include []string
+        +Predicate string
+        +Tablespace string
+        +Options []ParameterSetting
+        +Concurrently bool
+        +Only bool
+    }
+
+    class CreateTableRequest {
+        +Schema string
+        +Name string
+        +Unlogged bool
+        +Columns []ColumnSpec
+        +Constraints []ConstraintSpec
+        +Inherits []ObjectName
+        +PartitionBy string
+        +PartitionOf ObjectName
+        +PartitionBound string
+        +Tablespace string
+        +Options []ParameterSetting
+    }
+
+    class CreateTriggerRequest {
+        +Schema string
+        +Table string
+        +Name string
+        +OrReplace bool
+        +Constraint bool
+        +Deferrable bool
+        +InitiallyDeferred bool
+        +Timing TriggerTiming
+        +Events []TriggerEvent
+        +UpdateColumns []string
+        +OldTable string
+        +NewTable string
+        +ForEachRow bool
+        +When string
+        +Function ObjectName
+        +Arguments []string
+    }
+
+    class DropIndexOptions {
+        +Concurrently bool
+        +Cascade bool
+    }
+
+    class EventTrigger {
+        +OID OID
+        +Name string
+        +Owner string
+        +Event EventTriggerEvent
+        +Function ObjectName
+        +Enabled TriggerEnabled
+        +Tags []string
+        +Comment string
+        +Address() ObjectAddress
+        +Database() *Database
+        +QualifiedName() string
+        +Definition() string
+        +SetEnabled(state)
+        +Drop(opts)
+        +Rename(newName)
+        +SetOwner(role)
+        +SetComment(text)
+    }
+
+    class EventTriggerEvent {
+        <<enumeration>>
+        EventTriggerDDLCommandStart
+        EventTriggerDDLCommandEnd
+        EventTriggerSQLDrop
+        EventTriggerTableRewrite
+        EventTriggerLogin
+    }
+
+    class ExtendedStatistics {
+        +OID OID
+        +Schema string
+        +Name string
+        +Visible bool
+        +Built bool
+        +Inherited bool
+        +NDistinct string
+        +Dependencies string
+        +CommonValues int
+    }
+
+    class ForeignKeyAction {
+        <<enumeration>>
+        ForeignKeyNoAction
+        ForeignKeyRestrict
+        ForeignKeyCascade
+        ForeignKeySetNull
+        ForeignKeySetDefault
+        +String() string
+    }
+
+    class ForeignKeyMatch {
+        <<enumeration>>
+        ForeignKeyMatchSimple
+        ForeignKeyMatchFull
+        ForeignKeyMatchPartial
+        +String() string
+    }
+
+    class GeneratedKind {
+        <<enumeration>>
+        GeneratedNone
+        GeneratedStored
+        GeneratedVirtual
+    }
+
+    class IdentityKind {
+        <<enumeration>>
+        IdentityNone
+        IdentityAlways
+        IdentityByDefault
+    }
+
+    class IdentitySequence {
+        +DataType string
+        +Start int64
+        +Increment int64
+        +MinValue int64
+        +MaxValue int64
+        +Cache int64
+        +Cycle bool
+        +Persistence Persistence
+        +Privileges []PrivilegeGrant
+        +PrivilegesDefault bool
+        +Comment string
+    }
+
+    class Index {
+        +OID OID
+        +Name string
+        +Definition string
+        +Method string
+        +Unique bool
+        +Primary bool
+        +Exclusion bool
+        +NullsNotDistinct bool
+        +Clustered bool
+        +ReplicaIdentity bool
+        +Valid bool
+        +KeyColumns []string
+        +IncludedColumns []string
+        +Predicate string
+        +Constraint string
+        +Tablespace string
+        +Options []ParameterSetting
+        +ColumnStatistics []IndexColumnStatistics
+        +Comment string
+        +Parent ObjectName
+        +Root ObjectName
+        +Address() ObjectAddress
+    }
+
+    class IndexColumn {
+        +Column string
+        +Expression string
+        +Collation ObjectName
+        +OperatorClass ObjectName
+        +Descending bool
+        +NullsFirst *bool
+    }
+
+    class IndexColumnStatistics {
+        +Column int
+        +Target int
+    }
+
+    class IndexSize {
+        +OID OID
+        +Name string
+        +Size int64
+    }
+
+    class InheritedColumn {
+        +Default string
+        +GenerationExpression string
+        +NotNull bool
+        +Storage StorageKind
+        +Compression CompressionKind
+        +Number int
+        +NotNullName string
+        +NotNullUnvalidated bool
+    }
+
+    class ObjectName {
+        +Schema string
+        +Name string
+        +QualifiedName() string
+    }
+
+    class Persistence {
+        <<enumeration>>
+        PersistencePermanent
+        PersistenceUnlogged
+        PersistenceTemporary
+        +String() string
+    }
+
+    class RelationKind {
+        <<enumeration>>
+        RelationTable
+        RelationPartitionedTable
+        RelationView
+        RelationMaterializedView
+        RelationForeignTable
+        RelationSequence
+        RelationIndex
+        RelationPartitionedIndex
+        RelationCompositeType
+        RelationTOASTTable
+        +String() string
+    }
+
+    class ReplicaIdentity {
+        <<enumeration>>
+        ReplicaIdentityDefault
+        ReplicaIdentityNothing
+        ReplicaIdentityFull
+        ReplicaIdentityIndex
+        +String() string
+    }
+
+    class Rule {
+        +OID OID
+        +Schema string
+        +Table string
+        +TableKind RelationKind
+        +Name string
+        +Event RuleEvent
+        +Instead bool
+        +Enabled TriggerEnabled
+        +Definition string
+        +Comment string
+        +Database() *Database
+        +QualifiedTable() string
+        +Address() ObjectAddress
+        +Drop(opts)
+        +Rename(newName)
+    }
+
+    class RuleEvent {
+        <<enumeration>>
+        RuleSelect
+        RuleUpdate
+        RuleInsert
+        RuleDelete
+        +String() string
+    }
+
+    class StatisticsKind {
+        <<enumeration>>
+        StatisticsNDistinct
+        StatisticsDependencies
+        StatisticsMCV
+        StatisticsExpressions
+        +String() string
+    }
+
+    class StatisticsObject {
+        +OID OID
+        +Schema string
+        +Name string
+        +Owner string
+        +Table ObjectName
+        +TableKind RelationKind
+        +Kinds []StatisticsKind
+        +Columns []string
+        +Expressions []string
+        +StatisticsTarget int
+        +Definition string
+        +Comment string
+        +Database() *Database
+        +QualifiedName() string
+        +Address() ObjectAddress
+        +Drop(opts)
+        +Rename(newName)
+        +SetSchema(schema)
+    }
+
+    class StorageKind {
+        <<enumeration>>
+        StoragePlain
+        StorageExternal
+        StorageMain
+        StorageExtended
+        +String() string
+    }
+
+    class Table {
+        +OID OID
+        +Schema string
+        +Name string
+        +Owner string
+        +Kind RelationKind
+        +Persistence Persistence
+        +IsPartition bool
+        +PartitionKey string
+        +PartitionBound string
+        +Parents []ObjectName
+        +OfType ObjectName
+        +AccessMethod string
+        +Tablespace string
+        +Options []ParameterSetting
+        +RowSecurity bool
+        +ForceRowSecurity bool
+        +ReplicaIdentity ReplicaIdentity
+        +IdentityIndex bool
+        +RowEstimate int64
+        +Privileges []PrivilegeGrant
+        +PrivilegesDefault bool
+        +Comment string
+        +Address() ObjectAddress
+        +Securable() Securable
+        +Policies() []*Policy
+        +SetRowSecurity(enabled)
+        +SetForceRowSecurity(force)
+        +Database() *Database
+        +QualifiedName() string
+        +IsPartitioned() bool
+        +IsDefaultPartition() bool
+        +Children() []ChildTable
+        +Descendants() []ChildTable
+        +Size() TableSize
+        +Columns() []*Column
+        +Constraints() []*Constraint
+        +ReferencingForeignKeys() []*Constraint
+        +Drop(opts)
+        +Truncate(opts)
+        +Rename(newName)
+        +SetSchema(schema)
+        +SetOwner(role)
+        +SetComment(text)
+        +SetOptions(options)
+        +ResetOptions(names)
+        +SetTablespace(tablespace)
+        +AddColumn(c)
+        +DropColumn(name, opts)
+        +RenameColumn(name, newName)
+        +AlterColumn(name, c)
+        +SetColumnComment(name, text)
+        +AddConstraint(c)
+        +DropConstraint(name, opts)
+        +RenameConstraint(name, newName)
+        +ValidateConstraint(name)
+        +SetConstraintComment(name, text)
+        +Indexes() []*Index
+        +IndexSizes() []*IndexSize
+        +CreateIndex(req)
+        +DropIndex(name, opts)
+        +RenameIndex(name, newName)
+        +SetIndexComment(name, text)
+        +SetIndexOptions(name, options)
+        +ResetIndexOptions(name, names)
+        +SetIndexTablespace(name, tablespace)
+        +StatisticsObjects() []*StatisticsObject
+        +ColumnStatistics() []*ColumnStatistics
+        +ExtendedStatistics() []*ExtendedStatistics
+        +Rules() []*Rule
+        +Triggers() []*Trigger
+        +Stats() *TableStats
+        +AutovacuumScore() *AutovacuumScore
+        +Vacuum(opts)
+        +Analyze(opts)
+        +Reindex(opts)
+        +ReindexIndex(name, opts)
+        +Cluster(opts)
+        +Repack(opts)
+    }
+
+    class TableSize {
+        +Data int64
+        +Indexes int64
+        +Total int64
+    }
+
+    class TableSizeRow {
+        +OID OID
+        +Schema string
+        +Name string
+        +RowEstimate int64
+        +Tree TableSize
+    }
+
+    class Trigger {
+        +OID OID
+        +Schema string
+        +Table string
+        +TableKind RelationKind
+        +Name string
+        +Definition string
+        +Timing TriggerTiming
+        +Events []TriggerEvent
+        +UpdateColumns []string
+        +ForEachRow bool
+        +Function ObjectName
+        +Arguments []string
+        +Enabled TriggerEnabled
+        +IsConstraint bool
+        +Deferrable bool
+        +InitiallyDeferred bool
+        +Inherited bool
+        +ParentEnabled TriggerEnabled
+        +OldTable string
+        +NewTable string
+        +HasCondition bool
+        +Comment string
+        +Address() ObjectAddress
+        +Database() *Database
+        +QualifiedTable() string
+        +Drop(opts)
+        +Rename(newName)
+        +SetComment(text)
+        +SetEnabled(e)
+    }
+
+    class TriggerEnabled {
+        <<enumeration>>
+        TriggerEnabledOrigin
+        TriggerEnabledReplica
+        TriggerEnabledAlways
+        TriggerDisabled
+        +String() string
+    }
+
+    class TriggerEvent {
+        <<enumeration>>
+        TriggerInsert
+        TriggerDelete
+        TriggerUpdate
+        TriggerTruncate
+    }
+
+    class TriggerTiming {
+        <<enumeration>>
+        TriggerBefore
+        TriggerAfter
+        TriggerInsteadOf
+    }
+
+    class TruncateOptions {
+        +Cascade bool
+        +RestartIdentity bool
+    }
+
+    AccessMethod --> Origin : embeds
+    AccessMethod --> ObjectName : Handler
+    AccessMethod ..> ObjectAddress
+    AccessMethod ..> Database
+    ChildTable --> ObjectName : embeds
+    ChildTable --> PrivilegeGrant : Privileges
+    Column --> IdentitySequence : IdentitySequence
+    Column --> ObjectName : Collation
+    Column --> ParameterSetting : Options
+    Column --> InheritedColumn : Inherited
+    Column --> PrivilegeGrant : Privileges
+    ColumnChanges --> ObjectName : Collation
+    ColumnSpec --> ObjectName : Collation
+    ColumnSpec --> ParameterSetting : FDWOptions
+    ColumnSpec --> SequenceOptions : IdentityOptions
+    Constraint --> ObjectName : Table
+    Constraint ..> ObjectAddress
+    ConstraintSpec --> ObjectName : ReferencedTable
+    CreateEventTriggerRequest --> ObjectName : Function
+    CreateIndexRequest --> IndexColumn : Columns
+    CreateIndexRequest --> ParameterSetting : Options
+    CreateTableRequest --> ColumnSpec : Columns
+    CreateTableRequest --> ConstraintSpec : Constraints
+    CreateTableRequest --> ObjectName : Inherits
+    CreateTableRequest --> ParameterSetting : Options
+    CreateTriggerRequest --> ObjectName : Function
+    EventTrigger --> Origin : embeds
+    EventTrigger --> ObjectName : Function
+    EventTrigger ..> ObjectAddress
+    EventTrigger ..> Database
+    IdentitySequence --> ObjectName : embeds
+    IdentitySequence --> PrivilegeGrant : Privileges
+    Index --> ParameterSetting : Options
+    Index --> IndexColumnStatistics : ColumnStatistics
+    Index --> ObjectName : Parent
+    Index ..> ObjectAddress
+    IndexColumn --> ObjectName : Collation
+    Rule --> Origin : embeds
+    Rule ..> Database
+    Rule ..> ObjectAddress
+    StatisticsObject --> Origin : embeds
+    StatisticsObject --> ObjectName : Table
+    StatisticsObject ..> Database
+    StatisticsObject ..> ObjectAddress
+    Table --> Origin : embeds
+    Table --> ObjectName : Parents
+    Table --> ParameterSetting : Options
+    Table --> PrivilegeGrant : Privileges
+    Table ..> ObjectAddress
+    Table ..> Securable
+    Table ..> Policy
+    Table ..> Database
+    Table ..> ChildTable
+    Table ..> TableSize
+    Table ..> Column
+    Table ..> Constraint
+    Table ..> Index
+    Table ..> IndexSize
+    Table ..> StatisticsObject
+    Table ..> ColumnStatistics
+    Table ..> ExtendedStatistics
+    Table ..> Rule
+    Table ..> Trigger
+    Table ..> TableStats
+    Table ..> AutovacuumScore
+    TableSizeRow --> TableSize : embeds
+    Trigger --> Origin : embeds
+    Trigger --> ObjectName : Function
+    Trigger ..> ObjectAddress
+    Trigger ..> Database

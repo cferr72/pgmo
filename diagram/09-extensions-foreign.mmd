@@ -1,0 +1,275 @@
+%% Extensions and foreign data
+classDiagram
+
+    class AvailableExtension {
+        +Name string
+        +DefaultVersion string
+        +InstalledVersion string
+        +Comment string
+        +Versions []AvailableExtensionVersion
+        +Database() *Database
+    }
+
+    class AvailableExtensionVersion {
+        +Version string
+        +Installed bool
+        +Superuser bool
+        +Trusted bool
+        +Relocatable bool
+        +Schema string
+        +Requires []string
+        +Comment string
+    }
+
+    class CreateExtensionRequest {
+        +Name string
+        +Schema string
+        +Version string
+        +Cascade bool
+    }
+
+    class CreateForeignDataWrapperRequest {
+        +Name string
+        +Handler ObjectName
+        +Validator ObjectName
+        +Connection ObjectName
+        +Options []ParameterSetting
+    }
+
+    class CreateForeignServerRequest {
+        +Name string
+        +Wrapper string
+        +Type string
+        +Version string
+        +Options []ParameterSetting
+    }
+
+    class CreateForeignTableRequest {
+        +Schema string
+        +Name string
+        +Server string
+        +Columns []ColumnSpec
+        +Constraints []ConstraintSpec
+        +Inherits []ObjectName
+        +PartitionOf ObjectName
+        +PartitionBound string
+        +Options []ParameterSetting
+    }
+
+    class CreateUserMappingRequest {
+        +Server string
+        +User string
+        +Options []ParameterSetting
+    }
+
+    class Extension {
+        +OID OID
+        +Name string
+        +Owner string
+        +Schema string
+        +Version string
+        +Relocatable bool
+        +DefaultVersion string
+        +Requires []string
+        +ConfigTables []ExtensionConfigTable
+        +Comment string
+        +Address() ObjectAddress
+        +Database() *Database
+        +QualifiedName() string
+        +Members() []ExtensionMember
+        +UpdateTargets() []string
+        +Update(version)
+        +Drop(opts)
+        +SetSchema(schema)
+        +SetComment(text)
+    }
+
+    class ExtensionConfigTable {
+        +Table ObjectName
+        +Condition string
+    }
+
+    class ExtensionMember {
+        +Catalog string
+        +OID OID
+        +Type string
+        +Identity string
+        +Address() ObjectAddress
+    }
+
+    class ForeignDataWrapper {
+        +OID OID
+        +Name string
+        +Owner string
+        +Handler ObjectName
+        +Validator ObjectName
+        +Connection ObjectName
+        +Options []ParameterSetting
+        +Privileges []PrivilegeGrant
+        +PrivilegesDefault bool
+        +Comment string
+        +Address() ObjectAddress
+        +Securable() Securable
+        +Database() *Database
+        +QualifiedName() string
+        +Servers() []*ForeignServer
+        +Alter(c)
+        +SetOwner(role)
+        +SetComment(text)
+        +Drop(opts)
+        +Rename(newName)
+    }
+
+    class ForeignDataWrapperChanges {
+        +Handler *ObjectName
+        +Validator *ObjectName
+        +Connection *ObjectName
+        +Options OptionChanges
+    }
+
+    class ForeignServer {
+        +OID OID
+        +Name string
+        +Owner string
+        +Wrapper string
+        +Type string
+        +Version string
+        +Options []ParameterSetting
+        +Privileges []PrivilegeGrant
+        +PrivilegesDefault bool
+        +Comment string
+        +Address() ObjectAddress
+        +Securable() Securable
+        +Database() *Database
+        +QualifiedName() string
+        +UserMappings() []*UserMapping
+        +Alter(c)
+        +SetOwner(role)
+        +SetComment(text)
+        +Drop(opts)
+        +Rename(newName)
+        +ImportSchema(req)
+    }
+
+    class ForeignServerChanges {
+        +Version *string
+        +Options OptionChanges
+    }
+
+    class ForeignTable {
+        +OID OID
+        +Schema string
+        +Name string
+        +Owner string
+        +Server string
+        +Options []ParameterSetting
+        +IsPartition bool
+        +PartitionBound string
+        +Parents []ObjectName
+        +Privileges []PrivilegeGrant
+        +PrivilegesDefault bool
+        +Comment string
+        +Address() ObjectAddress
+        +Securable() Securable
+        +StatisticsObjects() []*StatisticsObject
+        +AlterOptions(c)
+        +AlterColumnOptions(name, c)
+        +SetOwner(role)
+        +SetComment(text)
+        +Drop(opts)
+        +Rename(newName)
+        +SetSchema(schema)
+        +Database() *Database
+        +QualifiedName() string
+        +Columns() []*Column
+        +Constraints() []*Constraint
+        +Triggers() []*Trigger
+    }
+
+    class ImportForeignSchemaRequest {
+        +RemoteSchema string
+        +Schema string
+        +LimitTo []string
+        +Except []string
+        +Options []ParameterSetting
+    }
+
+    class OptionChanges {
+        +Add []ParameterSetting
+        +Set []ParameterSetting
+        +Drop []string
+    }
+
+    class UserMapping {
+        +OID OID
+        +ServerOID OID
+        +Server string
+        +UserOID OID
+        +User string
+        +Options []ParameterSetting
+        +OptionsHidden bool
+        +Address() ObjectAddress
+        +Database() *Database
+        +IsPublic() bool
+        +Signature() string
+        +AlterOptions(c)
+        +Drop()
+    }
+
+    class PackageFunctions {
+        <<functions>>
+        +IsSecretOption(name) bool
+    }
+
+    AvailableExtension --> AvailableExtensionVersion : Versions
+    AvailableExtension ..> Database
+    CreateForeignDataWrapperRequest --> ObjectName : Handler
+    CreateForeignDataWrapperRequest --> ParameterSetting : Options
+    CreateForeignServerRequest --> ParameterSetting : Options
+    CreateForeignTableRequest --> ColumnSpec : Columns
+    CreateForeignTableRequest --> ConstraintSpec : Constraints
+    CreateForeignTableRequest --> ObjectName : Inherits
+    CreateForeignTableRequest --> ParameterSetting : Options
+    CreateUserMappingRequest --> ParameterSetting : Options
+    Extension --> Origin : embeds
+    Extension --> ExtensionConfigTable : ConfigTables
+    Extension ..> ObjectAddress
+    Extension ..> Database
+    Extension ..> ExtensionMember
+    ExtensionConfigTable --> ObjectName : Table
+    ExtensionMember ..> ObjectAddress
+    ForeignDataWrapper --> Origin : embeds
+    ForeignDataWrapper --> ObjectName : Handler
+    ForeignDataWrapper --> ParameterSetting : Options
+    ForeignDataWrapper --> PrivilegeGrant : Privileges
+    ForeignDataWrapper ..> ObjectAddress
+    ForeignDataWrapper ..> Securable
+    ForeignDataWrapper ..> Database
+    ForeignDataWrapper ..> ForeignServer
+    ForeignDataWrapperChanges --> ObjectName : Handler
+    ForeignDataWrapperChanges --> OptionChanges : Options
+    ForeignServer --> Origin : embeds
+    ForeignServer --> ParameterSetting : Options
+    ForeignServer --> PrivilegeGrant : Privileges
+    ForeignServer ..> ObjectAddress
+    ForeignServer ..> Securable
+    ForeignServer ..> Database
+    ForeignServer ..> UserMapping
+    ForeignServerChanges --> OptionChanges : Options
+    ForeignTable --> Origin : embeds
+    ForeignTable --> ParameterSetting : Options
+    ForeignTable --> ObjectName : Parents
+    ForeignTable --> PrivilegeGrant : Privileges
+    ForeignTable ..> ObjectAddress
+    ForeignTable ..> Securable
+    ForeignTable ..> StatisticsObject
+    ForeignTable ..> Database
+    ForeignTable ..> Column
+    ForeignTable ..> Constraint
+    ForeignTable ..> Trigger
+    ImportForeignSchemaRequest --> ParameterSetting : Options
+    OptionChanges --> ParameterSetting : Add
+    UserMapping --> Origin : embeds
+    UserMapping --> ParameterSetting : Options
+    UserMapping ..> ObjectAddress
+    UserMapping ..> Database

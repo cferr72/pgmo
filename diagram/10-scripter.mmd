@@ -1,0 +1,169 @@
+%% The Scripters
+classDiagram
+
+    class DatabaseObjectScript {
+        +Preamble string
+        +Objects []ScriptedObject
+        +Warnings []string
+        +String() string
+    }
+
+    class ObjectScriptOptions {
+        +Kinds []ScriptedKind
+        +Select func
+        +Progress func
+    }
+
+    class ScriptOptions {
+        +Verb ScriptVerb
+        +SchemaQualify bool
+        +IncludeOwner bool
+        +IncludeComments bool
+        +IncludePrivileges bool
+        +IfExists bool
+        +IfNotExists bool
+        +Cascade bool
+    }
+
+    class ScriptVerb {
+        <<enumeration>>
+        ScriptCreate
+        ScriptDrop
+        ScriptDropAndCreate
+        ScriptAlter
+        +String() string
+    }
+
+    class ScriptedKind {
+        <<enumeration>>
+        ScriptedSchema
+        ScriptedExtension
+        ScriptedLanguage
+        ScriptedCollation
+        ScriptedShellType
+        ScriptedType
+        ScriptedDomain
+        ScriptedFunction
+        ScriptedProcedure
+        ScriptedAggregate
+        ScriptedOperator
+        ScriptedAccessMethod
+        ScriptedOperatorFamily
+        ScriptedOperatorFamilyMembers
+        ScriptedOperatorClass
+        ScriptedCast
+        ScriptedConversion
+        ScriptedTransform
+        ScriptedTextSearchParser
+        ScriptedTextSearchTemplate
+        ScriptedTextSearchDictionary
+        ScriptedTextSearchConfiguration
+        ScriptedForeignDataWrapper
+        ScriptedForeignServer
+        ScriptedUserMapping
+        ScriptedSequence
+        ScriptedTable
+        ScriptedForeignTable
+        ScriptedDummyView
+        ScriptedView
+        ScriptedMaterializedView
+        ScriptedSequenceOwnedBy
+        ScriptedDefault
+        ScriptedConstraint
+        ScriptedIndex
+        ScriptedStatisticsObject
+        ScriptedRule
+        ScriptedTrigger
+        ScriptedForeignKey
+        ScriptedPolicy
+        ScriptedPublication
+        ScriptedDefaultPrivileges
+        ScriptedSystemPrivileges
+        ScriptedEventTrigger
+        ScriptedUnsupported
+    }
+
+    class ScriptedObject {
+        +Kind ScriptedKind
+        +Schema string
+        +Name string
+        +Table string
+        +Label string
+        +SQL string
+        +Note string
+    }
+
+    class Scripter {
+        +Database() *Database
+        +Options() ScriptOptions
+        +ScriptSchema(name) string
+        +ScriptExtension(name) string
+        +ScriptEventTrigger(name) string
+        +ScriptCollation(schema, name) string
+        +ScriptTextSearchParser(schema, name) string
+        +ScriptTextSearchTemplate(schema, name) string
+        +ScriptTextSearchDictionary(schema, name) string
+        +ScriptTextSearchConfiguration(schema, name) string
+        +ScriptLanguage(name) string
+        +ScriptCast(source, target) string
+        +ScriptOperator(schema, name, left, right) string
+        +ScriptForeignDataWrapper(name) string
+        +ScriptForeignServer(name) string
+        +ScriptUserMapping(server, user) string
+        +ScriptDatabaseObjects(o) string
+        +ScriptDatabaseObjectList(o) *DatabaseObjectScript
+        +ListDatabaseObjects(o) []ScriptedObject
+        +ScriptSelect(schema, name) string
+        +ScriptInsert(schema, name) string
+        +ScriptUpdate(schema, name) string
+        +ScriptDelete(schema, name) string
+        +ScriptFunctionCall(schema, name, args) string
+        +ScriptExecute(schema, name, args) string
+        +ScriptOperatorFamily(schema, name, method) string
+        +ScriptOperatorClass(schema, name, method) string
+        +ScriptAccessMethod(name) string
+        +ScriptConversion(schema, name) string
+        +ScriptTransform(typ, language) string
+        +ScriptPublication(name) string
+        +ScriptTable(schema, name) string
+        +ScriptIndex(schema, table, name) string
+        +ScriptConstraint(schema, table, name) string
+        +ScriptTrigger(schema, table, name) string
+        +ScriptPolicy(schema, table, name) string
+        +ScriptView(schema, name) string
+        +ScriptViewDefinition(schema, name) string
+        +ScriptMaterializedView(schema, name) string
+        +ScriptMaterializedViewDefinition(schema, name) string
+        +ScriptForeignTable(schema, name) string
+        +ScriptFunction(schema, name, args) string
+        +ScriptProcedure(schema, name, args) string
+        +ScriptAggregate(schema, name, args) string
+        +ScriptRule(schema, table, name) string
+        +ScriptStatisticsObject(schema, name) string
+        +ScriptDatabase() string
+        +ScriptSequence(schema, name) string
+        +ScriptType(schema, name) string
+        +ScriptDomain(schema, name) string
+    }
+
+    class ServerScripter {
+        +Server() *Server
+        +Options() ScriptOptions
+        +ScriptRole(name) string
+        +ScriptTablespace(name) string
+    }
+
+    class PackageFunctions {
+        <<functions>>
+        +DefaultScriptOptions() ScriptOptions
+        +NewScripter(db, opts) *Scripter
+        +NewServerScripter(s, opts) *ServerScripter
+    }
+
+    DatabaseObjectScript --> ScriptedObject : Objects
+    Scripter ..> Database
+    Scripter ..> ScriptOptions
+    Scripter ..> DatabaseObjectScript
+    Scripter ..> ScriptedObject
+    ServerScripter ..> Server
+    ServerScripter ..> ScriptOptions

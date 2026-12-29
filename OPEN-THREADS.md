@@ -304,8 +304,6 @@ scripter (P5.1) writes a note for a member, never the member's DDL;
   `age(datfrozenxid)` (wraparound, P6/P14), `dathasloginevt` (17+; a flag the server keeps so a login can skip
   the event trigger lookup — `Database.EventTriggers` filtered on
   `EventTriggerLogin` is the answer, so it stays unread).
-- **`diagram/`** is still empty: no family through P4.1 has its class
-  diagram yet (gosmo's `diagram/*.mmd`).
 
 ## Roles: what P4.2 and P4.13.2 left
 

@@ -9,11 +9,10 @@ Go). Pure Go, no CGO, over [pgx v5](https://github.com/jackc/pgx).
 go get github.com/radix29/pgmo
 ```
 
-> **Status: in development.** No release yet, so the API may change. The plan,
-> shared with
-> [pgMS](https://github.com/radix29/pgms) (the terminal management tool built
-> on pgmo), is at
-> [pgms `docs/open-threads.md`](https://github.com/radix29/pgms/blob/main/docs/open-threads.md).
+> **Status: v0.1.0, the first release.** The API may still change before v1.0.
+> What changed: [`RELEASE.md`](RELEASE.md) and [`CHANGELOG.md`](CHANGELOG.md).
+> [pgMS](https://github.com/radix29/pgms), the terminal management tool, is
+> built on pgmo.
 
 ## Supported PostgreSQL versions
 
@@ -55,19 +54,6 @@ lookup-free handle; catalog state is exported fields; every `Create*` takes a
 request value. Code that calls pgmo can be tested without a server through
 `pgmotest`.
 
-## Documentation
-
-| Document | |
-| --- | --- |
-| [`ARCHITECTURE.md`](ARCHITECTURE.md) | API map, feature map, errors, connection internals |
-| [`OPEN-THREADS.md`](OPEN-THREADS.md) | Work knowingly left undone |
-| [`examples/README.md`](examples/README.md) | Planned runnable examples |
-| [`CONTRIBUTING.md`](CONTRIBUTING.md) | How to contribute |
-
-## License
-
-pgmo is MIT licensed (see [`LICENSE`](LICENSE)).
-
 ## Server log SQLSTATE parsing
 
 `NewLogParser` takes SQLSTATE only from fields that identify it: `%e` in a
@@ -86,3 +72,22 @@ For example, with `LinePrefix: "%m [%p] "`, stderr text
 `42P01: relation missing` as `Message`. With `LinePrefix: "%e %m [%p] "`,
 the SQLSTATE comes from `%e`, and the message remains untouched even if it
 starts with the same code.
+
+## Documentation
+
+| Document | |
+| --- | --- |
+| [`ARCHITECTURE.md`](ARCHITECTURE.md) | API map, feature map, errors, connection internals |
+| [`diagram/`](diagram/) | The class map: `00-map.mmd` plus fifteen Mermaid class diagrams |
+| [`CHANGELOG.md`](CHANGELOG.md) | Full history; [`RELEASE.md`](RELEASE.md) is the current release in brief |
+| [`OPEN-THREADS.md`](OPEN-THREADS.md) | Work knowingly left undone |
+| [`examples/README.md`](examples/README.md) | Planned runnable examples |
+| [`CONTRIBUTING.md`](CONTRIBUTING.md) | How to contribute |
+
+## Contributors
+
+- [Claudio Ferrari](https://github.com/cferr72)
+
+## License
+
+pgmo is MIT licensed (see [`LICENSE`](LICENSE)).

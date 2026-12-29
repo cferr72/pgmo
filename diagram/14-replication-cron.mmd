@@ -1,0 +1,350 @@
+%% Replication and pg_cron
+classDiagram
+
+    class CreateCronJobRequest {
+        +Name string
+        +Schedule string
+        +Command string
+        +Database string
+        +Username string
+        +Inactive bool
+    }
+
+    class Cron {
+        +Installed bool
+        +Version string
+        +SettingsVisible bool
+        +Preloaded bool
+        +DatabaseName string
+        +Timezone string
+        +MaxRunningJobs int
+        +UseBackgroundWorkers bool
+        +LogRun bool
+        +LogStatement bool
+        +Host string
+        +CanRead bool
+        +CanScheduleInDatabase bool
+        +CanAlterJob bool
+        +Database() *Database
+        +Available()
+        +JobRef(id) *CronJob
+        +Jobs() []*CronJob
+        +JobByID(id) *CronJob
+        +JobByName(name) *CronJob
+        +JobHistory(limit) []*CronJobRun
+        +SearchJobHistory(f) []*CronJobRun
+        +CreateJob(req) *CronJob
+    }
+
+    class CronJob {
+        +JobID int64
+        +Name string
+        +Schedule string
+        +Command string
+        +Database string
+        +Username string
+        +NodeName string
+        +NodePort int
+        +Active bool
+        +LastRunID int64
+        +LastRunStatus CronRunStatus
+        +LastRunMessage string
+        +LastRunStart time.Time
+        +LastRunEnd time.Time
+        +Cron() *Cron
+        +Running() bool
+        +History(limit) []*CronJobRun
+        +Alter(ch)
+        +SetEnabled(on)
+        +Drop()
+    }
+
+    class CronJobChanges {
+        +Schedule *string
+        +Command *string
+        +Database *string
+        +Username *string
+        +Active *bool
+    }
+
+    class CronJobHistoryFilter {
+        +JobID int64
+        +Since time.Time
+        +Until time.Time
+        +Statuses []CronRunStatus
+        +Max int
+    }
+
+    class CronJobRun {
+        +RunID int64
+        +JobID int64
+        +JobName string
+        +PID int
+        +Database string
+        +Username string
+        +Command string
+        +Status CronRunStatus
+        +Message string
+        +Start time.Time
+        +End time.Time
+        +Duration() time.Duration
+    }
+
+    class CronRunStatus {
+        <<enumeration>>
+        CronRunStarting
+        CronRunConnecting
+        CronRunSending
+        CronRunRunning
+        CronRunSucceeded
+        CronRunFailed
+        +Running() bool
+    }
+
+    class LSN {
+        <<uint64>>
+        +String() string
+        +Sub(o) int64
+        +ScanText(v)
+    }
+
+    class Publication {
+        +OID OID
+        +Name string
+        +Owner string
+        +AllTables bool
+        +AllSequences bool
+        +Insert bool
+        +Update bool
+        +Delete bool
+        +Truncate bool
+        +ViaRoot bool
+        +GeneratedColumns string
+        +Comment string
+        +Database() *Database
+        +QualifiedName() string
+        +Address() ObjectAddress
+        +Tables() []*PublicationTable
+        +ExceptTables() []*PublicationTable
+        +PublishedTables() []*PublicationTable
+        +Schemas() []string
+    }
+
+    class PublicationTable {
+        +RelationOID OID
+        +Schema string
+        +Name string
+        +Columns []string
+        +RowFilter string
+        +Publication() *Publication
+    }
+
+    class RecoveryStatus {
+        +InRecovery bool
+        +CurrentLSN LSN
+        +InsertLSN LSN
+        +FlushLSN LSN
+        +ReceiveLSN LSN
+        +ReplayLSN LSN
+        +LastReplayTime time.Time
+        +ReplayPauseState string
+        +PromoteTriggered bool
+        +LastRecordLSN LSN
+        +ReplayTimeline int32
+        +ReplayingLSN LSN
+        +ReplayingTimeline int32
+        +ChunkStartTime time.Time
+        +SampledAt time.Time
+        +ReplayDelay() time.Duration
+    }
+
+    class ReplicationSlot {
+        +Name string
+        +Type string
+        +Plugin string
+        +DatabaseOID OID
+        +Database string
+        +Temporary bool
+        +Active bool
+        +ActivePID int
+        +Xmin uint32
+        +CatalogXmin uint32
+        +RestartLSN LSN
+        +ConfirmedFlushLSN LSN
+        +WALStatus string
+        +SafeWALSize int64
+        +SafeWALSizeValid bool
+        +TwoPhase bool
+        +TwoPhaseAt LSN
+        +InactiveSince time.Time
+        +Conflicting bool
+        +InvalidationReason string
+        +Failover bool
+        +Synced bool
+        +CurrentLSN LSN
+        +SampledAt time.Time
+        +RetainedBytes() int64
+    }
+
+    class Subscription {
+        +OID OID
+        +Name string
+        +DatabaseOID OID
+        +Database string
+        +Owner string
+        +Enabled bool
+        +Publications []string
+        +SlotName string
+        +ConnInfo string
+        +ConnInfoHidden bool
+        +ForeignServerOID OID
+        +ForeignServer string
+        +SynchronousCommit string
+        +Binary bool
+        +Streaming string
+        +TwoPhaseState string
+        +DisableOnError bool
+        +SkipLSN LSN
+        +PasswordRequired bool
+        +RunAsOwner bool
+        +OriginFilter string
+        +Failover bool
+        +RetainDeadTuples bool
+        +MaxRetention time.Duration
+        +RetentionActive bool
+        +WALReceiverTimeout string
+        +Comment string
+        +Server() *Server
+        +QualifiedName() string
+        +Tables() []*SubscriptionTable
+    }
+
+    class SubscriptionStats {
+        +SubscriptionOID OID
+        +Subscription string
+        +Database string
+        +ApplyErrorCount int64
+        +SyncErrorCount int64
+        +SyncSequenceErrorCount int64
+        +ConflictInsertExists int64
+        +ConflictUpdateOriginDiffers int64
+        +ConflictUpdateExists int64
+        +ConflictUpdateMissing int64
+        +ConflictDeleteOriginDiffers int64
+        +ConflictDeleteMissing int64
+        +ConflictMultipleUniqueConflicts int64
+        +ConflictUpdateDeleted int64
+        +StatsReset time.Time
+    }
+
+    class SubscriptionTable {
+        +RelationOID OID
+        +Schema string
+        +Name string
+        +Kind RelationKind
+        +State SubscriptionTableState
+        +LSN LSN
+        +Subscription() *Subscription
+    }
+
+    class SubscriptionTableState {
+        <<enumeration>>
+        SubscriptionTableInit
+        SubscriptionTableDataCopy
+        SubscriptionTableFinishedCopy
+        SubscriptionTableSynchronized
+        SubscriptionTableReady
+        +String() string
+    }
+
+    class SubscriptionWorker {
+        +SubscriptionOID OID
+        +Subscription string
+        +Database string
+        +WorkerType string
+        +PID int
+        +LeaderPID int
+        +RelationOID OID
+        +ReceivedLSN LSN
+        +LatestEndLSN LSN
+        +LatestEndTime time.Time
+        +LastMessageSendTime time.Time
+        +LastMessageReceiptTime time.Time
+        +SampledAt time.Time
+    }
+
+    class WALReceiver {
+        +PID int
+        +Status string
+        +ReceiveStartLSN LSN
+        +ReceiveStartTimeline int
+        +WrittenLSN LSN
+        +FlushedLSN LSN
+        +ReceivedTimeline int
+        +LastMessageSendTime time.Time
+        +LastMessageReceiptTime time.Time
+        +LatestEndLSN LSN
+        +LatestEndTime time.Time
+        +SlotName string
+        +SenderHost string
+        +SenderPort int
+        +ConnInfo string
+        +DetailsHidden bool
+        +SampledAt time.Time
+    }
+
+    class WALSender {
+        +PID int
+        +RoleOID OID
+        +Role string
+        +ApplicationName string
+        +ClientAddr string
+        +ClientHostname string
+        +ClientPort int
+        +BackendStart time.Time
+        +BackendXmin uint32
+        +State string
+        +SentLSN LSN
+        +WriteLSN LSN
+        +FlushLSN LSN
+        +ReplayLSN LSN
+        +WriteLag time.Duration
+        +FlushLag time.Duration
+        +ReplayLag time.Duration
+        +WriteLagValid bool
+        +FlushLagValid bool
+        +ReplayLagValid bool
+        +SyncPriority int
+        +SyncState string
+        +ReplyTime time.Time
+        +SlotName string
+        +DetailsHidden bool
+        +CurrentLSN LSN
+        +SampledAt time.Time
+        +ReplayLagBytes() int64
+    }
+
+    class PackageFunctions {
+        <<functions>>
+        +ParseLSN(s) LSN
+    }
+
+    Cron ..> Database
+    Cron ..> CronJob
+    Cron ..> CronJobRun
+    CronJob ..> Cron
+    CronJob ..> CronJobRun
+    Publication ..> Database
+    Publication ..> ObjectAddress
+    Publication ..> PublicationTable
+    PublicationTable ..> Publication
+    RecoveryStatus --> LSN : CurrentLSN
+    ReplicationSlot --> LSN : RestartLSN
+    Subscription --> LSN : SkipLSN
+    Subscription ..> Server
+    Subscription ..> SubscriptionTable
+    SubscriptionTable --> LSN : LSN
+    SubscriptionTable ..> Subscription
+    SubscriptionWorker --> LSN : ReceivedLSN
+    WALReceiver --> LSN : ReceiveStartLSN
+    WALSender --> LSN : SentLSN

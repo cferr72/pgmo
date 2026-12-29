@@ -1,0 +1,550 @@
+%% The Database, search, dependencies and catalog snapshot
+classDiagram
+
+    class Catalog {
+        +SearchPath []string
+        +Schemas []string
+        +Relations []CatalogRelation
+        +Sequences []ObjectName
+        +IdentitySequences []ObjectName
+        +Routines []CatalogRoutine
+        +Types []CatalogType
+        +ForeignKeys []CatalogForeignKey
+        +ForeignKeysErr error
+    }
+
+    class CatalogArgument {
+        +Name string
+        +Type string
+        +Mode ArgumentMode
+        +HasDefault bool
+    }
+
+    class CatalogColumn {
+        +Name string
+        +Type string
+        +NotNull bool
+        +Identity IdentityKind
+        +Generated GeneratedKind
+    }
+
+    class CatalogConstraint {
+        +Table ObjectName
+        +Name string
+        +Kind ConstraintKind
+        +Inherited bool
+        +Deferrable bool
+    }
+
+    class CatalogForeignKey {
+        +Name string
+        +Table ObjectName
+        +Referenced ObjectName
+        +Columns []string
+        +ReferencedColumns []string
+        +Period bool
+    }
+
+    class CatalogIndex {
+        +Table ObjectName
+        +Name string
+        +Method string
+        +Partitioned bool
+        +Constraint bool
+        +Attached bool
+        +Clusterable bool
+        +Identity bool
+        +Constrainable bool
+        +NullsNotDistinct bool
+    }
+
+    class CatalogRelation {
+        +Schema string
+        +Name string
+        +Kind string
+        +PartitionOf ObjectName
+        +Columns []CatalogColumn
+    }
+
+    class CatalogRoutine {
+        +OID OID
+        +Schema string
+        +Name string
+        +Kind string
+        +Returns string
+        +ReturnsSet bool
+        +Arguments []CatalogArgument
+        +Columns []CatalogColumn
+    }
+
+    class CatalogTrigger {
+        +Table ObjectName
+        +Name string
+        +Cloned bool
+    }
+
+    class CatalogType {
+        +Schema string
+        +Name string
+        +Domain bool
+    }
+
+    class ColumnSearchResult {
+        +OID OID
+        +Type string
+        +Schema string
+        +Name string
+        +Column string
+        +Number int
+        +DataType string
+    }
+
+    class CreateDatabaseRequest {
+        +Name string
+        +Owner string
+        +Template string
+        +Encoding string
+        +Strategy DatabaseStrategy
+        +LocaleProvider LocaleProvider
+        +Locale string
+        +Collate string
+        +CType string
+        +ICULocale string
+        +ICURules string
+        +BuiltinLocale string
+        +Tablespace string
+        +AllowConnections *bool
+        +ConnectionLimit *int
+        +IsTemplate *bool
+    }
+
+    class Database {
+        +OID OID
+        +Name string
+        +Owner string
+        +Encoding string
+        +LocaleProvider LocaleProvider
+        +Collate string
+        +CType string
+        +Locale string
+        +ICURules string
+        +CollationVersion string
+        +IsTemplate bool
+        +AllowConnections bool
+        +ConnectionLimit int
+        +Tablespace string
+        +Settings []ParameterSetting
+        +Privileges []PrivilegeGrant
+        +PrivilegesDefault bool
+        +Comment string
+        +Address() ObjectAddress
+        +Conversions(f) []*Conversion
+        +ConversionByName(schema, name) *Conversion
+        +ConversionRef(schema, name) *Conversion
+        +ReassignOwned(roles, newOwner)
+        +DropOwned(roles, opts)
+        +ApplyPrivileges(on, c)
+        +AlterDefaultPrivileges(scope, c)
+        +Securable() Securable
+        +DefaultPrivileges() []DefaultPrivileges
+        +RolePrivileges(role) []RolePrivilege
+        +EffectivePrivileges(role) []EffectivePrivilege
+        +PolicyByName(schema, table, name) *Policy
+        +PolicyRef(schema, table, name) *Policy
+        +CreatePolicy(req) *Policy
+        +Schemas(f) []*Schema
+        +SchemaSizes(f) []*SchemaSize
+        +SchemaByName(name) *Schema
+        +SchemaRef(name) *Schema
+        +CreateSchema(req) *Schema
+        +Server() *Server
+        +IsInvalid() bool
+        +Size() int64
+        +SpaceByKind() DatabaseSpace
+        +Drop(opts)
+        +Rename(newName)
+        +SetOwner(role)
+        +SetTablespace(tablespace)
+        +Alter(c)
+        +SetParameter(name, values)
+        +ResetParameter(name)
+        +ResetAllParameters()
+        +SetComment(text)
+        +Search(f) []SearchResult
+        +SearchDefinitions(text, f) []SearchResult
+        +SearchColumns(column, f) []ColumnSearchResult
+        +Dependencies(addr) []Dependency
+        +Dependents(addr) []Dependency
+        +TableConstraints() []CatalogConstraint
+        +Catalog() *Catalog
+        +IndexNames() []CatalogIndex
+        +TriggerNames() []CatalogTrigger
+        +UsedNames() []UsedName
+        +RelationNames(oids) map[OID]ObjectName
+        +LargeObjectByOID(oid) *LargeObject
+        +Tables(f) []*Table
+        +TableByName(schema, name) *Table
+        +TableRef(schema, name) *Table
+        +TableSizes(f) []*TableSizeRow
+        +ForeignKeysReferencing(tables) []*Constraint
+        +CreateTable(req) *Table
+        +StatisticsObjectByName(schema, name) *StatisticsObject
+        +StatisticsObjectRef(schema, name) *StatisticsObject
+        +AccessMethods(f) []*AccessMethod
+        +AccessMethodByName(name) *AccessMethod
+        +AccessMethodRef(name) *AccessMethod
+        +RuleByName(schema, table, name) *Rule
+        +RuleRef(schema, table, name) *Rule
+        +Triggers(f) []*Trigger
+        +TriggerByName(schema, table, name) *Trigger
+        +TriggerRef(schema, table, name) *Trigger
+        +CreateTrigger(req) *Trigger
+        +EventTriggers(f) []*EventTrigger
+        +EventTriggerByName(name) *EventTrigger
+        +EventTriggerRef(name) *EventTrigger
+        +CreateEventTrigger(req) *EventTrigger
+        +Views(f) []*View
+        +ViewByName(schema, name) *View
+        +ViewRef(schema, name) *View
+        +MaterializedViews(f) []*MaterializedView
+        +MaterializedViewByName(schema, name) *MaterializedView
+        +MaterializedViewRef(schema, name) *MaterializedView
+        +MaterializedViewSizes(f) []*TableSizeRow
+        +CreateView(req) *View
+        +CreateMaterializedView(req) *MaterializedView
+        +Sequences(f) []*Sequence
+        +SequenceByName(schema, name) *Sequence
+        +SequenceRef(schema, name) *Sequence
+        +CreateSequence(req) *Sequence
+        +Types(f) []*Type
+        +TypeByName(schema, name) *Type
+        +TypeRef(schema, name) *Type
+        +TypeOIDs(names) []OID
+        +CreateEnumType(req) *Type
+        +CreateCompositeType(req) *Type
+        +CreateRangeType(req) *Type
+        +CreateDomain(req) *Domain
+        +Domains(f) []*Domain
+        +DomainByName(schema, name) *Domain
+        +DomainRef(schema, name) *Domain
+        +Functions(f) []*Function
+        +FunctionByName(schema, name, args) *Function
+        +FunctionRef(schema, name, argumentTypes) *Function
+        +Procedures(f) []*Procedure
+        +ProcedureByName(schema, name, args) *Procedure
+        +ProcedureRef(schema, name, argumentTypes) *Procedure
+        +Aggregates(f) []*Aggregate
+        +AggregateByName(schema, name, args) *Aggregate
+        +AggregateRef(schema, name, argumentTypes) *Aggregate
+        +RoutineByName(schema, name, args) *RoutineIdentity
+        +CreateFunction(req) *Function
+        +CreateProcedure(req) *Procedure
+        +Languages(f) []*Language
+        +LanguageByName(name) *Language
+        +LanguageRef(name) *Language
+        +CreateLanguage(req) *Language
+        +Transforms(f) []*Transform
+        +TransformByType(typ, language) *Transform
+        +TransformRef(typ, language) *Transform
+        +Casts(f) []*Cast
+        +CastByTypes(source, target) *Cast
+        +CastRef(source, target) *Cast
+        +CreateCast(req) *Cast
+        +Operators(f) []*Operator
+        +OperatorByName(schema, name, left, right) *Operator
+        +OperatorRef(schema, name, left, right) *Operator
+        +OperatorFamilies(f) []*OperatorFamily
+        +OperatorFamilyByName(schema, name, method) *OperatorFamily
+        +OperatorFamilyRef(schema, name, method) *OperatorFamily
+        +OperatorClasses(f) []*OperatorClass
+        +OperatorClassByName(schema, name, method) *OperatorClass
+        +OperatorClassRef(schema, name, method) *OperatorClass
+        +CreateOperator(req) *Operator
+        +Collations(f) []*Collation
+        +CollationByName(schema, name) *Collation
+        +CollationRef(schema, name) *Collation
+        +CreateCollation(req) *Collation
+        +TextSearchParsers(f) []*TextSearchParser
+        +TextSearchParserByName(schema, name) *TextSearchParser
+        +TextSearchParserRef(schema, name) *TextSearchParser
+        +TextSearchTemplates(f) []*TextSearchTemplate
+        +TextSearchTemplateByName(schema, name) *TextSearchTemplate
+        +TextSearchTemplateRef(schema, name) *TextSearchTemplate
+        +TextSearchDictionaries(f) []*TextSearchDictionary
+        +TextSearchDictionaryByName(schema, name) *TextSearchDictionary
+        +TextSearchDictionaryRef(schema, name) *TextSearchDictionary
+        +TextSearchConfigurations(f) []*TextSearchConfiguration
+        +TextSearchConfigurationByName(schema, name) *TextSearchConfiguration
+        +TextSearchConfigurationRef(schema, name) *TextSearchConfiguration
+        +CreateTextSearchParser(req) *TextSearchParser
+        +CreateTextSearchTemplate(req) *TextSearchTemplate
+        +CreateTextSearchDictionary(req) *TextSearchDictionary
+        +CreateTextSearchConfiguration(req) *TextSearchConfiguration
+        +Extensions(f) []*Extension
+        +ExtensionByName(name) *Extension
+        +ExtensionRef(name) *Extension
+        +AvailableExtensions(f) []*AvailableExtension
+        +AvailableExtensionByName(name) *AvailableExtension
+        +CreateExtension(req) *Extension
+        +ForeignDataWrappers(f) []*ForeignDataWrapper
+        +ForeignDataWrapperByName(name) *ForeignDataWrapper
+        +ForeignDataWrapperRef(name) *ForeignDataWrapper
+        +ForeignServers(f) []*ForeignServer
+        +ForeignServerByName(name) *ForeignServer
+        +ForeignServerRef(name) *ForeignServer
+        +UserMappings(f) []*UserMapping
+        +UserMappingByName(server, user) *UserMapping
+        +UserMappingRef(server, user) *UserMapping
+        +CreateForeignDataWrapper(req) *ForeignDataWrapper
+        +CreateForeignServer(req) *ForeignServer
+        +CreateUserMapping(req) *UserMapping
+        +CreateForeignTable(req) *ForeignTable
+        +ForeignTables(f) []*ForeignTable
+        +ForeignTableByName(schema, name) *ForeignTable
+        +ForeignTableRef(schema, name) *ForeignTable
+        +Locks() []*Lock
+        +TableStats(f) []*TableStats
+        +AutovacuumScores(f) []*AutovacuumScore
+        +IndexStats(f) []*IndexStats
+        +SequenceStats(f) []*SequenceStats
+        +TupleCounts() TupleCounts
+        +Progress() *Progress
+        +StatStatementsRef(schema) *StatStatements
+        +StatStatements() *StatStatements
+        +IndexInventory(f) []*IndexInfo
+        +TableUpkeep(f) []*TableUpkeep
+        +ForeignKeySupport(f) []*ForeignKeyInfo
+        +SequenceUsage(f) []*SequenceUsage
+        +Explain(sql, opts) *ExplainResult
+        +Vacuum(opts, targets)
+        +Analyze(opts, targets)
+        +Reindex(opts)
+        +ReindexSystem()
+        +ReindexSchema(schema, opts)
+        +Cluster()
+        +Repack(opts)
+        +TupleStats(schema, name) *TupleStats
+        +ApproxTupleStats(schema, name) *ApproxTupleStats
+        +BTreeIndexStats(schema, name) *BTreeIndexStats
+        +CheckIndex(schema, name, opts) []Corruption
+        +CheckHeap(schema, name, opts) []Corruption
+        +StorageRelations(f) []*StorageRelation
+        +CopyColumns(target) []CopyColumn
+        +CopyFrom(target, rows) int64
+        +CopyFromReader(target, r, opts) int64
+        +CopyTo(w, target, opts) int64
+        +CopyQueryTo(w, query, opts) int64
+        +Publications(f) []*Publication
+        +PublicationByName(name) *Publication
+        +PublicationRef(name) *Publication
+        +Subscriptions(f) []*Subscription
+        +SubscriptionByName(name) *Subscription
+        +SubscriptionRef(name) *Subscription
+        +CronRef() *Cron
+        +Cron() *Cron
+    }
+
+    class DatabaseChanges {
+        +AllowConnections *bool
+        +ConnectionLimit *int
+        +IsTemplate *bool
+    }
+
+    class DatabaseSpace {
+        +Total int64
+        +Tables int64
+        +TOAST int64
+        +Indexes int64
+        +Other() int64
+    }
+
+    class DatabaseStrategy {
+        <<enumeration>>
+        DatabaseStrategyWALLog
+        DatabaseStrategyFileCopy
+    }
+
+    class Dependency {
+        +Catalog string
+        +OID OID
+        +Type string
+        +Identity string
+        +Schema string
+        +Name string
+        +ArgumentTypes []OID
+        +ArgumentTypeNames []string
+        +Kind DependencyKind
+        +Shared bool
+        +PartType string
+        +Part string
+        +OwnPartType string
+        +OwnPart string
+        +Address() ObjectAddress
+    }
+
+    class DependencyKind {
+        <<enumeration>>
+        DependencyNormal
+        DependencyAuto
+        DependencyInternal
+        DependencyPartitionPrimary
+        DependencyPartitionSecondary
+        DependencyExtension
+        DependencyAutoExtension
+        DependencyOwner
+        DependencyPrivilege
+        DependencyPolicyRole
+        DependencyInitialPrivilege
+        DependencyTablespace
+    }
+
+    class DropDatabaseOptions {
+        +Force bool
+    }
+
+    class LargeObject {
+        +OID OID
+        +Owner string
+        +Privileges []PrivilegeGrant
+        +Comment string
+        +Database() *Database
+        +Securable() Securable
+    }
+
+    class LocaleProvider {
+        <<enumeration>>
+        LocaleProviderLibc
+        LocaleProviderICU
+        LocaleProviderBuiltin
+        LocaleProviderDefault
+        +String() string
+    }
+
+    class ObjectAddress {
+        +Catalog string
+        +OID OID
+        +IsShared() bool
+    }
+
+    class ParameterSetting {
+        +Name string
+        +Value string
+        +Values() []string
+    }
+
+    class SearchResult {
+        +Catalog string
+        +OID OID
+        +Type string
+        +Schema string
+        +Name string
+        +Table string
+        +Identity string
+        +Address() ObjectAddress
+    }
+
+    class UsedName {
+        +Schema string
+        +Name string
+        +Type bool
+    }
+
+    Catalog --> CatalogRelation : Relations
+    Catalog --> ObjectName : Sequences
+    Catalog --> CatalogRoutine : Routines
+    Catalog --> CatalogType : Types
+    Catalog --> CatalogForeignKey : ForeignKeys
+    CatalogConstraint --> ObjectName : Table
+    CatalogForeignKey --> ObjectName : Table
+    CatalogIndex --> ObjectName : Table
+    CatalogRelation --> ObjectName : PartitionOf
+    CatalogRelation --> CatalogColumn : Columns
+    CatalogRoutine --> CatalogArgument : Arguments
+    CatalogRoutine --> CatalogColumn : Columns
+    CatalogTrigger --> ObjectName : Table
+    ColumnSearchResult --> Origin : embeds
+    Database --> ParameterSetting : Settings
+    Database --> PrivilegeGrant : Privileges
+    Database ..> ObjectAddress
+    Database ..> Conversion
+    Database ..> Securable
+    Database ..> DefaultPrivileges
+    Database ..> RolePrivilege
+    Database ..> EffectivePrivilege
+    Database ..> Policy
+    Database ..> Schema
+    Database ..> SchemaSize
+    Database ..> Server
+    Database ..> DatabaseSpace
+    Database ..> SearchResult
+    Database ..> ColumnSearchResult
+    Database ..> Dependency
+    Database ..> CatalogConstraint
+    Database ..> Catalog
+    Database ..> CatalogIndex
+    Database ..> CatalogTrigger
+    Database ..> UsedName
+    Database ..> ObjectName
+    Database ..> LargeObject
+    Database ..> Table
+    Database ..> TableSizeRow
+    Database ..> Constraint
+    Database ..> StatisticsObject
+    Database ..> AccessMethod
+    Database ..> Rule
+    Database ..> Trigger
+    Database ..> EventTrigger
+    Database ..> View
+    Database ..> MaterializedView
+    Database ..> Sequence
+    Database ..> Type
+    Database ..> Domain
+    Database ..> Function
+    Database ..> Procedure
+    Database ..> Aggregate
+    Database ..> RoutineIdentity
+    Database ..> Language
+    Database ..> Transform
+    Database ..> Cast
+    Database ..> Operator
+    Database ..> OperatorFamily
+    Database ..> OperatorClass
+    Database ..> Collation
+    Database ..> TextSearchParser
+    Database ..> TextSearchTemplate
+    Database ..> TextSearchDictionary
+    Database ..> TextSearchConfiguration
+    Database ..> Extension
+    Database ..> AvailableExtension
+    Database ..> ForeignDataWrapper
+    Database ..> ForeignServer
+    Database ..> UserMapping
+    Database ..> ForeignTable
+    Database ..> Lock
+    Database ..> TableStats
+    Database ..> AutovacuumScore
+    Database ..> IndexStats
+    Database ..> SequenceStats
+    Database ..> TupleCounts
+    Database ..> Progress
+    Database ..> StatStatements
+    Database ..> IndexInfo
+    Database ..> TableUpkeep
+    Database ..> ForeignKeyInfo
+    Database ..> SequenceUsage
+    Database ..> ExplainResult
+    Database ..> TupleStats
+    Database ..> ApproxTupleStats
+    Database ..> BTreeIndexStats
+    Database ..> Corruption
+    Database ..> StorageRelation
+    Database ..> CopyColumn
+    Database ..> Publication
+    Database ..> Subscription
+    Database ..> Cron
+    Dependency ..> ObjectAddress
+    LargeObject --> PrivilegeGrant : Privileges
+    LargeObject ..> Database
+    LargeObject ..> Securable
+    SearchResult --> Origin : embeds
+    SearchResult ..> ObjectAddress

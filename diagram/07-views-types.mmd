@@ -1,0 +1,421 @@
+%% Views, sequences, types and domains
+classDiagram
+
+    class CreateCompositeTypeRequest {
+        +Schema string
+        +Name string
+        +Attributes []TypeAttributeSpec
+    }
+
+    class CreateDomainRequest {
+        +Schema string
+        +Name string
+        +BaseType string
+        +Collation ObjectName
+        +Default string
+        +NotNull bool
+        +Constraints []DomainConstraintSpec
+    }
+
+    class CreateEnumTypeRequest {
+        +Schema string
+        +Name string
+        +Labels []string
+    }
+
+    class CreateMaterializedViewRequest {
+        +Schema string
+        +Name string
+        +Query string
+        +Columns []string
+        +NoData bool
+        +Tablespace string
+        +Options []ParameterSetting
+    }
+
+    class CreateRangeTypeRequest {
+        +Schema string
+        +Name string
+        +Subtype string
+        +SubtypeOperatorClass ObjectName
+        +Collation ObjectName
+        +Canonical ObjectName
+        +SubtypeDiff ObjectName
+        +Multirange ObjectName
+    }
+
+    class CreateSequenceRequest {
+        +Schema string
+        +Name string
+        +Unlogged bool
+    }
+
+    class CreateViewRequest {
+        +Schema string
+        +Name string
+        +Query string
+        +Columns []string
+        +OrReplace bool
+        +CheckOption ViewCheckOption
+        +SecurityBarrier *bool
+        +SecurityInvoker *bool
+    }
+
+    class Domain {
+        +OID OID
+        +Schema string
+        +Name string
+        +Owner string
+        +BaseTypeOID OID
+        +BaseType string
+        +NotNull bool
+        +Default string
+        +Collation ObjectName
+        +Constraints []DomainConstraint
+        +Privileges []PrivilegeGrant
+        +PrivilegesDefault bool
+        +Comment string
+        +Address() ObjectAddress
+        +Securable() Securable
+        +SetDefault(expr)
+        +SetNotNull(notNull)
+        +AddConstraint(c)
+        +DropConstraint(name, opts)
+        +ValidateConstraint(name)
+        +Drop(opts)
+        +Rename(newName)
+        +SetSchema(schema)
+        +SetOwner(role)
+        +SetComment(text)
+        +Database() *Database
+        +QualifiedName() string
+    }
+
+    class DomainConstraint {
+        +Name string
+        +Kind ConstraintKind
+        +Definition string
+        +Validated bool
+        +Comment string
+    }
+
+    class DomainConstraintSpec {
+        +Name string
+        +Check string
+        +NotValid bool
+    }
+
+    class EnumValuePosition {
+        +Before string
+        +After string
+    }
+
+    class MaterializedView {
+        +OID OID
+        +Schema string
+        +Name string
+        +Owner string
+        +Definition string
+        +Populated bool
+        +ConcurrentKey bool
+        +AccessMethod string
+        +Tablespace string
+        +Options []ParameterSetting
+        +RowEstimate int64
+        +Privileges []PrivilegeGrant
+        +PrivilegesDefault bool
+        +Comment string
+        +Address() ObjectAddress
+        +Securable() Securable
+        +CreateIndex(req)
+        +DropIndex(name, opts)
+        +RenameIndex(name, newName)
+        +SetIndexComment(name, text)
+        +SetIndexOptions(name, options)
+        +ResetIndexOptions(name, names)
+        +SetIndexTablespace(name, tablespace)
+        +StatisticsObjects() []*StatisticsObject
+        +ColumnStatistics() []*ColumnStatistics
+        +ExtendedStatistics() []*ExtendedStatistics
+        +Database() *Database
+        +QualifiedName() string
+        +Columns() []*Column
+        +Indexes() []*Index
+        +IndexSizes() []*IndexSize
+        +Size() TableSize
+        +Refresh(opts)
+        +Drop(opts)
+        +Rename(newName)
+        +SetSchema(schema)
+        +SetOwner(role)
+        +SetComment(text)
+        +SetOptions(options)
+        +ResetOptions(names)
+        +SetTablespace(tablespace)
+        +Vacuum(opts)
+        +Analyze(opts)
+        +Reindex(opts)
+        +ReindexIndex(name, opts)
+        +Cluster(opts)
+        +Repack(opts)
+    }
+
+    class RefreshMaterializedViewOptions {
+        +Concurrently bool
+        +NoData bool
+    }
+
+    class Sequence {
+        +OID OID
+        +Schema string
+        +Name string
+        +Owner string
+        +Persistence Persistence
+        +DataType string
+        +Start int64
+        +Increment int64
+        +MinValue int64
+        +MaxValue int64
+        +Cache int64
+        +Cycle bool
+        +OwnedBy ObjectName
+        +OwnedByColumn string
+        +Identity bool
+        +Privileges []PrivilegeGrant
+        +PrivilegesDefault bool
+        +Comment string
+        +Address() ObjectAddress
+        +Securable() Securable
+        +Database() *Database
+        +QualifiedName() string
+        +IsOwned() bool
+        +LastValue() int64, bool
+        +Alter(c)
+        +Drop(opts)
+        +Rename(newName)
+        +SetSchema(schema)
+        +SetOwner(role)
+        +SetComment(text)
+    }
+
+    class SequenceChanges {
+        +Restart *int64
+    }
+
+    class SequenceOptions {
+        +DataType string
+        +Increment *int64
+        +MinValue *int64
+        +MaxValue *int64
+        +Start *int64
+        +Cache *int64
+        +Cycle *bool
+        +OwnedBy *SequenceOwner
+    }
+
+    class SequenceOwner {
+        +Table ObjectName
+        +Column string
+    }
+
+    class Type {
+        +OID OID
+        +Schema string
+        +Name string
+        +Owner string
+        +Kind TypeKind
+        +Category TypeCategory
+        +Preferred bool
+        +Shell bool
+        +Input ObjectName
+        +Output ObjectName
+        +Receive ObjectName
+        +Send ObjectName
+        +TypmodInput ObjectName
+        +TypmodOutput ObjectName
+        +Analyze ObjectName
+        +Subscript ObjectName
+        +InternalLength int
+        +PassedByValue bool
+        +Alignment TypeAlignment
+        +Storage StorageKind
+        +Delimiter string
+        +Element string
+        +Default string
+        +HasDefault bool
+        +Collatable bool
+        +Labels []string
+        +Attributes []TypeAttribute
+        +Subtype string
+        +SubtypeOperatorClass ObjectName
+        +Collation ObjectName
+        +Canonical ObjectName
+        +SubtypeDiff ObjectName
+        +Multirange ObjectName
+        +Range ObjectName
+        +Privileges []PrivilegeGrant
+        +PrivilegesDefault bool
+        +Comment string
+        +Address() ObjectAddress
+        +Securable() Securable
+        +Database() *Database
+        +QualifiedName() string
+        +AddEnumValue(label, pos)
+        +RenameEnumValue(label, newLabel)
+        +Drop(opts)
+        +Rename(newName)
+        +SetSchema(schema)
+        +SetOwner(role)
+        +SetComment(text)
+    }
+
+    class TypeAlignment {
+        <<enumeration>>
+        AlignChar
+        AlignInt2
+        AlignInt4
+        AlignDouble
+        +String() string
+    }
+
+    class TypeAttribute {
+        +Name string
+        +TypeOID OID
+        +Type string
+        +Collation ObjectName
+        +Comment string
+    }
+
+    class TypeAttributeSpec {
+        +Name string
+        +Type string
+        +Collation ObjectName
+    }
+
+    class TypeCategory {
+        <<enumeration>>
+        TypeCategoryArray
+        TypeCategoryBoolean
+        TypeCategoryComposite
+        TypeCategoryDateTime
+        TypeCategoryEnum
+        TypeCategoryGeometric
+        TypeCategoryNetwork
+        TypeCategoryNumeric
+        TypeCategoryPseudo
+        TypeCategoryRange
+        TypeCategoryString
+        TypeCategoryTimespan
+        TypeCategoryUser
+        TypeCategoryBitString
+        TypeCategoryUnknown
+        TypeCategoryInternalUse
+        +String() string
+    }
+
+    class TypeKind {
+        <<enumeration>>
+        TypeBase
+        TypeComposite
+        TypeEnum
+        TypePseudo
+        TypeRange
+        TypeMultirange
+        +String() string
+    }
+
+    class View {
+        +OID OID
+        +Schema string
+        +Name string
+        +Owner string
+        +Definition string
+        +CheckOption ViewCheckOption
+        +SecurityBarrier bool
+        +SecurityInvoker bool
+        +Options []ParameterSetting
+        +Privileges []PrivilegeGrant
+        +PrivilegesDefault bool
+        +Comment string
+        +Address() ObjectAddress
+        +Securable() Securable
+        +Rules() []*Rule
+        +Triggers() []*Trigger
+        +Database() *Database
+        +QualifiedName() string
+        +Columns() []*Column
+        +Drop(opts)
+        +Rename(newName)
+        +SetSchema(schema)
+        +SetOwner(role)
+        +SetComment(text)
+        +Alter(c)
+    }
+
+    class ViewChanges {
+        +CheckOption *ViewCheckOption
+        +SecurityBarrier *bool
+        +SecurityInvoker *bool
+    }
+
+    class ViewCheckOption {
+        <<enumeration>>
+        CheckOptionNone
+        CheckOptionLocal
+        CheckOptionCascaded
+        +String() string
+    }
+
+    CreateCompositeTypeRequest --> TypeAttributeSpec : Attributes
+    CreateDomainRequest --> ObjectName : Collation
+    CreateDomainRequest --> DomainConstraintSpec : Constraints
+    CreateMaterializedViewRequest --> ParameterSetting : Options
+    CreateRangeTypeRequest --> ObjectName : SubtypeOperatorClass
+    CreateSequenceRequest --> SequenceOptions : embeds
+    Domain --> Origin : embeds
+    Domain --> ObjectName : Collation
+    Domain --> DomainConstraint : Constraints
+    Domain --> PrivilegeGrant : Privileges
+    Domain ..> ObjectAddress
+    Domain ..> Securable
+    Domain ..> Database
+    MaterializedView --> Origin : embeds
+    MaterializedView --> ParameterSetting : Options
+    MaterializedView --> PrivilegeGrant : Privileges
+    MaterializedView ..> ObjectAddress
+    MaterializedView ..> Securable
+    MaterializedView ..> StatisticsObject
+    MaterializedView ..> ColumnStatistics
+    MaterializedView ..> ExtendedStatistics
+    MaterializedView ..> Database
+    MaterializedView ..> Column
+    MaterializedView ..> Index
+    MaterializedView ..> IndexSize
+    MaterializedView ..> TableSize
+    Sequence --> Origin : embeds
+    Sequence --> ObjectName : OwnedBy
+    Sequence --> PrivilegeGrant : Privileges
+    Sequence ..> ObjectAddress
+    Sequence ..> Securable
+    Sequence ..> Database
+    SequenceChanges --> SequenceOptions : embeds
+    SequenceOptions --> SequenceOwner : OwnedBy
+    SequenceOwner --> ObjectName : Table
+    Type --> Origin : embeds
+    Type --> ObjectName : Input
+    Type --> TypeAttribute : Attributes
+    Type --> PrivilegeGrant : Privileges
+    Type ..> ObjectAddress
+    Type ..> Securable
+    Type ..> Database
+    TypeAttribute --> ObjectName : Collation
+    TypeAttributeSpec --> ObjectName : Collation
+    View --> Origin : embeds
+    View --> ParameterSetting : Options
+    View --> PrivilegeGrant : Privileges
+    View ..> ObjectAddress
+    View ..> Securable
+    View ..> Rule
+    View ..> Trigger
+    View ..> Database
+    View ..> Column

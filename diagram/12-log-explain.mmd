@@ -1,0 +1,243 @@
+%% Server log and EXPLAIN
+classDiagram
+
+    class DeadlockProcess {
+        +PID int
+        +Victim bool
+        +LockMode string
+        +Resource DeadlockResource
+        +BlockedBy int
+        +Query string
+    }
+
+    class DeadlockReport {
+        +Victim int
+        +Processes []DeadlockProcess
+        +Process(pid) *DeadlockProcess, bool
+    }
+
+    class DeadlockResource {
+        +Text string
+        +Relation OID
+        +Database OID
+    }
+
+    class ExplainOptions {
+        +Analyze bool
+        +Buffers bool
+        +Verbose bool
+        +Settings bool
+        +WAL bool
+        +Timing bool
+        +Summary bool
+        +GenericPlan bool
+        +Memory bool
+        +Serialize ExplainSerialize
+        +IO bool
+        +KeepEffects bool
+        +Prefix(v) string
+    }
+
+    class ExplainResult {
+        +JSON []byte
+        +Plans []*QueryPlan
+        +RolledBack bool
+    }
+
+    class ExplainSerialize {
+        <<enumeration>>
+        ExplainSerializeNone
+        ExplainSerializeText
+        ExplainSerializeBinary
+    }
+
+    class LogChunk {
+        +Offset int64
+        +Data []byte
+        +FileSize int64
+        +End() int64
+    }
+
+    class LogEntry {
+        +Offset int64
+        +Time time.Time
+        +Severity string
+        +SQLState string
+        +Message string
+        +Detail string
+        +Hint string
+        +Context string
+        +Statement string
+        +InternalQuery string
+        +Location string
+        +StatementPosition int
+        +InternalQueryPosition int
+        +PID int
+        +LeaderPID int
+        +BackendType string
+        +User string
+        +Database string
+        +Application string
+        +RemoteHost string
+        +RemotePort int
+        +SessionID string
+        +SessionLine int64
+        +SessionStart time.Time
+        +CommandTag string
+        +VirtualXID string
+        +TransactionID int64
+        +QueryID int64
+        +Raw string
+        +IsDeadlock() bool
+    }
+
+    class LogFile {
+        +Name string
+        +Path string
+        +Size int64
+        +Modified time.Time
+        +Format LogFormat
+        +Current bool
+        +Server() *Server
+        +Read(offset, length) *LogChunk
+    }
+
+    class LogFormat {
+        <<enumeration>>
+        LogStderr
+        LogCSV
+        LogJSON
+        +String() string
+    }
+
+    class LogParser {
+        +Next() int64
+        +Reset(offset)
+        +Feed(data) []*LogEntry
+        +Flush() []*LogEntry
+    }
+
+    class LogParserOptions {
+        +Format LogFormat
+        +LinePrefix string
+        +Location *time.Location
+    }
+
+    class PlanBuffers {
+        +SharedHit int64
+        +SharedRead int64
+        +SharedDirtied int64
+        +SharedWritten int64
+        +LocalHit int64
+        +LocalRead int64
+        +LocalDirtied int64
+        +LocalWritten int64
+        +TempRead int64
+        +TempWritten int64
+    }
+
+    class PlanNode {
+        +NodeType string
+        +ParentRelationship string
+        +SubplanName string
+        +RelationName string
+        +Schema string
+        +Alias string
+        +IndexName string
+        +JoinType string
+        +Strategy string
+        +ParallelAware bool
+        +StartupCost float64
+        +TotalCost float64
+        +PlanRows float64
+        +PlanWidth int64
+        +Analyzed bool
+        +ActualStartupTime time.Duration
+        +ActualTotalTime time.Duration
+        +ActualRows float64
+        +ActualLoops int64
+        +WorkersPlanned int64
+        +WorkersLaunched int64
+        +Buffers PlanBuffers
+        +Plans []*PlanNode
+        +Properties PlanProperties
+    }
+
+    class PlanProperties {
+        <<slice of PlanProperty>>
+        +Get(key) any, bool
+    }
+
+    class PlanProperty {
+        +Key string
+        +Value any
+    }
+
+    class PlanTrigger {
+        +Name string
+        +ConstraintName string
+        +Relation string
+        +Time time.Duration
+        +Calls int64
+    }
+
+    class QueryPlan {
+        +Plan *PlanNode
+        +Utility string
+        +QueryText string
+        +PlanningTime time.Duration
+        +ExecutionTime time.Duration
+        +QueryIdentifier int64
+        +Settings map[string]string
+        +Triggers []PlanTrigger
+        +Properties PlanProperties
+    }
+
+    class ServerLog {
+        +Collector bool
+        +Destination string
+        +Formats []LogFormat
+        +Directory string
+        +FileName string
+        +SettingsHidden bool
+        +LinePrefix string
+        +TimeZone string
+        +Messages string
+        +Current map[LogFormat]string
+        +CanList bool
+        +CanNameCurrent bool
+        +CanRead bool
+        +CanRotate bool
+        +Server() *Server
+        +Available()
+        +Parser(f) *LogParser
+        +IsCurrent(f) bool
+        +CurrentFiles() []*LogFile
+        +PreferredFormat(files) LogFormat
+        +CurrentFile(files, format) *LogFile
+    }
+
+    class PackageFunctions {
+        <<functions>>
+        +LogFormatOf(name) LogFormat
+        +DecodeDeadlockReport(e) *DeadlockReport
+        +NewLogParser(opts) *LogParser
+        +ParseExplainJSON(data) []*QueryPlan
+        +RepairExplainJSON(data) []byte
+    }
+
+    DeadlockProcess --> DeadlockResource : Resource
+    DeadlockReport --> DeadlockProcess : Processes
+    ExplainResult --> QueryPlan : Plans
+    LogFile ..> Server
+    LogFile ..> LogChunk
+    LogParser ..> LogEntry
+    PlanNode --> PlanBuffers : Buffers
+    PlanNode --> PlanNode : Plans
+    PlanNode --> PlanProperties : Properties
+    QueryPlan --> PlanNode : Plan
+    QueryPlan --> PlanTrigger : Triggers
+    QueryPlan --> PlanProperties : Properties
+    ServerLog ..> Server
+    ServerLog ..> LogParser
+    ServerLog ..> LogFile

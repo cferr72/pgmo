@@ -1,0 +1,300 @@
+%% Roles, privileges, row-level security and schemas
+classDiagram
+
+    class CreatePolicyRequest {
+        +Schema string
+        +Table string
+        +Name string
+        +Restrictive bool
+        +Command PolicyCommand
+        +Roles []string
+        +Using string
+        +WithCheck string
+    }
+
+    class CreateRoleRequest {
+        +Name string
+        +Password string
+        +InRole []string
+        +Members []string
+        +AdminMembers []string
+    }
+
+    class CreateSchemaRequest {
+        +Name string
+        +Owner string
+    }
+
+    class DatabaseSettings {
+        +Database string
+        +Settings []ParameterSetting
+    }
+
+    class DefaultPrivilegeObjectType {
+        <<enumeration>>
+        DefaultPrivilegeTables
+        DefaultPrivilegeSequences
+        DefaultPrivilegeFunctions
+        DefaultPrivilegeTypes
+        DefaultPrivilegeSchemas
+        DefaultPrivilegeLargeObjects
+        +String() string
+    }
+
+    class DefaultPrivilegeScope {
+        +Roles []string
+        +Schemas []string
+        +ObjectType DefaultPrivilegeObjectType
+    }
+
+    class DefaultPrivileges {
+        +Role string
+        +Schema string
+        +ObjectType DefaultPrivilegeObjectType
+        +Grants []PrivilegeGrant
+    }
+
+    class EffectivePrivilege {
+        +Type string
+        +Name string
+        +Privilege Privilege
+    }
+
+    class MembershipOption {
+        <<enumeration>>
+        MembershipAdmin
+        MembershipInherit
+        MembershipSet
+    }
+
+    class MembershipOptions {
+        +Admin *bool
+        +Inherit *bool
+        +Set *bool
+        +GrantedBy string
+    }
+
+    class Policy {
+        +OID OID
+        +Schema string
+        +Table string
+        +Name string
+        +Command PolicyCommand
+        +Permissive bool
+        +Roles []string
+        +Using string
+        +WithCheck string
+        +Comment string
+        +Address() ObjectAddress
+        +Database() *Database
+        +QualifiedTable() string
+        +Drop()
+        +Rename(newName)
+        +SetComment(text)
+        +Alter(c)
+    }
+
+    class PolicyChanges {
+        +Roles []string
+        +Using *string
+        +WithCheck *string
+    }
+
+    class PolicyCommand {
+        <<enumeration>>
+        PolicyAll
+        PolicySelect
+        PolicyInsert
+        PolicyUpdate
+        PolicyDelete
+        +String() string
+    }
+
+    class Privilege {
+        <<enumeration>>
+        PrivilegeSelect
+        PrivilegeInsert
+        PrivilegeUpdate
+        PrivilegeDelete
+        PrivilegeTruncate
+        PrivilegeReferences
+        PrivilegeTrigger
+        PrivilegeMaintain
+        PrivilegeExecute
+        PrivilegeUsage
+        PrivilegeCreate
+        PrivilegeConnect
+        PrivilegeTemporary
+        PrivilegeSet
+        PrivilegeAlterSystem
+    }
+
+    class PrivilegeAction {
+        <<enumeration>>
+        ActionGrant
+        ActionRevoke
+    }
+
+    class PrivilegeChange {
+        +Action PrivilegeAction
+        +Privileges []Privilege
+        +All bool
+        +Grantees []string
+        +GrantOption bool
+        +Cascade bool
+    }
+
+    class PrivilegeGrant {
+        +Grantee string
+        +Grantor string
+        +Privilege Privilege
+        +Grantable bool
+        +IsPublic() bool
+    }
+
+    class RevokeMembershipOptions {
+        +Option MembershipOption
+        +GrantedBy string
+        +Cascade bool
+    }
+
+    class Role {
+        +OID OID
+        +Name string
+        +Superuser bool
+        +Inherit bool
+        +CreateRole bool
+        +CreateDB bool
+        +CanLogin bool
+        +Replication bool
+        +BypassRLS bool
+        +ConnectionLimit int
+        +ValidUntil time.Time
+        +Settings []ParameterSetting
+        +DatabaseSettings []DatabaseSettings
+        +MemberOf []RoleMembership
+        +Members []RoleMembership
+        +Comment string
+        +Address() ObjectAddress
+        +Server() *Server
+        +IsPredefined() bool
+        +IsBootstrapSuperuser() bool
+        +IsDatabaseOwnerRole() bool
+        +PasswordExpired(now) bool
+        +Drop()
+        +Rename(newName)
+        +Alter(a)
+        +SetPassword(password)
+        +ClearPassword()
+        +SetParameter(name, values)
+        +SetDatabaseParameter(database, name, values)
+        +ResetParameter(name)
+        +ResetDatabaseParameter(database, name)
+        +ResetAllParameters()
+        +ResetAllDatabaseParameters(database)
+        +AddMember(member, opts)
+        +RemoveMember(member, opts)
+        +SetComment(text)
+    }
+
+    class RoleAttributes {
+        +Superuser *bool
+        +Inherit *bool
+        +CreateRole *bool
+        +CreateDB *bool
+        +CanLogin *bool
+        +Replication *bool
+        +BypassRLS *bool
+        +ConnectionLimit *int
+        +ValidUntil *time.Time
+    }
+
+    class RoleMembership {
+        +Role string
+        +Member string
+        +Grantor string
+        +Admin bool
+        +Inherit bool
+        +Set bool
+    }
+
+    class RolePrivilege {
+        +Catalog string
+        +OID OID
+        +Type string
+        +Identity string
+        +Column string
+        +Address() ObjectAddress
+    }
+
+    class Schema {
+        +OID OID
+        +Name string
+        +Owner string
+        +Privileges []PrivilegeGrant
+        +PrivilegesDefault bool
+        +DefaultPrivileges []DefaultPrivileges
+        +Comment string
+        +Address() ObjectAddress
+        +Securable() Securable
+        +Database() *Database
+        +Drop(opts)
+        +Rename(newName)
+        +SetOwner(role)
+        +SetComment(text)
+    }
+
+    class SchemaSize {
+        +OID OID
+        +Name string
+        +Size int64
+    }
+
+    class Securable {
+        +Kind SecurableKind
+        +Schema string
+        +Name string
+        +Arguments []string
+        +Columns []string
+        +AllInSchema bool
+    }
+
+    class SecurableKind {
+        <<enumeration>>
+        SecurableTable
+        SecurableSequence
+        SecurableDatabase
+        SecurableDomain
+        SecurableForeignDataWrapper
+        SecurableForeignServer
+        SecurableFunction
+        SecurableProcedure
+        SecurableRoutine
+        SecurableLanguage
+        SecurableLargeObject
+        SecurableParameter
+        SecurableSchema
+        SecurableTablespace
+        SecurableType
+        +Privileges() []Privilege
+        +PublicDefaults() []Privilege
+    }
+
+    CreateRoleRequest --> RoleAttributes : embeds
+    DatabaseSettings --> ParameterSetting : Settings
+    DefaultPrivileges --> PrivilegeGrant : Grants
+    Policy ..> ObjectAddress
+    Policy ..> Database
+    Role --> ParameterSetting : Settings
+    Role --> DatabaseSettings : DatabaseSettings
+    Role --> RoleMembership : MemberOf
+    Role ..> ObjectAddress
+    Role ..> Server
+    RolePrivilege --> PrivilegeGrant : embeds
+    RolePrivilege ..> ObjectAddress
+    Schema --> Origin : embeds
+    Schema --> PrivilegeGrant : Privileges
+    Schema --> DefaultPrivileges : DefaultPrivileges
+    Schema ..> ObjectAddress
+    Schema ..> Securable
+    Schema ..> Database

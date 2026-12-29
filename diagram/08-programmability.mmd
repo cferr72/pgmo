@@ -1,0 +1,657 @@
+%% Routines, languages, casts, operators, collations and text search
+classDiagram
+
+    class Aggregate {
+        +Owner string
+        +Arguments []RoutineArgument
+        +ReturnType string
+        +Result string
+        +Parallel ParallelSafety
+        +AggregateKind AggregateKind
+        +DirectArguments int
+        +TransitionFunction ObjectName
+        +StateType string
+        +StateSpace int
+        +FinalFunction ObjectName
+        +FinalExtra bool
+        +FinalModify FinalModify
+        +CombineFunction ObjectName
+        +SerialFunction ObjectName
+        +DeserialFunction ObjectName
+        +MovingTransitionFunction ObjectName
+        +MovingInverseFunction ObjectName
+        +MovingStateType string
+        +MovingStateSpace int
+        +MovingFinalFunction ObjectName
+        +MovingFinalExtra bool
+        +MovingFinalModify FinalModify
+        +InitialCondition string
+        +HasInitialCondition bool
+        +MovingInitialCondition string
+        +HasMovingInitialCondition bool
+        +SortOperator string
+        +SupportFunction ObjectName
+        +Privileges []PrivilegeGrant
+        +PrivilegesDefault bool
+        +Comment string
+        +Address() ObjectAddress
+        +Securable() Securable
+        +Database() *Database
+        +Drop(opts)
+        +Rename(newName)
+        +SetSchema(schema)
+    }
+
+    class AggregateKind {
+        <<enumeration>>
+        AggregateNormal
+        AggregateOrderedSet
+        AggregateHypothetical
+        +String() string
+    }
+
+    class ArgumentMode {
+        <<enumeration>>
+        ArgumentIn
+        ArgumentOut
+        ArgumentInOut
+        ArgumentVariadic
+        ArgumentTable
+        +String() string
+        +IsInput() bool
+    }
+
+    class Cast {
+        +OID OID
+        +SourceType OID
+        +TargetType OID
+        +Source string
+        +Target string
+        +Function ObjectName
+        +FunctionArguments []string
+        +Context CastContext
+        +Method CastMethod
+        +Comment string
+        +Address() ObjectAddress
+        +Database() *Database
+        +FunctionSignature() string
+        +Signature() string
+        +Drop(opts)
+        +SetComment(text)
+    }
+
+    class CastContext {
+        <<enumeration>>
+        CastExplicit
+        CastAssignment
+        CastImplicit
+    }
+
+    class CastMethod {
+        <<enumeration>>
+        CastByFunction
+        CastByInOut
+        CastBinary
+    }
+
+    class Collation {
+        +OID OID
+        +Schema string
+        +Name string
+        +Owner string
+        +Provider LocaleProvider
+        +Deterministic bool
+        +Encoding string
+        +Collate string
+        +CType string
+        +Locale string
+        +ICURules string
+        +Version string
+        +Comment string
+        +Address() ObjectAddress
+        +Database() *Database
+        +QualifiedName() string
+        +RefreshVersion()
+        +Drop(opts)
+        +Rename(newName)
+        +SetSchema(schema)
+        +SetOwner(role)
+        +SetComment(text)
+    }
+
+    class CreateCastRequest {
+        +Source string
+        +Target string
+        +Method CastMethod
+        +Function ObjectName
+        +FunctionArguments []string
+        +Context CastContext
+    }
+
+    class CreateCollationRequest {
+        +Schema string
+        +Name string
+        +From ObjectName
+        +Provider LocaleProvider
+        +Locale string
+        +Collate string
+        +CType string
+        +Nondeterministic bool
+        +ICURules string
+    }
+
+    class CreateFunctionRequest {
+        +Schema string
+        +Name string
+        +OrReplace bool
+        +Arguments []RoutineArgumentSpec
+        +Returns string
+        +ReturnsSet bool
+        +Language string
+        +Body string
+        +Volatility Volatility
+        +Strict bool
+        +SecurityDefiner bool
+        +Leakproof bool
+        +Parallel ParallelSafety
+        +Cost *float64
+        +Rows *float64
+        +Settings []ParameterSetting
+    }
+
+    class CreateLanguageRequest {
+        +Name string
+        +OrReplace bool
+        +Trusted bool
+        +Handler ObjectName
+        +Inline ObjectName
+        +Validator ObjectName
+    }
+
+    class CreateOperatorRequest {
+        +Schema string
+        +Name string
+        +Left string
+        +Right string
+        +Function ObjectName
+        +Commutator ObjectName
+        +Negator ObjectName
+        +Restrict ObjectName
+        +Join ObjectName
+        +Hashes bool
+        +Merges bool
+    }
+
+    class CreateProcedureRequest {
+        +Schema string
+        +Name string
+        +OrReplace bool
+        +Arguments []RoutineArgumentSpec
+        +Language string
+        +Body string
+        +SecurityDefiner bool
+        +Settings []ParameterSetting
+    }
+
+    class CreateTextSearchConfigurationRequest {
+        +Schema string
+        +Name string
+        +Parser ObjectName
+        +Copy ObjectName
+    }
+
+    class CreateTextSearchDictionaryRequest {
+        +Schema string
+        +Name string
+        +Template ObjectName
+        +Options []ParameterSetting
+    }
+
+    class CreateTextSearchParserRequest {
+        +Schema string
+        +Name string
+        +Start ObjectName
+        +Token ObjectName
+        +End ObjectName
+        +LexTypes ObjectName
+        +Headline ObjectName
+    }
+
+    class CreateTextSearchTemplateRequest {
+        +Schema string
+        +Name string
+        +Init ObjectName
+        +Lexize ObjectName
+    }
+
+    class FamilyFunction {
+        +OID OID
+        +Support int
+        +LeftType OID
+        +RightType OID
+        +Left string
+        +Right string
+        +Function ObjectName
+        +FunctionArguments []string
+        +FunctionSignature() string
+    }
+
+    class FamilyOperator {
+        +OID OID
+        +Strategy int
+        +Operator ObjectName
+        +LeftType OID
+        +RightType OID
+        +Left string
+        +Right string
+        +OrderBy ObjectName
+        +Signature() string
+    }
+
+    class FinalModify {
+        <<enumeration>>
+        FinalReadOnly
+        FinalShareable
+        FinalReadWrite
+        +String() string
+    }
+
+    class Function {
+        +Owner string
+        +Language string
+        +Arguments []RoutineArgument
+        +ReturnType string
+        +ReturnsSet bool
+        +Result string
+        +Volatility Volatility
+        +Strict bool
+        +SecurityDefiner bool
+        +Leakproof bool
+        +Parallel ParallelSafety
+        +Cost float64
+        +Rows float64
+        +Settings []ParameterSetting
+        +SupportFunction ObjectName
+        +ObjectFile string
+        +SQLStandardBody bool
+        +Privileges []PrivilegeGrant
+        +PrivilegesDefault bool
+        +Comment string
+        +Address() ObjectAddress
+        +Securable() Securable
+        +Database() *Database
+        +Body() RoutineBody
+        +Drop(opts)
+        +Rename(newName)
+        +SetSchema(schema)
+        +SetOwner(role)
+        +SetComment(text)
+        +Alter(c)
+        +SetParameter(name, values)
+        +ResetParameter(name)
+    }
+
+    class FunctionChanges {
+        +Volatility Volatility
+        +Strict *bool
+        +SecurityDefiner *bool
+        +Leakproof *bool
+        +Parallel ParallelSafety
+        +Cost *float64
+        +Rows *float64
+    }
+
+    class Language {
+        +OID OID
+        +Name string
+        +Owner string
+        +Procedural bool
+        +Trusted bool
+        +Handler ObjectName
+        +Inline ObjectName
+        +Validator ObjectName
+        +Privileges []PrivilegeGrant
+        +PrivilegesDefault bool
+        +Comment string
+        +Address() ObjectAddress
+        +Securable() Securable
+        +Database() *Database
+        +QualifiedName() string
+        +Drop(opts)
+        +Rename(newName)
+        +SetOwner(role)
+        +SetComment(text)
+    }
+
+    class Operator {
+        +OID OID
+        +Schema string
+        +Name string
+        +Owner string
+        +Kind OperatorKind
+        +LeftType OID
+        +RightType OID
+        +ResultType OID
+        +Left string
+        +Right string
+        +Result string
+        +Function ObjectName
+        +Commutator ObjectName
+        +Negator ObjectName
+        +Restrict ObjectName
+        +Join ObjectName
+        +Merges bool
+        +Hashes bool
+        +Comment string
+        +Address() ObjectAddress
+        +Database() *Database
+        +QualifiedName() string
+        +Signature() string
+        +Alter(c)
+        +Drop(opts)
+        +SetSchema(schema)
+        +SetOwner(role)
+        +SetComment(text)
+    }
+
+    class OperatorChanges {
+        +Restrict *ObjectName
+        +Join *ObjectName
+    }
+
+    class OperatorClass {
+        +OID OID
+        +Schema string
+        +Name string
+        +Method string
+        +Owner string
+        +Family ObjectName
+        +InputType OID
+        +Input string
+        +Default bool
+        +StorageType OID
+        +Storage string
+        +Operators []FamilyOperator
+        +Functions []FamilyFunction
+        +Comment string
+        +Address() ObjectAddress
+        +Database() *Database
+        +QualifiedName() string
+        +Signature() string
+    }
+
+    class OperatorFamily {
+        +OID OID
+        +Schema string
+        +Name string
+        +Method string
+        +Owner string
+        +Classes []ObjectName
+        +Operators []FamilyOperator
+        +Functions []FamilyFunction
+        +Comment string
+        +Address() ObjectAddress
+        +Database() *Database
+        +QualifiedName() string
+        +Signature() string
+    }
+
+    class OperatorKind {
+        <<enumeration>>
+        OperatorInfix
+        OperatorPrefix
+    }
+
+    class ParallelSafety {
+        <<enumeration>>
+        ParallelSafe
+        ParallelRestricted
+        ParallelUnsafe
+        +String() string
+    }
+
+    class Procedure {
+        +Owner string
+        +Language string
+        +Arguments []RoutineArgument
+        +SecurityDefiner bool
+        +Settings []ParameterSetting
+        +ObjectFile string
+        +SQLStandardBody bool
+        +Privileges []PrivilegeGrant
+        +PrivilegesDefault bool
+        +Comment string
+        +Address() ObjectAddress
+        +Securable() Securable
+        +Database() *Database
+        +Body() RoutineBody
+        +Drop(opts)
+        +Rename(newName)
+        +SetSchema(schema)
+        +SetOwner(role)
+        +SetComment(text)
+        +Alter(c)
+        +SetParameter(name, values)
+        +ResetParameter(name)
+    }
+
+    class ProcedureChanges {
+        +SecurityDefiner *bool
+    }
+
+    class RoutineArgument {
+        +Mode ArgumentMode
+        +Name string
+        +TypeOID OID
+        +Type string
+        +Default string
+    }
+
+    class RoutineArgumentSpec {
+        +Mode ArgumentMode
+        +Name string
+        +Type string
+        +Default string
+    }
+
+    class RoutineBody {
+        +Source string
+        +Definition string
+    }
+
+    class TextSearchConfiguration {
+        +OID OID
+        +Schema string
+        +Name string
+        +Owner string
+        +Parser ObjectName
+        +Mappings []TextSearchMapping
+        +Comment string
+        +Address() ObjectAddress
+        +Database() *Database
+        +QualifiedName() string
+        +AddMapping(tokenTypes, dictionaries)
+        +AlterMapping(tokenTypes, dictionaries)
+        +ReplaceDictionary(from, to)
+        +DropMapping(tokenTypes)
+        +Drop(opts)
+        +Rename(newName)
+        +SetSchema(schema)
+        +SetOwner(role)
+        +SetComment(text)
+    }
+
+    class TextSearchDictionary {
+        +OID OID
+        +Schema string
+        +Name string
+        +Owner string
+        +Template ObjectName
+        +Options string
+        +Comment string
+        +Address() ObjectAddress
+        +Database() *Database
+        +QualifiedName() string
+        +AlterOptions(set, reset)
+        +Drop(opts)
+        +Rename(newName)
+        +SetSchema(schema)
+        +SetOwner(role)
+        +SetComment(text)
+    }
+
+    class TextSearchMapping {
+        +TokenType string
+        +Dictionaries []ObjectName
+    }
+
+    class TextSearchParser {
+        +OID OID
+        +Schema string
+        +Name string
+        +Start ObjectName
+        +Token ObjectName
+        +End ObjectName
+        +LexTypes ObjectName
+        +Headline ObjectName
+        +Comment string
+        +Address() ObjectAddress
+        +Database() *Database
+        +QualifiedName() string
+        +Drop(opts)
+        +Rename(newName)
+        +SetSchema(schema)
+        +SetComment(text)
+    }
+
+    class TextSearchTemplate {
+        +OID OID
+        +Schema string
+        +Name string
+        +Init ObjectName
+        +Lexize ObjectName
+        +Comment string
+        +Address() ObjectAddress
+        +Database() *Database
+        +QualifiedName() string
+        +Drop(opts)
+        +Rename(newName)
+        +SetSchema(schema)
+        +SetComment(text)
+    }
+
+    class Transform {
+        +OID OID
+        +TypeOID OID
+        +Type string
+        +Language string
+        +FromSQL ObjectName
+        +ToSQL ObjectName
+        +Comment string
+        +Address() ObjectAddress
+        +Database() *Database
+        +Signature() string
+    }
+
+    class Volatility {
+        <<enumeration>>
+        VolatilityImmutable
+        VolatilityStable
+        VolatilityVolatile
+        +String() string
+    }
+
+    Aggregate --> Origin : embeds
+    Aggregate --> RoutineIdentity : embeds
+    Aggregate --> RoutineArgument : Arguments
+    Aggregate --> ObjectName : TransitionFunction
+    Aggregate --> PrivilegeGrant : Privileges
+    Aggregate ..> ObjectAddress
+    Aggregate ..> Securable
+    Aggregate ..> Database
+    Cast --> Origin : embeds
+    Cast --> ObjectName : Function
+    Cast ..> ObjectAddress
+    Cast ..> Database
+    Collation --> Origin : embeds
+    Collation ..> ObjectAddress
+    Collation ..> Database
+    CreateCastRequest --> ObjectName : Function
+    CreateCollationRequest --> ObjectName : From
+    CreateFunctionRequest --> RoutineArgumentSpec : Arguments
+    CreateFunctionRequest --> ParameterSetting : Settings
+    CreateLanguageRequest --> ObjectName : Handler
+    CreateOperatorRequest --> ObjectName : Function
+    CreateProcedureRequest --> RoutineArgumentSpec : Arguments
+    CreateProcedureRequest --> ParameterSetting : Settings
+    CreateTextSearchConfigurationRequest --> ObjectName : Parser
+    CreateTextSearchDictionaryRequest --> ObjectName : Template
+    CreateTextSearchDictionaryRequest --> ParameterSetting : Options
+    CreateTextSearchParserRequest --> ObjectName : Start
+    CreateTextSearchTemplateRequest --> ObjectName : Init
+    FamilyFunction --> ObjectName : Function
+    FamilyOperator --> ObjectName : Operator
+    Function --> Origin : embeds
+    Function --> RoutineIdentity : embeds
+    Function --> RoutineArgument : Arguments
+    Function --> ParameterSetting : Settings
+    Function --> ObjectName : SupportFunction
+    Function --> PrivilegeGrant : Privileges
+    Function ..> ObjectAddress
+    Function ..> Securable
+    Function ..> Database
+    Function ..> RoutineBody
+    Language --> Origin : embeds
+    Language --> ObjectName : Handler
+    Language --> PrivilegeGrant : Privileges
+    Language ..> ObjectAddress
+    Language ..> Securable
+    Language ..> Database
+    Operator --> Origin : embeds
+    Operator --> ObjectName : Function
+    Operator ..> ObjectAddress
+    Operator ..> Database
+    OperatorChanges --> ObjectName : Restrict
+    OperatorClass --> Origin : embeds
+    OperatorClass --> ObjectName : Family
+    OperatorClass --> FamilyOperator : Operators
+    OperatorClass --> FamilyFunction : Functions
+    OperatorClass ..> ObjectAddress
+    OperatorClass ..> Database
+    OperatorFamily --> Origin : embeds
+    OperatorFamily --> ObjectName : Classes
+    OperatorFamily --> FamilyOperator : Operators
+    OperatorFamily --> FamilyFunction : Functions
+    OperatorFamily ..> ObjectAddress
+    OperatorFamily ..> Database
+    Procedure --> Origin : embeds
+    Procedure --> RoutineIdentity : embeds
+    Procedure --> RoutineArgument : Arguments
+    Procedure --> ParameterSetting : Settings
+    Procedure --> PrivilegeGrant : Privileges
+    Procedure ..> ObjectAddress
+    Procedure ..> Securable
+    Procedure ..> Database
+    Procedure ..> RoutineBody
+    TextSearchConfiguration --> Origin : embeds
+    TextSearchConfiguration --> ObjectName : Parser
+    TextSearchConfiguration --> TextSearchMapping : Mappings
+    TextSearchConfiguration ..> ObjectAddress
+    TextSearchConfiguration ..> Database
+    TextSearchDictionary --> Origin : embeds
+    TextSearchDictionary --> ObjectName : Template
+    TextSearchDictionary ..> ObjectAddress
+    TextSearchDictionary ..> Database
+    TextSearchMapping --> ObjectName : Dictionaries
+    TextSearchParser --> Origin : embeds
+    TextSearchParser --> ObjectName : Start
+    TextSearchParser ..> ObjectAddress
+    TextSearchParser ..> Database
+    TextSearchTemplate --> Origin : embeds
+    TextSearchTemplate --> ObjectName : Init
+    TextSearchTemplate ..> ObjectAddress
+    TextSearchTemplate ..> Database
+    Transform --> Origin : embeds
+    Transform --> ObjectName : FromSQL
+    Transform ..> ObjectAddress
+    Transform ..> Database

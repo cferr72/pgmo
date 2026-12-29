@@ -1,0 +1,145 @@
+%% Querier, pools, errors, script mode and identity
+classDiagram
+
+    class Conversion {
+        +OID OID
+        +Schema string
+        +Name string
+        +Owner string
+        +Source string
+        +Destination string
+        +Function ObjectName
+        +Default bool
+        +Comment string
+        +Address() ObjectAddress
+        +Database() *Database
+        +QualifiedName() string
+    }
+
+    class DatabaseOpener {
+        <<func>>
+    }
+
+    class DropOptions {
+        +Cascade bool
+    }
+
+    class OID {
+        <<enumeration>>
+        FirstNormalObjectID
+    }
+
+    class ObjectFilter {
+        +Name []TextCriterion
+        +Schema []TextCriterion
+        +System *bool
+        +ExtensionMember *bool
+        +Empty() bool
+    }
+
+    class Origin {
+        +IsSystem bool
+        +Extension string
+        +IsExtensionMember() bool
+    }
+
+    class Querier {
+        <<interface>>
+        +Exec(sql, args) pgconn.CommandTag
+        +Query(sql, args) pgx.Rows
+        +QueryRow(sql, args) pgx.Row
+        +CopyFrom(table, columns, rows) int64
+        +Begin() pgx.Tx
+    }
+
+    class RoutineIdentity {
+        +OID OID
+        +Schema string
+        +Name string
+        +Kind RoutineKind
+        +ArgumentTypes []OID
+        +ArgumentTypeNames []string
+        +IdentityArguments string
+        +QualifiedName() string
+        +Signature() string
+        +SignatureArguments() []string
+        +SameArguments(types) bool
+    }
+
+    class RoutineKind {
+        <<enumeration>>
+        RoutineFunction
+        RoutineProcedure
+        RoutineAggregate
+        RoutineWindow
+        +Keyword() string
+    }
+
+    class ScriptCollector {
+        +Add(entries)
+        +Entries() []ScriptEntry
+        +Len() int
+        +String() string
+    }
+
+    class ScriptEntry {
+        +Database string
+        +SQL string
+    }
+
+    class ServerOption {
+        <<func>>
+    }
+
+    class ServerVersion {
+        <<enumeration>>
+        PostgreSQL15
+        PostgreSQL16
+        PostgreSQL17
+        PostgreSQL18
+        PostgreSQL19
+        +Major() int
+        +Minor() int
+        +String() string
+    }
+
+    class TextCriterion {
+        +Op TextOp
+        +Value string
+    }
+
+    class TextOp {
+        <<enumeration>>
+        TextContains
+        TextNotContains
+        TextEquals
+        TextNotEquals
+        +String() string
+    }
+
+    class PackageFunctions {
+        <<functions>>
+        +WithMaxDatabasePools(n) ServerOption
+        +WithDatabasePoolMaxConns(n) ServerOption
+        +WithDatabaseOpener(open) ServerOption
+        +WithPoolConfig(configure) ServerOption
+        +AsPgError(err) *pgconn.PgError, bool
+        +IsPermissionDenied(err) bool
+        +IsUndefinedObject(err) bool
+        +IsAlreadyExists(err) bool
+        +IsQueryCanceled(err) bool
+        +IsRetryable(err) bool
+        +WithScript() context.Context, *ScriptCollector
+        +Scripting() bool
+        +WithStatementObserver(fn) context.Context
+        +WithScriptSecrets() context.Context
+        +NameEquals(name) []TextCriterion
+        +IsSystemSchema(name) bool
+    }
+
+    Conversion --> Origin : embeds
+    Conversion --> ObjectName : Function
+    Conversion ..> ObjectAddress
+    Conversion ..> Database
+    ObjectFilter --> TextCriterion : Name
+    ScriptCollector ..> ScriptEntry

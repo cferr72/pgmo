@@ -1,0 +1,107 @@
+%% pgmotest, pgsql and version
+classDiagram
+
+    class Fake {
+        +Version pgmo.ServerVersion
+        +CurrentDatabase string
+        +Database(name) *Fake
+        +Opens() int
+        +Idle() bool
+        +On(match, r) *Fake
+        +OnExec(match, r) *Fake
+        +OnRegexp(expr, r) *Fake
+        +OnFunc(match, r) *Fake
+        +Queries() []Query
+        +TxLog() []string
+        +Server(opts) *pgmo.Server
+        +Close()
+        +Closed() bool
+        +Exec(sql, args) pgconn.CommandTag
+        +Query(sql, args) pgx.Rows
+        +QueryRow(sql, args) pgx.Row
+        +CopyFrom(table, columns, src) int64
+        +Begin() pgx.Tx
+    }
+
+    class Kind {
+        <<enumeration>>
+        KindQuery
+        KindExec
+        KindCopy
+        +String() string
+    }
+
+    class Query {
+        +Kind Kind
+        +Text string
+        +Args []any
+        +Copy [][]any
+        +Tx int
+        +Ctx context.Context
+        +Arg(i) any
+        +Bound() string
+        +String() string
+    }
+
+    class Responder {
+        <<func>>
+    }
+
+    class Result {
+        +Columns []string
+        +Types []uint32
+        +Rows [][]any
+        +Tag string
+        +Err error
+    }
+
+    class Span {
+        +Kind SpanKind
+        +Start int
+        +End int
+        +Closed bool
+        +IsQuoted() bool
+        +IsLiteral() bool
+        +IsIdent() bool
+        +IsComment() bool
+        +Unescape(s) string
+    }
+
+    class SpanKind {
+        <<enumeration>>
+        SpanCode
+        SpanLineComment
+        SpanBlockComment
+        SpanParam
+        SpanLiteral
+        SpanEscapeLiteral
+        SpanUnicodeLiteral
+        SpanBitLiteral
+        SpanDollarLiteral
+        SpanQuotedIdent
+        SpanUnicodeIdent
+    }
+
+    class PackageFunctions {
+        <<functions>>
+        +Rows(rows) Responder
+        +Fail(err) Responder
+        +Tag(tag) Responder
+        +Hold(release, r) Responder
+        +Canceled() *pgconn.PgError
+        +New(t) *Fake
+        +CommentSafe(s) string
+        +BlockCommentSafe(s) string
+        +QuoteIdent(name) string
+        +QuoteIdentAlways(name) string
+        +QualifiedName(schema, name) string
+        +UnquoteIdent(name) string
+        +FoldIdent(s) string
+        +SplitIdentifiers(s, sep) []string
+        +QuoteLiteral(s) string
+        +QuoteDollar(s) string
+        +Spans(s) iter.Seq[Span]
+        +Runtime() string
+    }
+
+    Fake ..> Query

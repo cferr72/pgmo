@@ -1,0 +1,637 @@
+%% Activity, statistics, progress and health
+classDiagram
+
+    class AnalyzeProgress {
+        +Phase string
+        +SampleBlocksTotal int64
+        +SampleBlocksScanned int64
+        +ExtendedStatsTotal int64
+        +ExtendedStatsComputed int64
+        +ChildTablesTotal int64
+        +ChildTablesDone int64
+        +CurrentChildTableOID OID
+        +DelayTime time.Duration
+    }
+
+    class ArchiverStats {
+        +ArchivedCount int64
+        +LastArchivedWAL string
+        +LastArchivedTime time.Time
+        +FailedCount int64
+        +LastFailedWAL string
+        +LastFailedTime time.Time
+        +StatsReset time.Time
+        +SampledAt time.Time
+    }
+
+    class AutovacuumScore {
+        +OID OID
+        +Schema string
+        +Name string
+        +Score float64
+        +XID float64
+        +MultiXactID float64
+        +Vacuum float64
+        +VacuumInsert float64
+        +Analyze float64
+        +NeedsVacuum bool
+        +NeedsAnalyze bool
+        +ForWraparound bool
+        +SampledAt time.Time
+    }
+
+    class BaseBackupProgress {
+        +PID int
+        +Phase string
+        +BackupTotal int64
+        +BackupStreamed int64
+        +TablespacesTotal int64
+        +TablespacesStreamed int64
+        +DetailsHidden bool
+    }
+
+    class BgWriterStats {
+        +BuffersClean int64
+        +MaxWrittenClean int64
+        +BuffersAlloc int64
+        +BuffersBackend int64
+        +BuffersBackendFsync int64
+        +StatsReset time.Time
+        +SampledAt time.Time
+    }
+
+    class BlockingNode {
+        +PID int
+        +Session *Session
+        +Blocked []*BlockingNode
+    }
+
+    class CheckpointerStats {
+        +Timed int64
+        +Requested int64
+        +Done int64
+        +RestartpointsTimed int64
+        +RestartpointsRequested int64
+        +RestartpointsDone int64
+        +WriteTime time.Duration
+        +SyncTime time.Duration
+        +BuffersWritten int64
+        +SLRUWritten int64
+        +StatsReset time.Time
+        +SampledAt time.Time
+    }
+
+    class ClusterProgress {
+        +Command string
+        +Phase string
+        +ClusterIndexOID OID
+        +HeapTuplesScanned int64
+        +HeapTuplesWritten int64
+        +HeapTuplesDeleted int64
+        +HeapBlocksTotal int64
+        +HeapBlocksScanned int64
+        +IndexRebuildCount int64
+    }
+
+    class CopyProgress {
+        +Command string
+        +Type string
+        +BytesProcessed int64
+        +BytesTotal int64
+        +TuplesProcessed int64
+        +TuplesExcluded int64
+        +TuplesSkipped int64
+    }
+
+    class CreateIndexProgress {
+        +IndexOID OID
+        +IndexName string
+        +Command string
+        +Phase string
+        +LockersTotal int64
+        +LockersDone int64
+        +CurrentLockerPID int
+        +BlocksTotal int64
+        +BlocksDone int64
+        +TuplesTotal int64
+        +TuplesDone int64
+        +PartitionsTotal int64
+        +PartitionsDone int64
+    }
+
+    class DatabaseAge {
+        +OID OID
+        +Name string
+        +AllowConnections bool
+        +XIDAge int64
+        +MultiXactAge int64
+        +FreezeMaxAge int64
+        +MultiXactFreezeMaxAge int64
+    }
+
+    class DatabaseStats {
+        +DatabaseOID OID
+        +Database string
+        +Backends int
+        +XactCommit int64
+        +XactRollback int64
+        +BlocksRead int64
+        +BlocksHit int64
+        +TuplesReturned int64
+        +TuplesFetched int64
+        +TuplesInserted int64
+        +TuplesUpdated int64
+        +TuplesDeleted int64
+        +Conflicts int64
+        +Deadlocks int64
+        +TempFiles int64
+        +TempBytes int64
+        +ChecksumFailures int64
+        +ChecksumLastFailure time.Time
+        +BlockReadTime time.Duration
+        +BlockWriteTime time.Duration
+        +SessionTime time.Duration
+        +ActiveTime time.Duration
+        +IdleInTransactionTime time.Duration
+        +Sessions int64
+        +SessionsAbandoned int64
+        +SessionsFatal int64
+        +SessionsKilled int64
+        +ParallelWorkersToLaunch int64
+        +ParallelWorkersLaunched int64
+        +StatsReset time.Time
+        +SampledAt time.Time
+    }
+
+    class ForeignKeyInfo {
+        +OID OID
+        +Name string
+        +Schema string
+        +TableOID OID
+        +Table string
+        +Columns []string
+        +Referenced ObjectName
+        +ReferencedOID OID
+        +Partitioned bool
+        +ParentOID OID
+        +Rows int64
+        +Bytes int64
+        +Indexed bool
+    }
+
+    class HBARule {
+        +File string
+        +Line int
+        +Type string
+        +Databases []string
+        +Users []string
+        +Address string
+        +Netmask string
+        +Method string
+        +Options []string
+        +Error string
+    }
+
+    class IOStats {
+        +BackendType string
+        +Object string
+        +Context string
+        +Reads int64
+        +ReadBytes int64
+        +Writes int64
+        +WriteBytes int64
+        +Extends int64
+        +ExtendBytes int64
+        +Writebacks int64
+        +Fsyncs int64
+        +Hits int64
+        +Evictions int64
+        +Reuses int64
+        +ReadTime time.Duration
+        +WriteTime time.Duration
+        +WritebackTime time.Duration
+        +ExtendTime time.Duration
+        +FsyncTime time.Duration
+        +StatsReset time.Time
+        +SampledAt time.Time
+    }
+
+    class IndexInfo {
+        +OID OID
+        +Schema string
+        +Name string
+        +TableOID OID
+        +Table string
+        +TableKind RelationKind
+        +Partitioned bool
+        +RootOID OID
+        +Root string
+        +Method string
+        +Unique bool
+        +Primary bool
+        +Exclusion bool
+        +ReplicaIdentity bool
+        +Clustered bool
+        +Immediate bool
+        +NullsNotDistinct bool
+        +Valid bool
+        +Constraint string
+        +Shape string
+        +Bytes int64
+        +Scans int64
+        +LastScan time.Time
+    }
+
+    class IndexStats {
+        +OID OID
+        +Schema string
+        +Name string
+        +TableOID OID
+        +Table string
+        +Scans int64
+        +LastScan time.Time
+        +TuplesRead int64
+        +TuplesFetched int64
+        +BlocksRead int64
+        +BlocksHit int64
+        +SampledAt time.Time
+    }
+
+    class Lock {
+        +PID int
+        +LockType string
+        +Mode string
+        +Granted bool
+        +WaitStart time.Time
+        +FastPath bool
+        +DatabaseOID OID
+        +Database string
+        +RelationOID OID
+        +RelationSchema string
+        +RelationName string
+        +Page int
+        +Tuple int
+        +VirtualXID string
+        +TransactionID uint32
+        +ClassID OID
+        +ObjID OID
+        +ObjSubID int
+        +VirtualTransaction string
+        +IsCurrent bool
+        +SameObject(o) bool
+        +Blocks(waiter) bool
+    }
+
+    class LockStats {
+        +LockType string
+        +Waits int64
+        +WaitTime time.Duration
+        +FastPathExceeded int64
+        +StatsReset time.Time
+        +SampledAt time.Time
+    }
+
+    class PasswordKind {
+        <<enumeration>>
+        PasswordNone
+        PasswordMD5
+        PasswordSCRAM
+    }
+
+    class PreparedTransaction {
+        +GID string
+        +XID uint32
+        +Owner string
+        +Database string
+        +PreparedAt time.Time
+        +SampledAt time.Time
+    }
+
+    class Progress {
+        +Vacuum []*VacuumProgress
+        +Analyze []*AnalyzeProgress
+        +CreateIndex []*CreateIndexProgress
+        +Cluster []*ClusterProgress
+        +Copy []*CopyProgress
+        +BaseBackup []*BaseBackupProgress
+    }
+
+    class ProgressTarget {
+        +PID int
+        +DatabaseOID OID
+        +Database string
+        +RelationOID OID
+        +RelationSchema string
+        +RelationName string
+        +DetailsHidden bool
+    }
+
+    class RolePassword {
+        +RoleOID OID
+        +Role string
+        +CanLogin bool
+        +Kind PasswordKind
+    }
+
+    class SequenceColumn {
+        +Schema string
+        +Table string
+        +Column string
+        +Type string
+    }
+
+    class SequenceStats {
+        +OID OID
+        +Schema string
+        +Name string
+        +BlocksRead int64
+        +BlocksHit int64
+        +SampledAt time.Time
+    }
+
+    class SequenceUsage {
+        +OID OID
+        +Schema string
+        +Name string
+        +Type string
+        +MinValue int64
+        +MaxValue int64
+        +Increment int64
+        +Cycle bool
+        +LastValue *int64
+        +Hidden bool
+        +Columns []SequenceColumn
+        +Limit() int64, *SequenceColumn
+        +Used() float64
+    }
+
+    class Session {
+        +PID int
+        +LeaderPID int
+        +DatabaseOID OID
+        +Database string
+        +RoleOID OID
+        +Role string
+        +ApplicationName string
+        +ClientAddr string
+        +ClientHostname string
+        +ClientPort int
+        +BackendStart time.Time
+        +XactStart time.Time
+        +QueryStart time.Time
+        +StateChange time.Time
+        +WaitEventType string
+        +WaitEvent string
+        +State string
+        +BackendXID uint32
+        +BackendXmin uint32
+        +QueryID int64
+        +Query string
+        +BackendType string
+        +IsCurrent bool
+        +DetailsHidden bool
+        +BlockedBy []int
+        +SampledAt time.Time
+        +IsBlocked() bool
+    }
+
+    class SessionScope {
+        <<enumeration>>
+        ClientSessions
+        AllSessions
+    }
+
+    class StatStatements {
+        +Installed bool
+        +Schema string
+        +Version string
+        +Preloaded bool
+        +Max int
+        +Track string
+        +TrackUtility bool
+        +TrackPlanning bool
+        +ComputeQueryID string
+        +DatabaseOID OID
+        +CanReset bool
+        +Deallocations int64
+        +StatsReset time.Time
+        +Database() *Database
+        +Available()
+        +Top(opts) []*StatementStats
+        +Reset(r)
+    }
+
+    class StatementOrder {
+        <<enumeration>>
+        StatementsByTotalTime
+        StatementsByMeanTime
+        StatementsByCalls
+        StatementsByRows
+        StatementsBySharedBlocks
+        StatementsBySharedBlocksRead
+        StatementsByTempBlocks
+    }
+
+    class StatementReset {
+        +RoleOID OID
+        +DatabaseOID OID
+        +QueryID int64
+        +MinMaxOnly bool
+    }
+
+    class StatementStats {
+        +RoleOID OID
+        +Role string
+        +DatabaseOID OID
+        +Database string
+        +TopLevel bool
+        +QueryID int64
+        +Query string
+        +DetailsHidden bool
+        +Plans int64
+        +TotalPlanTime time.Duration
+        +MinPlanTime time.Duration
+        +MaxPlanTime time.Duration
+        +MeanPlanTime time.Duration
+        +StddevPlanTime time.Duration
+        +Calls int64
+        +TotalExecTime time.Duration
+        +MinExecTime time.Duration
+        +MaxExecTime time.Duration
+        +MeanExecTime time.Duration
+        +StddevExecTime time.Duration
+        +Rows int64
+        +SharedBlocksHit int64
+        +SharedBlocksRead int64
+        +SharedBlocksDirtied int64
+        +SharedBlocksWritten int64
+        +LocalBlocksHit int64
+        +LocalBlocksRead int64
+        +LocalBlocksDirtied int64
+        +LocalBlocksWritten int64
+        +TempBlocksRead int64
+        +TempBlocksWritten int64
+        +SharedBlockReadTime time.Duration
+        +SharedBlockWriteTime time.Duration
+        +LocalBlockReadTime time.Duration
+        +LocalBlockWriteTime time.Duration
+        +TempBlockReadTime time.Duration
+        +TempBlockWriteTime time.Duration
+        +WALRecords int64
+        +WALFullPageImages int64
+        +WALBytes int64
+        +WALBuffersFull int64
+        +JITFunctions int64
+        +JITGenerationTime time.Duration
+        +JITInliningCount int64
+        +JITInliningTime time.Duration
+        +JITOptimizationCount int64
+        +JITOptimizationTime time.Duration
+        +JITEmissionCount int64
+        +JITEmissionTime time.Duration
+        +JITDeformCount int64
+        +JITDeformTime time.Duration
+        +ParallelWorkersToLaunch int64
+        +ParallelWorkersLaunched int64
+        +StatsSince time.Time
+        +MinMaxStatsSince time.Time
+        +SampledAt time.Time
+    }
+
+    class TableStats {
+        +OID OID
+        +Schema string
+        +Name string
+        +SequentialScans int64
+        +LastSequentialScan time.Time
+        +SequentialTuplesRead int64
+        +IndexScans int64
+        +LastIndexScan time.Time
+        +IndexTuplesFetched int64
+        +TuplesInserted int64
+        +TuplesUpdated int64
+        +TuplesDeleted int64
+        +TuplesHOTUpdated int64
+        +TuplesNewPageUpdated int64
+        +LiveTuples int64
+        +DeadTuples int64
+        +ModifiedSinceAnalyze int64
+        +InsertedSinceVacuum int64
+        +LastVacuum time.Time
+        +LastAutovacuum time.Time
+        +LastAnalyze time.Time
+        +LastAutoanalyze time.Time
+        +VacuumCount int64
+        +AutovacuumCount int64
+        +AnalyzeCount int64
+        +AutoanalyzeCount int64
+        +VacuumTime time.Duration
+        +AutovacuumTime time.Duration
+        +AnalyzeTime time.Duration
+        +AutoanalyzeTime time.Duration
+        +HeapBlocksRead int64
+        +HeapBlocksHit int64
+        +IndexBlocksRead int64
+        +IndexBlocksHit int64
+        +ToastBlocksRead int64
+        +ToastBlocksHit int64
+        +ToastIndexBlocksRead int64
+        +ToastIndexBlocksHit int64
+        +SampledAt time.Time
+    }
+
+    class TableUpkeep {
+        +OID OID
+        +Schema string
+        +Name string
+        +Kind RelationKind
+        +IsPartition bool
+        +PrimaryKey bool
+        +Rows int64
+        +Bytes int64
+        +DeadTuples int64
+        +ModifiedSinceAnalyze int64
+        +InsertedSinceVacuum int64
+        +LastVacuum time.Time
+        +LastAnalyze time.Time
+        +Autovacuum bool
+        +VacuumThreshold int64
+        +InsertThreshold int64
+        +AnalyzeThreshold int64
+        +XIDAge int64
+        +MultiXactAge int64
+        +FreezeMaxAge int64
+        +MultiXactFreezeMaxAge int64
+    }
+
+    class TopStatementsOptions {
+        +OrderBy StatementOrder
+        +Limit int
+        +DatabaseOID OID
+        +RoleOID OID
+        +QueryID int64
+        +TopLevelOnly bool
+        +OmitText bool
+    }
+
+    class TupleCounts {
+        +Live int64
+        +Dead int64
+    }
+
+    class VacuumProgress {
+        +Phase string
+        +HeapBlocksTotal int64
+        +HeapBlocksScanned int64
+        +HeapBlocksVacuumed int64
+        +IndexVacuumCount int64
+        +DeadItemIDs int64
+        +MaxDeadTuples int64
+        +MaxDeadTupleBytes int64
+        +DeadTupleBytes int64
+        +IndexesTotal int64
+        +IndexesProcessed int64
+        +DelayTime time.Duration
+    }
+
+    class WALStats {
+        +Records int64
+        +FullPageImages int64
+        +Bytes int64
+        +BuffersFull int64
+        +Writes int64
+        +Syncs int64
+        +WriteTime time.Duration
+        +SyncTime time.Duration
+        +StatsReset time.Time
+        +SampledAt time.Time
+    }
+
+    class WaitEvent {
+        +Type string
+        +Name string
+        +Description string
+    }
+
+    class PackageFunctions {
+        <<functions>>
+        +BlockingTree(sessions) []*BlockingNode
+    }
+
+    AnalyzeProgress --> ProgressTarget : embeds
+    BlockingNode --> Session : Session
+    BlockingNode --> BlockingNode : Blocked
+    ClusterProgress --> ProgressTarget : embeds
+    CopyProgress --> ProgressTarget : embeds
+    CreateIndexProgress --> ProgressTarget : embeds
+    ForeignKeyInfo --> ObjectName : Referenced
+    Progress --> VacuumProgress : Vacuum
+    Progress --> AnalyzeProgress : Analyze
+    Progress --> CreateIndexProgress : CreateIndex
+    Progress --> ClusterProgress : Cluster
+    Progress --> CopyProgress : Copy
+    Progress --> BaseBackupProgress : BaseBackup
+    SequenceUsage --> SequenceColumn : Columns
+    StatStatements ..> Database
+    StatStatements ..> StatementStats
+    VacuumProgress --> ProgressTarget : embeds

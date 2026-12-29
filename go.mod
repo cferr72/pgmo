@@ -3,7 +3,7 @@ module github.com/radix29/pgmo
 go 1.27.4
 
 require (
-	github.com/jackc/pgx/v5 v5.14.0
+	github.com/jackc/pgx/v5 v5.14.1
 	golang.org/x/text v0.45.0
 )
 

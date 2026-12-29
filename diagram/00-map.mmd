@@ -1,0 +1,61 @@
+flowchart TB
+    subgraph A0["Connecting and the server"]
+        direction TB
+        N01["01 · Connecting, sessions and notifications"]
+        N02["02 · The Server, settings and tablespaces"]
+        N03["03 · Querier, pools, errors, script mode and identity"]
+    end
+    subgraph A1["A database and its objects"]
+        direction TB
+        N04["04 · Roles, privileges, row-level security and schemas"]
+        N05["05 · The Database, search, dependencies and catalog snapshot"]
+        N06["06 · Tables, indexes, statistics, rules and triggers"]
+        N07["07 · Views, sequences, types and domains"]
+        N08["08 · Routines, languages, casts, operators, collations and text search"]
+        N09["09 · Extensions and foreign data"]
+        N10["10 · The Scripters"]
+    end
+    subgraph A2["Operations"]
+        direction TB
+        N11["11 · Activity, statistics, progress and health"]
+        N12["12 · Server log and EXPLAIN"]
+        N13["13 · Maintenance and COPY"]
+        N14["14 · Replication and pg_cron"]
+    end
+    subgraph A3["Helper packages"]
+        direction TB
+        N15["15 · pgmotest, pgsql and version"]
+    end
+
+    N01 -- "opens" --> N02
+    N02 -- "reads and writes through" --> N03
+    N02 -- "owns databases" --> N05
+    N02 -- "owns roles" --> N04
+    N02 -- "reads activity and statistics" --> N11
+    N02 -- "reads the server log" --> N12
+    N02 -- "reads replication and pg_cron" --> N14
+    N05 -- "owns schemas, policies, privileges" --> N04
+    N05 -- "contains tables" --> N06
+    N05 -- "contains views and types" --> N07
+    N05 -- "contains routines and operators" --> N08
+    N05 -- "contains extensions and foreign data" --> N09
+    N05 -- "is scripted by" --> N10
+    N05 -- "explains queries" --> N12
+    N05 -- "maintains and copies" --> N13
+    N05 -- "holds publications" --> N14
+    N15 -- "fakes the Querier" --> N03
+    click N01 href "diagram/01-connection.mmd"
+    click N02 href "diagram/02-server.mmd"
+    click N03 href "diagram/03-internals.mmd"
+    click N04 href "diagram/04-security.mmd"
+    click N05 href "diagram/05-database.mmd"
+    click N06 href "diagram/06-tables.mmd"
+    click N07 href "diagram/07-views-types.mmd"
+    click N08 href "diagram/08-programmability.mmd"
+    click N09 href "diagram/09-extensions-foreign.mmd"
+    click N10 href "diagram/10-scripter.mmd"
+    click N11 href "diagram/11-monitoring.mmd"
+    click N12 href "diagram/12-log-explain.mmd"
+    click N13 href "diagram/13-maintenance-copy.mmd"
+    click N14 href "diagram/14-replication-cron.mmd"
+    click N15 href "diagram/15-kits.mmd"

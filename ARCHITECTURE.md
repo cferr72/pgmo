@@ -69,6 +69,97 @@ fixture self-test as well. The gated reads are `databaseSelect`
 `collationSelect` (`collation.sql`, P4.11). The inventory check reads `true`/`false` as the boolean
 literals they are, not as column references (`boolLiteral`).
 
+## Class map
+
+The exported types of pgmo, `pgsql`, `pgmotest` and `version`, as Mermaid
+class diagrams in [`diagram/`](diagram/): fields, methods (without `ctx` and
+the `error` result), the types a field holds (`-->`) and those a method
+returns (`..>`).
+
+| Diagram | Covers |
+|---|---|
+| [`01-connection.mmd`](diagram/01-connection.mmd) | Connecting, sessions and notifications |
+| [`02-server.mmd`](diagram/02-server.mmd) | The Server, settings and tablespaces |
+| [`03-internals.mmd`](diagram/03-internals.mmd) | Querier, pools, errors, script mode and identity |
+| [`04-security.mmd`](diagram/04-security.mmd) | Roles, privileges, row-level security and schemas |
+| [`05-database.mmd`](diagram/05-database.mmd) | The Database, search, dependencies and catalog snapshot |
+| [`06-tables.mmd`](diagram/06-tables.mmd) | Tables, indexes, statistics, rules and triggers |
+| [`07-views-types.mmd`](diagram/07-views-types.mmd) | Views, sequences, types and domains |
+| [`08-programmability.mmd`](diagram/08-programmability.mmd) | Routines, languages, casts, operators, collations and text search |
+| [`09-extensions-foreign.mmd`](diagram/09-extensions-foreign.mmd) | Extensions and foreign data |
+| [`10-scripter.mmd`](diagram/10-scripter.mmd) | The Scripters |
+| [`11-monitoring.mmd`](diagram/11-monitoring.mmd) | Activity, statistics, progress and health |
+| [`12-log-explain.mmd`](diagram/12-log-explain.mmd) | Server log and EXPLAIN |
+| [`13-maintenance-copy.mmd`](diagram/13-maintenance-copy.mmd) | Maintenance and COPY |
+| [`14-replication-cron.mmd`](diagram/14-replication-cron.mmd) | Replication and pg_cron |
+| [`15-kits.mmd`](diagram/15-kits.mmd) | pgmotest, pgsql and version |
+
+How they relate:
+
+```mermaid
+flowchart TB
+    subgraph A0["Connecting and the server"]
+        direction TB
+        N01["01 · Connecting, sessions and notifications"]
+        N02["02 · The Server, settings and tablespaces"]
+        N03["03 · Querier, pools, errors, script mode and identity"]
+    end
+    subgraph A1["A database and its objects"]
+        direction TB
+        N04["04 · Roles, privileges, row-level security and schemas"]
+        N05["05 · The Database, search, dependencies and catalog snapshot"]
+        N06["06 · Tables, indexes, statistics, rules and triggers"]
+        N07["07 · Views, sequences, types and domains"]
+        N08["08 · Routines, languages, casts, operators, collations and text search"]
+        N09["09 · Extensions and foreign data"]
+        N10["10 · The Scripters"]
+    end
+    subgraph A2["Operations"]
+        direction TB
+        N11["11 · Activity, statistics, progress and health"]
+        N12["12 · Server log and EXPLAIN"]
+        N13["13 · Maintenance and COPY"]
+        N14["14 · Replication and pg_cron"]
+    end
+    subgraph A3["Helper packages"]
+        direction TB
+        N15["15 · pgmotest, pgsql and version"]
+    end
+
+    N01 -- "opens" --> N02
+    N02 -- "reads and writes through" --> N03
+    N02 -- "owns databases" --> N05
+    N02 -- "owns roles" --> N04
+    N02 -- "reads activity and statistics" --> N11
+    N02 -- "reads the server log" --> N12
+    N02 -- "reads replication and pg_cron" --> N14
+    N05 -- "owns schemas, policies, privileges" --> N04
+    N05 -- "contains tables" --> N06
+    N05 -- "contains views and types" --> N07
+    N05 -- "contains routines and operators" --> N08
+    N05 -- "contains extensions and foreign data" --> N09
+    N05 -- "is scripted by" --> N10
+    N05 -- "explains queries" --> N12
+    N05 -- "maintains and copies" --> N13
+    N05 -- "holds publications" --> N14
+    N15 -- "fakes the Querier" --> N03
+    click N01 href "diagram/01-connection.mmd"
+    click N02 href "diagram/02-server.mmd"
+    click N03 href "diagram/03-internals.mmd"
+    click N04 href "diagram/04-security.mmd"
+    click N05 href "diagram/05-database.mmd"
+    click N06 href "diagram/06-tables.mmd"
+    click N07 href "diagram/07-views-types.mmd"
+    click N08 href "diagram/08-programmability.mmd"
+    click N09 href "diagram/09-extensions-foreign.mmd"
+    click N10 href "diagram/10-scripter.mmd"
+    click N11 href "diagram/11-monitoring.mmd"
+    click N12 href "diagram/12-log-explain.mmd"
+    click N13 href "diagram/13-maintenance-copy.mmd"
+    click N14 href "diagram/14-replication-cron.mmd"
+    click N15 href "diagram/15-kits.mmd"
+```
+
 ## Architecture
 
 ```
@@ -77,7 +168,7 @@ github.com/radix29/pgmo
 ├── pgsql/      stdlib-only text layer: QuoteIdent, QualifiedName, QuoteLiteral, Spans (lexer), CommentSafe
 ├── pgmotest/   test kit for callers: a scripted fake of pgmo's Querier
 ├── version/    pgmo's version metadata
-├── diagram/    Mermaid class diagrams (00-map.mmd + one per group; none yet)
+├── diagram/    Mermaid class diagrams (00-map.mmd + one per group)
 ├── examples/   runnable programs (see examples/README.md; none yet)
 └── testdata/   version_gates/, configurations/, replication/ fixtures
 ```
@@ -108,7 +199,7 @@ caller's pool open on failure and takes ownership on success. Unlike gosmo,
 `Close()` returns nothing, as `pgxpool.Pool.Close` does; it is idempotent.
 Errors: `pgmo: connect: …` / `pgmo: new server: …` (options refusals keep
 `pgmo: connection options: …` alone). gosmo's `bound` (every statement also
-cancelled by `Close`) arrives with pgmo's first read path (P2.2.2/P2.2.5).
+cancelled by `Close`) is on every read and write path.
 `server_test.go` drives `Connect`/`NewServer` offline against a pgproto3 fake
 backend (simple protocol), so the refusal of an old server and the pool being
 closed (its session `Terminate`d) are tested without a pre-15 cluster;
@@ -4003,5 +4094,6 @@ opts in (`WithScriptSecrets`) — § Secrets and passwords.
 
 ## Maintaining this document
 
-A new family or mechanism adds its section here in the same change. Diagrams,
-when drawn, are as gosmo's: `diagram/*.mmd`, only `00-map.mmd` inlined here.
+A new family or mechanism adds its section here in the same change, and its
+types to the diagram that covers its file (§ Class map). Diagrams are as
+gosmo's: `diagram/*.mmd`, only `00-map.mmd` inlined here.

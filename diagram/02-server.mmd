@@ -1,0 +1,304 @@
+%% The Server, settings and tablespaces
+classDiagram
+
+    class Backends {
+        +Track(cfg)
+        +PIDs() []int
+    }
+
+    class BlockedBackend {
+        +PID int
+        +WaitTime time.Duration
+        +BlockerPID int
+        +BlockerRole string
+        +BlockerApplication string
+        +BlockerClient string
+    }
+
+    class Capabilities {
+        +Role string
+        +Superuser bool
+        +CreateRole bool
+        +CreateDB bool
+        +Replication bool
+        +BypassRLS bool
+        +PredefinedRoles map[string]bool
+        +Roles map[string]RoleAccess
+        +Probed() bool
+        +IsSuperuser() bool
+        +InRole(name) bool
+        +Defines(name) bool
+        +HoldsPrivilegesOf(role) bool
+        +IsSuperuserRole(role) bool
+        +AdminOf(role) bool
+    }
+
+    class CreateTablespaceRequest {
+        +Name string
+        +Owner string
+        +Location string
+        +Options []ParameterSetting
+    }
+
+    class DatabasePrivileges {
+        +Create bool
+        +Connect bool
+        +Temporary bool
+        +AllowConnections bool
+        +Invalid bool
+        +CanConnect() bool
+    }
+
+    class FileSetting {
+        +SourceFile string
+        +SourceLine int
+        +SeqNo int
+        +Name string
+        +Value string
+        +Applied bool
+        +Error string
+    }
+
+    class ManagedService {
+        <<enumeration>>
+        ManagedNone
+        ManagedRDS
+        ManagedAurora
+        ManagedAzure
+        ManagedCloudSQL
+        ManagedAlloyDB
+    }
+
+    class RoleAccess {
+        +Privileges bool
+        +Admin bool
+        +Superuser bool
+    }
+
+    class Server {
+        +Endpoint() Endpoint
+        +OpenListener(database, handler) *Listener
+        +OpenSession(database, h) *pgx.Conn
+        +Close()
+        +Context() context.Context
+        +Querier() Querier
+        +Pool() *pgxpool.Pool
+        +CurrentDatabase() string
+        +Version() ServerVersion
+        +Info() *ServerInfo
+        +SystemIdentifier() uint64
+        +Capabilities() *Capabilities
+        +DatabasePrivileges() map[string]DatabasePrivileges
+        +Settings(f) []*Setting
+        +SettingByName(name) *Setting
+        +SettingRef(name) *Setting
+        +FileSettings() []FileSetting
+        +ParameterPrivileges(name) []PrivilegeGrant
+        +AlterSystemResetAll()
+        +ReloadConfiguration() bool
+        +CanReloadConfiguration() bool
+        +ConfigLoadTime() time.Time
+        +ReloadConfigurationAndWait(timeout) bool
+        +Tablespaces(f) []*Tablespace
+        +TablespaceByName(name) *Tablespace
+        +TablespaceRef(name) *Tablespace
+        +CreateTablespace(req) *Tablespace
+        +BackendPIDs() []int
+        +BlockedBackends(pids) []BlockedBackend
+        +DatabaseQuerier(name) Querier
+        +ReleaseDatabase(name)
+        +InTransaction(fn)
+        +Roles(f) []*Role
+        +RoleByName(name) *Role
+        +RoleRef(name) *Role
+        +CreateRole(req) *Role
+        +ApplyPrivileges(on, c)
+        +RolePrivileges(role) []RolePrivilege
+        +EffectivePrivileges(role) []EffectivePrivilege
+        +Databases(f) []*Database
+        +DatabaseByName(name) *Database
+        +DatabaseRef(name) *Database
+        +CreateDatabase(req) *Database
+        +Dependencies(addr) []Dependency
+        +Dependents(addr) []Dependency
+        +DependentDatabases(addr) []string
+        +Sessions(scope) []*Session
+        +SessionByPID(pid) *Session
+        +Locks() []*Lock
+        +WaitEvents() []*WaitEvent
+        +CancelBackend(pid) bool
+        +TerminateBackend(pid, wait) bool
+        +DatabaseStats() []*DatabaseStats
+        +IOStats() []*IOStats
+        +LockStats() []*LockStats
+        +BgWriterStats() *BgWriterStats
+        +CheckpointerStats() *CheckpointerStats
+        +WALStats() *WALStats
+        +ArchiverStats() *ArchiverStats
+        +Progress() *Progress
+        +DatabaseAges() []*DatabaseAge
+        +PreparedTransactions() []*PreparedTransaction
+        +HBARules() []*HBARule
+        +RolePasswords() []*RolePassword
+        +ServerLog() *ServerLog
+        +LogFileRef(path) *LogFile
+        +LogFiles() []*LogFile
+        +RotateLogFile() bool
+        +RecoveryStatus() *RecoveryStatus
+        +WALSenders() []*WALSender
+        +ReplicationSlots() []*ReplicationSlot
+        +ReplicationSlotByName(name) *ReplicationSlot
+        +WALReceiver() *WALReceiver
+        +Subscriptions(f) []*Subscription
+        +SubscriptionWorkers() []*SubscriptionWorker
+        +SubscriptionStats() []*SubscriptionStats
+        +Cron() *Cron
+    }
+
+    class ServerInfo {
+        +Version ServerVersion
+        +VersionString string
+        +Banner string
+        +InRecovery bool
+        +MaxConnections int
+        +SuperuserReservedConnections int
+        +StartTime time.Time
+        +ConfigLoadTime time.Time
+        +ReadTime time.Time
+        +ClusterName string
+        +Encoding string
+        +DataChecksums bool
+        +DataDirectory string
+        +ConfigFile string
+        +HBAFile string
+        +PathsHidden bool
+        +Managed ManagedService
+        +IsManaged() bool
+    }
+
+    class Setting {
+        +Name string
+        +Value string
+        +Unit string
+        +Category string
+        +Description string
+        +ExtraDescription string
+        +Context SettingContext
+        +Type SettingType
+        +Source string
+        +Min string
+        +Max string
+        +EnumValues []string
+        +BootValue string
+        +ResetValue string
+        +SourceFile string
+        +SourceLine int
+        +PendingRestart bool
+        +CanAlterSystem bool
+        +Server() *Server
+        +Values() []string
+        +AllowedValues() string
+        +AlterSystemSet(values)
+        +AlterSystemReset()
+        +SetLocal(values)
+    }
+
+    class SettingContext {
+        <<enumeration>>
+        ContextInternal
+        ContextPostmaster
+        ContextSighup
+        ContextSuperuserBackend
+        ContextBackend
+        ContextSuperuser
+        ContextUser
+    }
+
+    class SettingType {
+        <<enumeration>>
+        SettingBool
+        SettingInteger
+        SettingReal
+        SettingString
+        SettingEnum
+    }
+
+    class Tablespace {
+        +OID OID
+        +Name string
+        +Owner string
+        +Location string
+        +Options []ParameterSetting
+        +Privileges []PrivilegeGrant
+        +PrivilegesDefault bool
+        +Comment string
+        +Server() *Server
+        +QualifiedName() string
+        +Size() int64
+        +Drop()
+        +Rename(newName)
+        +SetOwner(role)
+        +SetComment(text)
+        +SetOptions(options)
+        +ResetOptions(names)
+        +Address() ObjectAddress
+        +Securable() Securable
+    }
+
+    class PackageFunctions {
+        <<functions>>
+        +Connect(opts, sopts) *Server
+        +NewServer(q, opts) *Server
+        +WithBackends(b) ServerOption
+    }
+
+    Capabilities --> RoleAccess : Roles
+    CreateTablespaceRequest --> ParameterSetting : Options
+    Server ..> Endpoint
+    Server ..> Listener
+    Server ..> Querier
+    Server ..> ServerInfo
+    Server ..> Capabilities
+    Server ..> DatabasePrivileges
+    Server ..> Setting
+    Server ..> FileSetting
+    Server ..> PrivilegeGrant
+    Server ..> Tablespace
+    Server ..> BlockedBackend
+    Server ..> Role
+    Server ..> RolePrivilege
+    Server ..> EffectivePrivilege
+    Server ..> Database
+    Server ..> Dependency
+    Server ..> Session
+    Server ..> Lock
+    Server ..> WaitEvent
+    Server ..> DatabaseStats
+    Server ..> IOStats
+    Server ..> LockStats
+    Server ..> BgWriterStats
+    Server ..> CheckpointerStats
+    Server ..> WALStats
+    Server ..> ArchiverStats
+    Server ..> Progress
+    Server ..> DatabaseAge
+    Server ..> PreparedTransaction
+    Server ..> HBARule
+    Server ..> RolePassword
+    Server ..> ServerLog
+    Server ..> LogFile
+    Server ..> RecoveryStatus
+    Server ..> WALSender
+    Server ..> ReplicationSlot
+    Server ..> WALReceiver
+    Server ..> Subscription
+    Server ..> SubscriptionWorker
+    Server ..> SubscriptionStats
+    Server ..> Cron
+    Setting ..> Server
+    Tablespace --> Origin : embeds
+    Tablespace --> ParameterSetting : Options
+    Tablespace --> PrivilegeGrant : Privileges
+    Tablespace ..> Server
+    Tablespace ..> ObjectAddress
+    Tablespace ..> Securable

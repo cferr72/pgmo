@@ -1,0 +1,174 @@
+%% Maintenance and COPY
+classDiagram
+
+    class AnalyzeOptions {
+        +SkipLocked bool
+    }
+
+    class ApproxTupleStats {
+        +TableBytes int64
+        +ScannedPercent float64
+        +LiveTuples int64
+        +LiveTupleBytes int64
+        +LivePercent float64
+        +DeadTuples int64
+        +DeadTupleBytes int64
+        +DeadPercent float64
+        +FreeBytes int64
+        +FreePercent float64
+    }
+
+    class BTreeIndexStats {
+        +Version int
+        +TreeLevel int
+        +IndexBytes int64
+        +RootBlock int64
+        +InternalPages int64
+        +LeafPages int64
+        +EmptyPages int64
+        +DeletedPages int64
+        +AvgLeafDensity float64
+        +LeafFragmentation float64
+    }
+
+    class ClusterOptions {
+        +Index string
+    }
+
+    class CopyColumn {
+        +Name string
+        +Type string
+        +BaseTypeOID OID
+        +Generated bool
+        +NotNull bool
+        +Text(v) string, bool
+    }
+
+    class CopyFormat {
+        <<enumeration>>
+        CopyText
+        CopyCSV
+        CopyBinary
+    }
+
+    class CopyOptions {
+        +Format CopyFormat
+        +Header bool
+        +Delimiter string
+        +Null *string
+        +Quote string
+        +Escape string
+        +ForceQuote []string
+        +ForceQuoteAll bool
+        +ForceNotNull []string
+        +ForceNull []string
+        +Encoding string
+        +Freeze bool
+    }
+
+    class CopyTarget {
+        +Schema string
+        +Table string
+        +Columns []string
+    }
+
+    class CopyValueError {
+        +Row int64
+        +Column string
+        +Reason string
+        +Error() string
+        +Unwrap()
+    }
+
+    class Corruption {
+        +Block int64
+        +Offset int
+        +Attribute int
+        +Message string
+        +Detail string
+    }
+
+    class HeapCheckOptions {
+        +CheckToast bool
+        +OnErrorStop bool
+        +Skip HeapCheckSkip
+    }
+
+    class HeapCheckSkip {
+        <<enumeration>>
+        HeapCheckSkipNone
+        HeapCheckSkipAllVisible
+        HeapCheckSkipAllFrozen
+    }
+
+    class IndexCheckOptions {
+        +Parent bool
+        +HeapAllIndexed bool
+        +RootDescend bool
+        +CheckUnique bool
+    }
+
+    class IndexCleanup {
+        <<enumeration>>
+        IndexCleanupDefault
+        IndexCleanupAuto
+        IndexCleanupOn
+        IndexCleanupOff
+    }
+
+    class MaintenanceTarget {
+        +Schema string
+        +Name string
+        +Columns []string
+    }
+
+    class ReindexOptions {
+        +Concurrently bool
+        +Tablespace string
+    }
+
+    class RepackOptions {
+        +Analyze bool
+        +Columns []string
+        +Concurrently bool
+        +UsingIndex bool
+        +Index string
+    }
+
+    class StorageRelation {
+        +OID OID
+        +Schema string
+        +Name string
+        +Kind RelationKind
+        +Table string
+        +Pages int64
+    }
+
+    class TupleStats {
+        +TableBytes int64
+        +LiveTuples int64
+        +LiveTupleBytes int64
+        +LivePercent float64
+        +DeadTuples int64
+        +DeadTupleBytes int64
+        +DeadPercent float64
+        +FreeBytes int64
+        +FreePercent float64
+    }
+
+    class VacuumOptions {
+        +Full bool
+        +Freeze bool
+        +Analyze bool
+        +DisablePageSkipping bool
+        +SkipLocked bool
+        +IndexCleanup IndexCleanup
+        +ProcessToast *bool
+        +Truncate *bool
+        +Parallel *int
+    }
+
+    class PackageFunctions {
+        <<functions>>
+        +SliceRows(rows) iter.Seq2[[]any, error]
+    }
