@@ -177,6 +177,20 @@ func liveIndexUses(t *testing.T, ctx context.Context, conn *pgx.Conn, d *Databas
 			t.Fatalf("%s: %v", stmt, err)
 		}
 	}
+	want := 19
+	if d.server.Version() >= PostgreSQL18 {
+		// attnotnull is set for a NOT NULL constraint not yet validated too.
+		for _, stmt := range []string{
+			"CREATE TABLE uses.nv (id integer)",
+			"ALTER TABLE uses.nv ADD CONSTRAINT nn NOT NULL id NOT VALID",
+			"CREATE UNIQUE INDEX nv_uq ON uses.nv (id)",
+		} {
+			if _, err := conn.Exec(ctx, stmt); err != nil {
+				t.Fatalf("%s: %v", stmt, err)
+			}
+		}
+		want++
+	}
 	indexes, err := d.IndexNames(ctx)
 	if err != nil {
 		t.Fatal(err)
@@ -204,14 +218,14 @@ func liveIndexUses(t *testing.T, ctx context.Context, conn *pgx.Conn, d *Databas
 		}
 		check(alter+" REPLICA IDENTITY USING INDEX "+name, x.Identity)
 		check(alter+" ADD UNIQUE USING INDEX "+name, x.Constrainable)
-		if !x.NullsNotDistinct {
+		if !x.NullsNotDistinct && x.Table.Name != "nv" { // a primary key validates nothing
 			check(alter+" ADD PRIMARY KEY USING INDEX "+name, x.Constrainable)
 		}
 		if x.NullsNotDistinct != (x.Name == "uq_nnd") {
 			t.Errorf("NullsNotDistinct: %+v", x)
 		}
 	}
-	if checked != 19 {
-		t.Errorf("checked %d indexes, want 19", checked)
+	if checked != want {
+		t.Errorf("checked %d indexes, want %d", checked, want)
 	}
 }

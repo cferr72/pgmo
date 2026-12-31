@@ -35,7 +35,7 @@ type CatalogIndex struct {
 	Clusterable bool
 
 	// Identity reports an index REPLICA IDENTITY USING INDEX takes: unique,
-	// not deferrable, not partial, of columns only, all NOT NULL.
+	// not deferrable, not partial, of columns only, all NOT NULL, validated.
 	Identity bool
 
 	// Constrainable reports an index ADD UNIQUE or ADD PRIMARY KEY USING INDEX
@@ -67,7 +67,8 @@ var indexNamesSelect = `SELECT n.nspname::pg_catalog.text, t.relname::pg_catalog
 	i.indisvalid AND i.indpred IS NULL AND i.indexprs IS NULL AND i.indisunique AND i.indimmediate
 		AND NOT EXISTS (SELECT FROM pg_catalog.generate_series(0, i.indnkeyatts - 1) k
 			JOIN pg_catalog.pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[k]
-			WHERE NOT a.attnotnull),
+			WHERE NOT a.attnotnull OR EXISTS (SELECT FROM pg_catalog.pg_constraint nn
+				WHERE nn.conrelid = i.indrelid AND nn.contype = 'n' AND nn.conkey[1] = a.attnum AND NOT nn.convalidated)),
 	i.indisvalid AND i.indpred IS NULL AND i.indexprs IS NULL AND i.indisunique AND am.amname = 'btree' AND t.relkind = 'r'
 		AND NOT EXISTS (SELECT FROM pg_catalog.pg_constraint co
 			WHERE co.conindid = i.indexrelid AND co.conrelid = i.indrelid AND co.contype IN ('p', 'u', 'x'))
